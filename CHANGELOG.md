@@ -1,3 +1,8 @@
+# 0.7.0
+- 15 additional SDK entry points; 3 internal diagnostic/call telemetry rules; 3 VPN statistical constructor rules; 4 manifest policy checks.
+- Five regression tests; scrollable patch selection.
+- First successful dev DMG confirmed for 0.6.0.
+
 # 0.6.0
 - Add opt-in privacy, tracking, VPN-stat and music subscription-window rules based on actual DEX methods/fields.
 - Add six regression tests. No claim of total telemetry removal or unlimited playback.

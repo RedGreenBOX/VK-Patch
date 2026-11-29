@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -16,6 +16,10 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .tracking: return "Рекламное отслеживание SDK"
     case .vpnPrivacy: return "Признак VPN в статистике"
     case .musicPopup: return "Окно подписки при фоновом прослушивании"
+    case .extendedTelemetry: return "Дополнительная диагностика SDK"
+    case .vkStats: return "Внутренняя статистика запуска и звонков"
+    case .vpnPayload: return "VPN в полях статистических событий"
+    case .manifestPrivacy: return "Приватность AndroidManifest"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -27,6 +31,10 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .tracking: return "Отключение передачи данных, рекламных идентификаторов и геолокации AppMetrica"
     case .vpnPrivacy: return "Убирает признак VPN из известных геттеров статистики, не меняет маршрутизацию"
     case .musicPopup: return "Убирает локальный флаг окна подписки, не меняет лимит воспроизведения"
+    case .extendedTelemetry: return "Дополнительные события AppMetrica, Crashlytics и Firebase Analytics"
+    case .vkStats: return "Отключает известный диагностический отчёт запуска и отчёты звонков"
+    case .vpnPayload: return "Удаляет истинное значение VPN из трёх известных статистических DTO"
+    case .manifestPrivacy: return "Отключает сбор Firebase при старте и исключает разрешение AD_ID"
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {
@@ -193,6 +201,13 @@ public enum Engine {
         }
         var hits: [Hit] = [], candidates: [Hit] = [], scanned = 0, skipped = 0
         var pending: [(URL, String)] = []
+        if selected.contains(.manifestPrivacy) {
+            let result = ManifestPrivacy.plan(manifest)
+            hits += result.hits
+            if !analysisOnly, let updated = result.updated {
+                pending.append((root.appendingPathComponent("AndroidManifest.xml"), updated))
+            }
+        }
         for case let url as URL in enumerator {
             let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
             let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"

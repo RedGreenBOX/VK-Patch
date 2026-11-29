@@ -268,3 +268,58 @@ extension PatchCoreTests {
         XCTAssertEqual(CompatibilityCatalog.expected(.musicPopup).count, 1)
     }
 }
+
+extension PatchCoreTests {
+    func testManifestPrivacyKeepsUnrelatedPermissionsAndPush() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("AndroidManifest.xml")
+        let source = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.vkontakte.android\"><uses-permission android:name=\"com.google.android.gms.permission.AD_ID\"/><uses-permission android:name=\"android.permission.INTERNET\"/><application><meta-data android:name=\"firebase_analytics_collection_deactivated\" android:value=\"false\"/><meta-data android:name=\"firebase_messaging_auto_init_enabled\" android:value=\"true\"/></application></manifest>"
+        try source.write(to: file, atomically: true, encoding: .utf8)
+        let analysis = try Engine.inspect(root: root, selected: [.manifestPrivacy], analysisOnly: true)
+        XCTAssertTrue(analysis.canApply); XCTAssertEqual(analysis.hits.count, 4)
+        XCTAssertEqual(try String(contentsOf: file), source)
+        XCTAssertTrue(try Engine.inspect(root: root, selected: [.manifestPrivacy], analysisOnly: false).canApply)
+        let patched = try String(contentsOf: file)
+        XCTAssertFalse(patched.contains("permission.AD_ID"))
+        XCTAssertTrue(patched.contains("android.permission.INTERNET"))
+        XCTAssertTrue(patched.contains("firebase_messaging_auto_init_enabled"))
+        XCTAssertTrue(patched.contains("firebase_crashlytics_collection_enabled"))
+        _ = try Engine.inspect(root: root, selected: [.manifestPrivacy], analysisOnly: false)
+        XCTAssertEqual(try String(contentsOf: file), patched)
+    }
+    func testManifestPrivacyFailsClosedWithDuplicateMetadata() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("AndroidManifest.xml")
+        let source = "<manifest xmlns:a=\"http://schemas.android.com/apk/res/android\" package=\"com.vkontakte.android\"><application><meta-data a:name=\"firebase_crashlytics_collection_enabled\" a:value=\"true\"/><meta-data a:name=\"firebase_crashlytics_collection_enabled\" a:value=\"false\"/></application></manifest>"
+        try source.write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertFalse(try Engine.inspect(root: root, selected: [.manifestPrivacy], analysisOnly: false).canApply)
+        XCTAssertEqual(try String(contentsOf: file), source)
+    }
+    func testVKInternalReportRequiresBothMarkers() {
+        let cls = "Lcom/vk/stat/AppStartReporter;"
+        let body = "    .locals 1\n    invoke-virtual {v0}, Lcom/vk/stat/model/DevNullEventKey;->h()Ljava/lang/String;\n    invoke-direct {v0}, Lcom/vk/stat/scheme/SchemeStat$TypeDevNullItem;-><init>()V\n    return-void"
+        let input = smali(cls, "e(Lxsna/zx3;)V", body: body).replacingOccurrences(of: ".method public ", with: ".method public static ")
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.vkStats], file: "x").1.count, 1)
+        XCTAssertEqual(Engine.transformSmali(input.replacingOccurrences(of: "DevNullEventKey", with: "OtherKey"), selected: [.vkStats], file: "x").1.count, 0)
+    }
+    func testVPNPayloadPreservesOtherFieldsAndRefusesLaterRegisterUse() {
+        let rule = PrivacyProfile.rules.first { $0.patch == .vpnPayload && $0.signature.hasPrefix("<init>(JJJ") }!
+        let body = "    .locals 0\n    invoke-direct {p0}, Ljava/lang/Object;-><init>()V\n    iput-object p8, p0, \(rule.owner)->isVpn:Ljava/lang/Boolean;\n    iput-object p9, p0, \(rule.owner)->other:Ljava/lang/String;\n    return-void"
+        let input = smali(rule.owner, rule.signature, body: body)
+        let (out, hits) = Engine.transformSmali(input, selected: [.vpnPayload], file: "x")
+        XCTAssertEqual(hits.count, 1); XCTAssertTrue(out.contains("sget-object p8, Ljava/lang/Boolean;->FALSE"))
+        XCTAssertTrue(out.contains("iput-object p9, p0, \(rule.owner)->other"))
+        XCTAssertEqual(Engine.transformSmali(out, selected: [.vpnPayload], file: "x").1.count, 0)
+        XCTAssertEqual(Engine.transformSmali(input.replacingOccurrences(of: "iput-object p9", with: "iput-object p8"), selected: [.vpnPayload], file: "x").1.count, 0)
+    }
+    func testNewPrivacyCatalogCounts() {
+        XCTAssertEqual(CompatibilityCatalog.expected(.extendedTelemetry).count, 15)
+        XCTAssertEqual(CompatibilityCatalog.expected(.vkStats).count, 3)
+        XCTAssertEqual(CompatibilityCatalog.expected(.vpnPayload).count, 3)
+        XCTAssertEqual(CompatibilityCatalog.expected(.manifestPrivacy).count, 4)
+    }
+}

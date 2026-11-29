@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 import PatchCore
 
 @main struct VKPatchStudioApp: App {
-    var body: some Scene { WindowGroup("VK Patch Studio") { ContentView().frame(minWidth: 760, minHeight: 740) } }
+    var body: some Scene { WindowGroup("VK Patch Studio") { ContentView().frame(minWidth: 760, minHeight: 680) } }
 }
 @MainActor final class Model: ObservableObject {
     @Published var input: URL?
@@ -63,12 +63,12 @@ struct ContentView: View {
             HStack { VStack(alignment: .leading) { Text("VK Patch Studio").font(.largeTitle.bold()); Text("Локальный модификатор Android APK").foregroundStyle(.secondary) }; Spacer(); Button("Инструменты") { showTools.toggle() }.disabled(model.busy) }
             GroupBox("Исходное приложение") { HStack { Image(systemName: "shippingbox").font(.title2); Text(model.input?.lastPathComponent ?? "APK не выбран").lineLimit(1).truncationMode(.middle); Spacer(); Button("Выбрать APK…") { model.choose() }.disabled(model.busy) }.padding(8) }.frame(maxWidth: .infinity)
             GroupBox("Модификации и приватность (экспериментальные)") {
-                VStack(alignment: .leading, spacing: 10) {
+                ScrollView { VStack(alignment: .leading, spacing: 10) {
                     ForEach(Patch.allCases) { patch in
                         Toggle(isOn: Binding(get: { model.selected.contains(patch) }, set: { enabled in if enabled { model.selected.insert(patch) } else { model.selected.remove(patch) } })) { VStack(alignment: .leading, spacing: 2) { Text(patch.title); Text(patch.detail).font(.caption).foregroundStyle(.secondary) } }.toggleStyle(.checkbox)
                     }
                     HStack { Button("Выбрать все") { model.selected = Set(Patch.allCases) }; Button("Снять все") { model.selected.removeAll() }; Spacer(); Text("Выбрано: \(model.selected.count) из \(Patch.allCases.count)").foregroundStyle(.secondary) }
-                }.padding(8).disabled(model.busy)
+                }.padding(8) }.frame(maxHeight: 340).disabled(model.busy)
             }
             HStack { Button("Только анализ") { model.start(analysis: true) }; Button("Модифицировать APK…") { model.start(analysis: false) }.buttonStyle(.borderedProminent); Spacer(); if model.busy { ProgressView().controlSize(.small) } }.disabled(model.busy || model.input == nil || model.selected.isEmpty)
             if model.total > 0 { ProgressView(value: Double(model.step), total: Double(model.total)); Text("Всего: \(model.total) · Сделано: \(model.step) · Осталось: \(max(0, model.total-model.step))").font(.caption).foregroundStyle(.secondary) }

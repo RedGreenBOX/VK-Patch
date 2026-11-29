@@ -9,6 +9,8 @@ enum PrivacyProfile {
         case builder([String])
         case vpnGetter(String, Bool)
         case musicPopup
+        case guardedNoReport(Bool, [String])
+        case vpnFieldWrite(String, Int)
     }
     struct Rule {
         let patch: Patch
@@ -51,6 +53,21 @@ enum PrivacyProfile {
             r.append(Rule(patch: .vpnPrivacy, owner: cls, signature: signature, action: .vpnGetter("isVpn", boxed)))
         }
         r.append(Rule(patch: .musicPopup, owner: music, signature: "<init>(Ljava/lang/Boolean;Ljava/lang/Integer;)V", action: .musicPopup))
+        for sig in ["reportAnr(Ljava/util/Map;)V", "putAppEnvironmentValue(Ljava/lang/String;Ljava/lang/String;)V", "putErrorEnvironmentValue(Ljava/lang/String;Ljava/lang/String;)V", "reportECommerce(Lio/appmetrica/analytics/ecommerce/ECommerceEvent;)V", "reportRevenue(Lio/appmetrica/analytics/Revenue;)V", "enableActivityAutoTracking(Landroid/app/Application;)V", "initWebViewReporting(Landroid/webkit/WebView;)V"] {
+            r.append(Rule(patch: .extendedTelemetry, owner: metrica, signature: sig, action: .noReport))
+        }
+        for sig in ["setCustomKey(Ljava/lang/String;D)V", "setCustomKey(Ljava/lang/String;F)V", "setCustomKey(Ljava/lang/String;I)V", "setCustomKey(Ljava/lang/String;J)V", "setCustomKey(Ljava/lang/String;Ljava/lang/String;)V", "setCustomKey(Ljava/lang/String;Z)V", "setCustomKeys(Lxsna/hep;)V"] {
+            r.append(Rule(patch: .extendedTelemetry, owner: crash, signature: sig, action: .noReport))
+        }
+        r.append(Rule(patch: .extendedTelemetry, owner: "Lcom/google/firebase/analytics/FirebaseAnalytics;", signature: "setCurrentScreen(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)V", action: .noReport))
+        r.append(Rule(patch: .vkStats, owner: "Lcom/vk/stat/AppStartReporter;", signature: "e(Lxsna/zx3;)V", action: .guardedNoReport(true, ["Lcom/vk/stat/model/DevNullEventKey;->h()Ljava/lang/String;", "Lcom/vk/stat/scheme/SchemeStat$TypeDevNullItem;-><init>("])))
+        let calls = "Lru/ok/android/externcalls/analytics/CallAnalyticsSender;"
+        r.append(Rule(patch: .vkStats, owner: calls, signature: "forceSendScheduledEvents()V", action: .noReport))
+        r.append(Rule(patch: .vkStats, owner: calls, signature: "send(Lru/ok/android/externcalls/analytics/events/CallAnalyticsEvent;)V", action: .noReport))
+        // Direct constructor field writes verified in the supplied DEX, independent of getters.
+        r.append(Rule(patch: .vpnPayload, owner: "Lcom/vk/stat/scheme/CommonAudioStat$TypeNetworkAudioStallItem;", signature: "<init>(JJJLjava/lang/Integer;Ljava/lang/Boolean;Ljava/lang/String;Lcom/vk/stat/scheme/CommonCoreNetworkStat$NetworkType;Lcom/vk/stat/scheme/CommonCoreNetworkStat$NetworkEffectiveType;Ljava/lang/String;)V", action: .vpnFieldWrite("p8", 13)))
+        r.append(Rule(patch: .vpnPayload, owner: "Lcom/vk/stat/scheme/MobileOfficialAppsCoreWhitelistStat$TypeShutdownDetectionActionItem;", signature: "<init>(Lcom/vk/stat/scheme/MobileOfficialAppsCoreWhitelistStat$TypeShutdownDetectionActionItem$NetworkType;Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/util/List;)V", action: .vpnFieldWrite("p4", 6)))
+        r.append(Rule(patch: .vpnPayload, owner: "Lcom/vk/stat/scheme/SchemeStat$TypeNetworkAudioItem;", signature: "<init>(Lcom/vk/stat/scheme/SchemeStat$TypeNetworkAudioItem$EventType;JIILjava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/vk/stat/scheme/MobileOfficialAppsCoreDeviceStat$NetworkInfo;Ljava/lang/String;Ljava/lang/Integer;Lcom/vk/stat/scheme/SchemeStat$TypeNetworkProtocol;Ljava/lang/Boolean;)V", action: .vpnFieldWrite("p15", 16)))
         return r
     }()
     static let byID = Dictionary(uniqueKeysWithValues: rules.map { ($0.id, $0) })
@@ -89,6 +106,26 @@ enum PrivacyProfile {
         case .noReport:
             guard signature.hasSuffix(")V"), !signature.hasPrefix("<"), isStatic == (cls == metrica), !instructions.isEmpty else { return nil }
             replacement = ["    .locals 0"] + parsed.metadata + ["    return-void"]
+        case let .guardedNoReport(expectedStatic, markers):
+            guard isStatic == expectedStatic, signature.hasSuffix(")V"),
+                  markers.allSatisfy({ marker in instructions.contains(where: { $0.hasPrefix("invoke-") && $0.contains(marker) }) }) else { return nil }
+            replacement = ["    .locals 0"] + parsed.metadata + ["    return-void"]
+        case let .vpnFieldWrite(register, total):
+            guard !isStatic, signature.hasPrefix("<init>("),
+                  [".locals 0", ".registers \(total)"].contains(parsed.registers.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  instructions.first == "invoke-direct {p0}, Ljava/lang/Object;-><init>()V",
+                  !instructions.contains(where: { $0.hasPrefix(":") || $0.hasPrefix("if-") || $0.hasPrefix("goto") || $0.hasPrefix(".catch") || $0.hasPrefix("throw") }) else { return nil }
+            let field = "iput-object \(register), p0, \(cls)->isVpn:Ljava/lang/Boolean;"
+            let indices = parsed.code.indices.filter { parsed.code[$0].trimmingCharacters(in: .whitespacesAndNewlines) == field }
+            guard indices.count == 1, let index = indices.first else { return nil }
+            let assignment = "sget-object \(register), Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;"
+            guard !instructions.contains(assignment),
+                  !parsed.code.dropFirst(index + 1).contains(where: { line in
+                      line.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "_" }).contains(Substring(register))
+                  }) else { return nil }
+            var code = parsed.code
+            code.insert("    " + assignment, at: index)
+            replacement = [parsed.registers] + parsed.metadata + code
         case let .forceArgument(register, instruction):
             guard isStatic == (cls == metrica), !instructions.isEmpty, instructions.contains(where: { $0.contains(register) }) else { return nil }
             // Preserve original implementation, replacing only the supplied opt-in value.
