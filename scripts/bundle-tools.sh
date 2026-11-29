@@ -16,9 +16,9 @@ cp "$BT/zipalign" "$BT/aapt2" "$ROOT/bin/"
 cp "$BT/lib/apksigner.jar" "$ROOT/lib/"
 cp "$BT/NOTICE.txt" "$ROOT/licenses/android-build-tools-NOTICE.txt"
 for binary in "$ROOT/bin/zipalign" "$ROOT/bin/aapt2" "$ROOT/jdk/bin/java" "$ROOT/jdk/bin/keytool"; do
-  lipo -verify_arch arm64 "$binary"
+  lipo "$binary" -verify_arch arm64
 done
-curl -fL --retry 3 --connect-timeout 20 -o "$ROOT/lib/apktool.jar" 'https://bitbucket.org/iBotPeaches/apktool/downloads/apktool_3.0.3.jar'
+curl -fL --retry 3 --connect-timeout 20 -o "$ROOT/lib/apktool.jar" 'https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar'
 echo "dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423  $ROOT/lib/apktool.jar" | shasum -a 256 -c -
 curl -fL --retry 3 --connect-timeout 20 -o "$ROOT/licenses/apktool-LICENSE" 'https://raw.githubusercontent.com/iBotPeaches/Apktool/v3.0.3/LICENSE.md'
 cat > "$ROOT/licenses/SOURCES.txt" <<'EOF'

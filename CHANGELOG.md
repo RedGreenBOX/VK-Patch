@@ -1,3 +1,8 @@
+# 0.5.0
+- Strict per-rule compatibility, duplicate detection and fail-closed preflight. Unverified candidates are report-only.
+- Five regression tests for structural compatibility.
+- Fix lipo argument order and use checksum-verified official GitHub release asset.
+
 # 0.4.0
 - Bundled local Java, Apktool, zipalign, apksigner and aapt2; checksums, notices and offline smoke test.
 - Fix macOS temporary-directory path alias handling; two new regression tests.

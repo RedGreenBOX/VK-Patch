@@ -41,7 +41,7 @@ import PatchCore
                 }.value
                 report = result
                 if analysis { step = 2; status = "Анализ завершён. APK не изменён." }
-                else if result.hits.isEmpty { step = 2; status = "Нет совпадений. APK не создан." }
+                else if !result.canApply { step = 2; status = "Совместимость не подтверждена для всех выбранных правил. APK не создан; проверьте отчёт." }
                 else { step = 7; output = target; status = "APK собран, подписан и проверен." }
             } catch { failed = true; status = error.localizedDescription }
             busy = false
@@ -76,8 +76,18 @@ struct ContentView: View {
             GroupBox("Отчёт") {
                 ScrollView { VStack(alignment: .leading, spacing: 6) {
                     if let report = model.report {
+                        Text("Версия: \(report.versionName ?? "не определена") · Код: \(report.versionCode ?? "не определён")")
                         Text("Проверено файлов: \(report.scannedFiles) · Пропущено: \(report.skippedFiles)")
-                        ForEach(report.selected) { patch in let hits = report.hits.filter { $0.patch == patch }; Text("\(patch.title): \(hits.isEmpty ? "не найдено" : String(hits.count) + " совпадений")").foregroundColor(hits.isEmpty ? .orange : .primary) }
+                        Text("Структурная проверка: \(report.canApply ? "пройдена" : "не пройдена")").foregroundColor(report.canApply ? .primary : .orange)
+                        ForEach(report.compatibility) { item in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\(item.patch.title): \(item.matched)/\(item.expected) · \(item.status)").foregroundColor(item.ready ? .primary : .orange)
+                                if item.candidateCount > 0 { Text("Непроверенных кандидатов: \(item.candidateCount)").font(.caption).foregroundStyle(.secondary) }
+                                ForEach(item.missingRules, id: \.self) { rule in Text("Нет: \(rule)").font(.caption).textSelection(.enabled) }
+                                ForEach(item.ambiguousRules, id: \.self) { rule in Text("Дубликат: \(rule)").font(.caption).textSelection(.enabled) }
+                            }
+                        }
+                        if !report.candidates.isEmpty { Text("Кандидаты не применяются: \(report.candidates.count)").foregroundStyle(.secondary) }
                         ForEach(Array(report.hits.enumerated()), id: \.offset) { _, hit in Text("\(hit.file): \(hit.target)").font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
                     } else { Text("Здесь появятся совпадения. Их наличие не доказывает устранение рекламы.").foregroundStyle(.secondary) }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(6) }.frame(minHeight: 100)

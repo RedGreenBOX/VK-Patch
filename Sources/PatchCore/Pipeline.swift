@@ -59,7 +59,7 @@ public enum Pipeline {
         event(1, "Поиск \(selected.count) категорий правил…")
         let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis)
         event(2, "Совпадений: \(report.hits.count). Без совпадений: \(report.missing.count).")
-        guard let output, !report.hits.isEmpty else { return report }
+        guard let output, report.canApply else { return report }
         let unsigned = root.appendingPathComponent("unsigned.apk"), aligned = root.appendingPathComponent("aligned.apk"), signed = root.appendingPathComponent("signed.apk")
         _ = try run(tools.apktool, ["b", "-o", unsigned.path, decoded.path], 3)
         event(3, "Пересборка завершена. Выравнивание…")

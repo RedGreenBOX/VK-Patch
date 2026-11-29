@@ -27,9 +27,9 @@ final class PatchCoreTests: XCTestCase {
         let directory = root.appendingPathComponent("smali_classes2"); try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try "<manifest package=\"com.vkontakte.android\"/>".write(to: root.appendingPathComponent("AndroidManifest.xml"), atomically: true, encoding: .utf8)
         let file = directory.appendingPathComponent("Flag.smali"); let source = smali(); try source.write(to: file, atomically: true, encoding: .utf8)
-        let report = try Engine.inspect(root: root, selected: [.music, .video], analysisOnly: true)
+        let report = try Engine.inspect(root: root, selected: [.music, .video], analysisOnly: true, strict: false)
         XCTAssertEqual(report.hits.count, 1); XCTAssertEqual(report.missing, [.video]); XCTAssertEqual(try String(contentsOf: file), source)
-        _ = try Engine.inspect(root: root, selected: [.music], analysisOnly: false); XCTAssertNotEqual(try String(contentsOf: file), source)
+        _ = try Engine.inspect(root: root, selected: [.music], analysisOnly: false, strict: false); XCTAssertNotEqual(try String(contentsOf: file), source)
     }
     func testWrongPackage() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString); defer { try? FileManager.default.removeItem(at: root) }
@@ -141,7 +141,7 @@ extension PatchCoreTests {
         try "<manifest package=\"com.vkontakte.android\"/>".write(to: real.appendingPathComponent("AndroidManifest.xml"), atomically: true, encoding: .utf8)
         try smali().write(to: smaliDir.appendingPathComponent("Flags.smali"), atomically: true, encoding: .utf8)
         try fm.createSymbolicLink(at: link, withDestinationURL: real)
-        let report = try Engine.inspect(root: link, selected: [.music], analysisOnly: true)
+        let report = try Engine.inspect(root: link, selected: [.music], analysisOnly: true, strict: false)
         XCTAssertEqual(report.hits.map(\.file), ["smali_classes2/Flags.smali"])
     }
     func testDiscoverCompleteBundledToolchain() throws {
@@ -159,5 +159,69 @@ extension PatchCoreTests {
         XCTAssertEqual(tools.keytool, bin.appendingPathComponent("keytool").path)
         XCTAssertEqual(tools.zipalign, bin.appendingPathComponent("zipalign").path)
         XCTAssertEqual(tools.apksigner, bin.appendingPathComponent("apksigner").path)
+    }
+}
+
+extension PatchCoreTests {
+    private func audioFixture(_ root: URL, fields: [String]) throws -> URL {
+        let fm = FileManager.default, dir = root.appendingPathComponent("smali_classes2")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.vkontakte.android\" android:versionName=\"10.1\" android:versionCode=\"70000\"/>".write(to: root.appendingPathComponent("AndroidManifest.xml"), atomically: true, encoding: .utf8)
+        let cls = "Lcom/vk/api/generated/audio/dto/AudioAdsConfigDto;"
+        let source = ".class public \(cls)\n.super Ljava/lang/Object;\n" + fields.enumerated().map { index, field in
+            ".method public obfuscated\(index)()Ljava/util/List;\n    .locals 1\n    iget-object v0, p0, \(cls)->\(field):Ljava/util/List;\n    return-object v0\n.end method\n"
+        }.joined()
+        let url = dir.appendingPathComponent("Audio.smali")
+        try source.write(to: url, atomically: true, encoding: .utf8)
+        try smali().write(to: dir.appendingPathComponent("Generic.smali"), atomically: true, encoding: .utf8)
+        return url
+    }
+    func testStructuralCompatibilityAcrossVersion() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = try audioFixture(root, fields: ["sections", "typesAllowed"])
+        let before = try String(contentsOf: file)
+        let report = try Engine.inspect(root: root, selected: [.music], analysisOnly: true)
+        XCTAssertTrue(report.canApply); XCTAssertEqual(report.versionCode, "70000")
+        XCTAssertEqual(report.compatibility.first?.matched, 2); XCTAssertEqual(report.candidates.count, 1)
+        XCTAssertEqual(try String(contentsOf: file), before)
+        let applied = try Engine.inspect(root: root, selected: [.music], analysisOnly: false)
+        XCTAssertTrue(applied.canApply)
+        XCTAssertTrue(try String(contentsOf: file).contains("Collections;->emptyList()"))
+        let generic = file.deletingLastPathComponent().appendingPathComponent("Generic.smali")
+        XCTAssertEqual(try String(contentsOf: generic), smali())
+    }
+    func testPartialCoverageBlocksAllWrites() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = try audioFixture(root, fields: ["sections"])
+        let before = try String(contentsOf: file)
+        let report = try Engine.inspect(root: root, selected: [.music], analysisOnly: false)
+        XCTAssertFalse(report.canApply); XCTAssertEqual(report.compatibility.first?.missingRules.count, 1)
+        XCTAssertEqual(try String(contentsOf: file), before)
+    }
+    func testDuplicateCoverageBlocksAllWrites() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = try audioFixture(root, fields: ["sections", "typesAllowed", "sections"])
+        let before = try String(contentsOf: file)
+        let report = try Engine.inspect(root: root, selected: [.music], analysisOnly: false)
+        XCTAssertFalse(report.canApply); XCTAssertEqual(report.compatibility.first?.ambiguousRules.count, 1)
+        XCTAssertEqual(try String(contentsOf: file), before)
+    }
+    func testCandidatesNeverAppliedByStrictMode() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try audioFixture(root, fields: [])
+        let report = try Engine.inspect(root: root, selected: [.music], analysisOnly: false)
+        XCTAssertFalse(report.canApply); XCTAssertEqual(report.hits.count, 0); XCTAssertEqual(report.candidates.count, 1)
+    }
+    func testMissingOtherCategoryBlocksAllWrites() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = try audioFixture(root, fields: ["sections", "typesAllowed"])
+        let before = try String(contentsOf: file)
+        let report = try Engine.inspect(root: root, selected: [.music, .video], analysisOnly: false)
+        XCTAssertFalse(report.canApply); XCTAssertEqual(try String(contentsOf: file), before)
     }
 }
