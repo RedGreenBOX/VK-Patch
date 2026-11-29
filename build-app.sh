@@ -1,0 +1,30 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+if [[ $(uname -s) != Darwin ]]; then echo 'Для сборки .app необходима macOS.' >&2; exit 1; fi
+BUILD_NUMBER="${GITHUB_RUN_NUMBER:-3}"
+[[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]] || exit 1
+swift build -c release
+BIN="$(swift build -c release --show-bin-path)/VKPatchStudio"
+APP="$PWD/dist/VK Patch Studio.app"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS"
+cp "$BIN" "$APP/Contents/MacOS/VKPatchStudio"
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>VKPatchStudio</string>
+<key>CFBundleIdentifier</key><string>local.vkpatchstudio</string>
+<key>CFBundleName</key><string>VK Patch Studio</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+PLIST
+plutil -lint "$APP/Contents/Info.plist"
+codesign --force --sign - "$APP"
+codesign --verify --strict --verbose=2 "$APP"
+echo "Собрано: $APP"

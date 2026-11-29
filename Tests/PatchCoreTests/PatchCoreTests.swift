@@ -1,0 +1,131 @@
+import XCTest
+@testable import PatchCore
+
+final class PatchCoreTests: XCTestCase {
+    func smali(_ cls: String = "Lcom/vk/example/Flags;", _ method: String = "isAudioAdsEnabled()Z", body: String = "    .locals 1\n    const/4 v0, 0x1\n    return v0") -> String { ".class public \(cls)\n.super Ljava/lang/Object;\n.method public \(method)\n\(body)\n.end method\n" }
+    func testMusicFlag() {
+        let (out, hits) = Engine.transformSmali(smali(), selected: [.music], file: "x")
+        XCTAssertEqual(hits.count, 1); XCTAssertTrue(out.contains("const/4 v0, 0x0"))
+    }
+    func testVideoAndFeed() {
+        for (patch, method) in [(Patch.video, "isVideoAdsEnabled()Z"), (.feed, "isFeedAdsEnabled()Z")] { XCTAssertEqual(Engine.transformSmali(smali("Lcom/vkontakte/test;", method), selected: [patch], file: "x").1.count, 1) }
+    }
+    func testWrongSelection() { let input = smali(); XCTAssertEqual(Engine.transformSmali(input, selected: [.video], file: "x").0, input) }
+    func testWrongNamespace() { let input = smali("Lcom/other/Test;"); XCTAssertEqual(Engine.transformSmali(input, selected: [.music], file: "x").0, input) }
+    func testOverloadUntouched() { let input = smali("Lcom/vk/Test;", "isAudioAdsEnabled(I)Z"); XCTAssertEqual(Engine.transformSmali(input, selected: [.music], file: "x").0, input) }
+    func testNonAdUntouched() { let input = smali("Lcom/vk/Test;", "isPremiumEnabled()Z"); XCTAssertEqual(Engine.transformSmali(input, selected: Set(Patch.allCases), file: "x").0, input) }
+    func testSDK() { let input = smali("Lcom/google/android/gms/ads/BaseAdView;", "loadAd(Lcom/google/android/gms/ads/AdRequest;)V", body: "    .locals 0\n    nop\n    return-void"); let (out, hits) = Engine.transformSmali(input, selected: [.banners], file: "x"); XCTAssertEqual(hits.count, 1); XCTAssertFalse(out.contains("nop")) }
+    func testAnnotationSkipped() { let input = smali(body: "    .locals 1\n    .annotation runtime Ltest;\n    .end annotation\n    const/4 v0, 0x1\n    return v0"); XCTAssertEqual(Engine.transformSmali(input, selected: [.music], file: "x").0, input) }
+    func testIdempotence() { let (out, _) = Engine.transformSmali(smali(), selected: [.music], file: "x"); XCTAssertEqual(Engine.transformSmali(out, selected: [.music], file: "x").1.count, 0) }
+    func testXML() {
+        let input = "<LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\"><View android:id=\"@+id/ad_banner\"/><View android:id=\"@+id/content\" android:visibility=\"visible\"/></LinearLayout>"
+        let (out, hits) = Engine.transformLayout(input, selected: [.banners], file: "x")
+        XCTAssertEqual(hits.count, 1); XCTAssertTrue(out.contains("android:visibility=\"gone\""), out); XCTAssertTrue(out.contains("android:visibility=\"visible\"")); XCTAssertEqual(Engine.transformLayout(out, selected: [.banners], file: "x").1.count, 0)
+    }
+    func testAnalysisAndWrite() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString); defer { try? FileManager.default.removeItem(at: root) }
+        let directory = root.appendingPathComponent("smali_classes2"); try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try "<manifest package=\"com.vkontakte.android\"/>".write(to: root.appendingPathComponent("AndroidManifest.xml"), atomically: true, encoding: .utf8)
+        let file = directory.appendingPathComponent("Flag.smali"); let source = smali(); try source.write(to: file, atomically: true, encoding: .utf8)
+        let report = try Engine.inspect(root: root, selected: [.music, .video], analysisOnly: true)
+        XCTAssertEqual(report.hits.count, 1); XCTAssertEqual(report.missing, [.video]); XCTAssertEqual(try String(contentsOf: file), source)
+        _ = try Engine.inspect(root: root, selected: [.music], analysisOnly: false); XCTAssertNotEqual(try String(contentsOf: file), source)
+    }
+    func testWrongPackage() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString); defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "<manifest package=\"other\"/>".write(to: root.appendingPathComponent("AndroidManifest.xml"), atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try Engine.inspect(root: root, selected: [.music], analysisOnly: true))
+    }
+}
+
+extension PatchCoreTests {
+    func testProfileAudioGetter() {
+        let cls = "Lcom/vk/api/generated/audio/dto/AudioAdsConfigDto;"
+        let input = smali(cls, "g()Ljava/util/List;", body: "    .locals 1\n    iget-object v0, p0, \(cls)->typesAllowed:Ljava/util/List;\n    return-object v0")
+        let (out, hits) = Engine.transformSmali(input, selected: [.music], file: "sample")
+        XCTAssertEqual(hits.count, 1); XCTAssertTrue(out.contains("Collections;->emptyList()"))
+        XCTAssertEqual(Engine.transformSmali(out, selected: [.music], file: "sample").1.count, 0)
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.video], file: "sample").0, input)
+    }
+    func testProfileObfuscatedVideoGetter() {
+        let cls = "Lcom/vk/api/generated/video/dto/VideoVideoAdsInstreamSectionsDto;"
+        for field in ["preroll", "midroll", "postroll"] {
+            let input = smali(cls, "zz()Ljava/util/List;", body: "    .registers 2\n    .line 1\n    iget-object v0, p0, \(cls)->\(field):Ljava/util/List;\n    return-object v0")
+            XCTAssertEqual(Engine.transformSmali(input, selected: [.video], file: "sample").1.count, 1)
+        }
+    }
+    func testProfileRefusesUnexpectedFieldOrCode() {
+        let cls = "Lcom/vk/api/generated/audio/dto/AudioAdsConfigDto;"
+        for body in ["iget-object v0, p0, \(cls)->other:Ljava/util/List;\nreturn-object v0", "iget-object v0, p0, \(cls)->sections:Ljava/util/List;\nnop\nreturn-object v0", "iget-object v0, p0, \(cls)->sections:Ljava/util/List;\nreturn-object p0"] {
+            let input = smali(cls, "d()Ljava/util/List;", body: "    .locals 1\n" + body)
+            XCTAssertEqual(Engine.transformSmali(input, selected: [.music], file: "sample").0, input)
+        }
+    }
+    func testMyTargetBanner() {
+        let cls = "Lcom/my/target/ads/MyTargetView;"
+        for method in ["load()V", "loadFromBid(Ljava/lang/String;)V"] {
+            let input = smali(cls, method, body: "    .locals 0\n    nop\n    return-void")
+            XCTAssertEqual(Engine.transformSmali(input, selected: [.banners], file: "sample").1.count, 1)
+            XCTAssertEqual(Engine.transformSmali(input, selected: [.music], file: "sample").0, input)
+        }
+    }
+}
+
+extension PatchCoreTests {
+    private func filterInput(_ rule: ListFilterProfile.Rule, field: String = "items", annotation: Bool = false) -> String {
+        let meta = annotation ? "    .annotation system Ldalvik/annotation/Signature;\n        value = {\"()Ljava/util/List;\"}\n    .end annotation\n" : ""
+        return smali(rule.owner, "z()Ljava/util/List;", body: "    .locals 1\n" + meta + "    iget-object v0, p0, \(rule.owner)->\(field):Ljava/util/List;\n    return-object v0")
+    }
+    func testNewsFilterPreservesListAndAnnotation() {
+        let rule = ListFilterProfile.rules[0], input = filterInput(rule, annotation: true)
+        let (out, hits) = Engine.transformSmali(input, selected: [.feed], file: "x", availableClasses: Set(rule.excluded))
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertTrue(out.contains("instance-of v3, v4, " + rule.excluded[0]))
+        XCTAssertTrue(out.contains("ArrayList;->add(Ljava/lang/Object;)Z"))
+        XCTAssertTrue(out.contains(".annotation system Ldalvik/annotation/Signature;"))
+        XCTAssertTrue(out.contains("if-eqz v0, :vkpatch_null"))
+        XCTAssertEqual(Engine.transformSmali(out, selected: [.feed], file: "x").0, out)
+    }
+    func testClipsFilterAllEightTypes() {
+        let rule = ListFilterProfile.rules[1], input = filterInput(rule)
+        let (out, hits) = Engine.transformSmali(input, selected: [.clips], file: "x", availableClasses: Set(rule.excluded))
+        XCTAssertEqual(hits.count, 1); XCTAssertEqual(rule.excluded.count, 8)
+        for cls in rule.excluded { XCTAssertTrue(out.contains("instance-of v3, v4, " + cls)) }
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.feed], file: "x").0, input)
+    }
+    func testFiltersRequireAllTypes() {
+        for rule in ListFilterProfile.rules {
+            let input = filterInput(rule)
+            XCTAssertEqual(Engine.transformSmali(input, selected: [rule.patch], file: "x", availableClasses: Set(rule.excluded.dropLast())).0, input)
+        }
+    }
+    func testFiltersRejectWrongFieldAndStaticMethod() {
+        for rule in ListFilterProfile.rules {
+            let input = filterInput(rule, field: "profiles")
+            XCTAssertEqual(Engine.transformSmali(input, selected: [rule.patch], file: "x").0, input)
+            let staticInput = filterInput(rule).replacingOccurrences(of: ".method public ", with: ".method public static ")
+            XCTAssertEqual(Engine.transformSmali(staticInput, selected: [rule.patch], file: "x").0, staticInput)
+        }
+    }
+    func testOriginalProfilePreservesGenericAnnotation() {
+        let cls = "Lcom/vk/api/generated/audio/dto/AudioAdsConfigDto;"
+        let input = smali(cls, "g()Ljava/util/List;", body: "    .locals 1\n    .annotation system Ldalvik/annotation/Signature;\n        value = {\"()Ljava/util/List;\"}\n    .end annotation\n    iget-object v0, p0, \(cls)->sections:Ljava/util/List;\n    return-object v0")
+        let (out, hits) = Engine.transformSmali(input, selected: [.music], file: "x")
+        XCTAssertEqual(hits.count, 1); XCTAssertTrue(out.contains(".annotation system Ldalvik/annotation/Signature;"))
+    }
+    func testInspectRequiresPublicClassFile() throws {
+        let fm = FileManager.default, root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let dir = root.appendingPathComponent("smali_classes19")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "<manifest package=\"com.vkontakte.android\"/>".write(to: root.appendingPathComponent("AndroidManifest.xml"), atomically: true, encoding: .utf8)
+        let rule = ListFilterProfile.rules[0]
+        try filterInput(rule).write(to: dir.appendingPathComponent("Response.smali"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try Engine.inspect(root: root, selected: [.feed], analysisOnly: true).hits.count, 0)
+        let cls = rule.excluded[0], file = dir.appendingPathComponent(String(cls.dropFirst().dropLast()) + ".smali")
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try ".class public final \(cls)\n.super Ljava/lang/Object;\n".write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try Engine.inspect(root: root, selected: [.feed], analysisOnly: true).hits.count, 1)
+    }
+}

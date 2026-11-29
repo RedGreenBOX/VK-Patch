@@ -1,0 +1,92 @@
+#if os(macOS)
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+import PatchCore
+
+@main struct VKPatchStudioApp: App {
+    var body: some Scene { WindowGroup("VK Patch Studio") { ContentView().frame(minWidth: 760, minHeight: 600) } }
+}
+@MainActor final class Model: ObservableObject {
+    @Published var input: URL?
+    @Published var selected = Set(Patch.allCases)
+    @Published var tools = Tools.discover()
+    @Published var busy = false
+    @Published var step = 0
+    @Published var total = 0
+    @Published var status = "Выберите исходный APK."
+    @Published var report: Report?
+    @Published var output: URL?
+    @Published var failed = false
+    func choose() {
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]; panel.allowsMultipleSelection = false; panel.canChooseDirectories = false
+        if panel.runModal() == .OK { input = panel.url; report = nil; output = nil; step = 0; total = 0; failed = false; status = "APK выбран." }
+    }
+    func start(analysis: Bool) {
+        guard let input, !busy, !selected.isEmpty else { return }
+        var destination: URL? = nil
+        if !analysis {
+            let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]; panel.nameFieldStringValue = input.deletingPathExtension().lastPathComponent + "-patched.apk"
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            destination = url
+        }
+        let settings = tools, patches = selected, target = destination
+        busy = true; failed = false; step = 0; total = analysis ? 2 : 7; report = nil; output = nil; status = "Запуск…"
+        Task {
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try Pipeline.run(input: input, output: target, selected: patches, tools: settings) { event in
+                        Task { @MainActor [weak self] in guard let self, self.busy else { return }; if event.step >= self.step { self.step = event.step; self.total = event.total; self.status = event.message } }
+                    }
+                }.value
+                report = result
+                if analysis { step = 2; status = "Анализ завершён. APK не изменён." }
+                else if result.hits.isEmpty { step = 2; status = "Нет совпадений. APK не создан." }
+                else { step = 7; output = target; status = "APK собран, подписан и проверен." }
+            } catch { failed = true; status = error.localizedDescription }
+            busy = false
+        }
+    }
+    func exportReport() {
+        guard let report else { return }
+        let panel = NSSavePanel(); panel.allowedContentTypes = [.json]; panel.nameFieldStringValue = "vkpatch-report.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]; try encoder.encode(report).write(to: url, options: .atomic) }
+        catch { failed = true; status = error.localizedDescription }
+    }
+}
+struct ContentView: View {
+    @StateObject private var model = Model()
+    @State private var showTools = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack { VStack(alignment: .leading) { Text("VK Patch Studio").font(.largeTitle.bold()); Text("Локальный модификатор Android APK").foregroundStyle(.secondary) }; Spacer(); Button("Инструменты") { showTools.toggle() }.disabled(model.busy) }
+            GroupBox("Исходное приложение") { HStack { Image(systemName: "shippingbox").font(.title2); Text(model.input?.lastPathComponent ?? "APK не выбран").lineLimit(1).truncationMode(.middle); Spacer(); Button("Выбрать APK…") { model.choose() }.disabled(model.busy) }.padding(8) }.frame(maxWidth: .infinity)
+            GroupBox("Модификации (экспериментальные)") {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Patch.allCases) { patch in
+                        Toggle(isOn: Binding(get: { model.selected.contains(patch) }, set: { enabled in if enabled { model.selected.insert(patch) } else { model.selected.remove(patch) } })) { VStack(alignment: .leading, spacing: 2) { Text(patch.title); Text(patch.detail).font(.caption).foregroundStyle(.secondary) } }.toggleStyle(.checkbox)
+                    }
+                    HStack { Button("Выбрать все") { model.selected = Set(Patch.allCases) }; Button("Снять все") { model.selected.removeAll() }; Spacer(); Text("Выбрано: \(model.selected.count) из \(Patch.allCases.count)").foregroundStyle(.secondary) }
+                }.padding(8).disabled(model.busy)
+            }
+            HStack { Button("Только анализ") { model.start(analysis: true) }; Button("Модифицировать APK…") { model.start(analysis: false) }.buttonStyle(.borderedProminent); Spacer(); if model.busy { ProgressView().controlSize(.small) } }.disabled(model.busy || model.input == nil || model.selected.isEmpty)
+            if model.total > 0 { ProgressView(value: Double(model.step), total: Double(model.total)); Text("Всего: \(model.total) · Сделано: \(model.step) · Осталось: \(max(0, model.total-model.step))").font(.caption).foregroundStyle(.secondary) }
+            Text(model.status).foregroundColor(model.failed ? .red : .primary).textSelection(.enabled).lineLimit(5)
+            GroupBox("Отчёт") {
+                ScrollView { VStack(alignment: .leading, spacing: 6) {
+                    if let report = model.report {
+                        Text("Проверено файлов: \(report.scannedFiles) · Пропущено: \(report.skippedFiles)")
+                        ForEach(report.selected) { patch in let hits = report.hits.filter { $0.patch == patch }; Text("\(patch.title): \(hits.isEmpty ? "не найдено" : String(hits.count) + " совпадений")").foregroundColor(hits.isEmpty ? .orange : .primary) }
+                        ForEach(Array(report.hits.enumerated()), id: \.offset) { _, hit in Text("\(hit.file): \(hit.target)").font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
+                    } else { Text("Здесь появятся совпадения. Их наличие не доказывает устранение рекламы.").foregroundStyle(.secondary) }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(6) }.frame(minHeight: 100)
+            }
+            HStack { Button("Сохранить отчёт…") { model.exportReport() }.disabled(model.report == nil || model.busy); if let output = model.output { Button("Показать APK в Finder") { NSWorkspace.shared.activateFileViewerSelecting([output]) } }; Spacer() }
+        }.padding(24).sheet(isPresented: $showTools) { VStack(alignment: .leading, spacing: 12) { Text("Пути к инструментам").font(.title2.bold()); TextField("apktool", text: $model.tools.apktool); TextField("zipalign", text: $model.tools.zipalign); TextField("apksigner", text: $model.tools.apksigner); TextField("keytool", text: $model.tools.keytool); HStack { Button("Автопоиск") { model.tools = Tools.discover() }; Spacer(); Button("Готово") { showTools = false }.keyboardShortcut(.defaultAction) } }.padding(24).frame(width: 600) }
+    }
+}
+#else
+import Foundation
+@main struct UnsupportedPlatform { static func main() { print("GUI доступен на macOS 13 или новее. Для проверки ядра: swift test") } }
+#endif

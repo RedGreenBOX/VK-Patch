@@ -1,0 +1,86 @@
+import Foundation
+
+public struct Tools: Sendable {
+    public var apktool: String
+    public var zipalign: String
+    public var apksigner: String
+    public var keytool: String
+    public init(apktool: String, zipalign: String, apksigner: String, keytool: String) { self.apktool = apktool; self.zipalign = zipalign; self.apksigner = apksigner; self.keytool = keytool }
+    public static func discover() -> Tools {
+        let env = ProcessInfo.processInfo.environment, fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        let roots = [env["ANDROID_SDK_ROOT"], env["ANDROID_HOME"], home + "/Library/Android/sdk"].compactMap { $0 }
+        let buildTools = roots.flatMap { root -> [String] in
+            let folder = root + "/build-tools"
+            return ((try? fm.contentsOfDirectory(atPath: folder)) ?? []).sorted { $0.compare($1, options: .numeric) == .orderedDescending }.map { folder + "/" + $0 }
+        }
+        let path = (env["PATH"] ?? "").split(separator: ":").map(String.init) + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+        func locate(_ name: String, _ extra: [String] = []) -> String { (extra + path).map { $0 + "/" + name }.first { fm.isExecutableFile(atPath: $0) } ?? "" }
+        let java = env["JAVA_HOME"].map { [$0 + "/bin"] } ?? []
+        return Tools(apktool: locate("apktool"), zipalign: locate("zipalign", buildTools), apksigner: locate("apksigner", buildTools), keytool: locate("keytool", java))
+    }
+}
+public struct Event: Sendable {
+    public let step: Int
+    public let total: Int
+    public let message: String
+}
+public enum Pipeline {
+    static func command(_ path: String, _ args: [String], log: URL) throws -> String {
+        let fm = FileManager.default
+        guard !path.isEmpty, path.hasPrefix("/"), fm.isExecutableFile(atPath: path) else { throw PatchError("Не найден исполняемый инструмент: \(path.isEmpty ? "пустой путь" : path)") }
+        _ = fm.createFile(atPath: log.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: log)
+        let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = args
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = (env["PATH"] ?? "") + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        process.environment = env; process.standardOutput = handle; process.standardError = handle; process.standardInput = FileHandle.nullDevice
+        defer { try? handle.close() }
+        try process.run(); process.waitUntilExit(); try handle.synchronize()
+        let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        guard process.terminationStatus == 0, process.terminationReason == .exit else { throw PatchError("\(URL(fileURLWithPath: path).lastPathComponent): код \(process.terminationStatus)\n\(text.suffix(5000))") }
+        return text
+    }
+    public static func run(input: URL, output: URL?, selected: Set<Patch>, tools: Tools, progress: @Sendable (Event) -> Void) throws -> Report {
+        let fm = FileManager.default, analysis = output == nil, total = analysis ? 2 : 7
+        guard input.pathExtension.lowercased() == "apk", !selected.isEmpty else { throw PatchError("Выберите APK и хотя бы одну модификацию.") }
+        if let output { guard input.resolvingSymlinksInPath().standardizedFileURL != output.resolvingSymlinksInPath().standardizedFileURL, output.pathExtension.lowercased() == "apk", !fm.fileExists(atPath: output.path) else { throw PatchError("Выходной APK должен иметь новое имя и не существовать.") } }
+        let root = fm.temporaryDirectory.appendingPathComponent("vkpatch-" + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]); defer { try? fm.removeItem(at: root) }
+        func run(_ path: String, _ args: [String], _ step: Int) throws -> String { try command(path, args, log: root.appendingPathComponent("step-\(step).log")) }
+        func event(_ step: Int, _ message: String) { progress(Event(step: step, total: total, message: message)) }
+        let decoded = root.appendingPathComponent("decoded")
+        event(0, "Декомпиляция APK…")
+        _ = try run(tools.apktool, ["d", "-o", decoded.path, input.path], 1)
+        event(1, "Поиск \(selected.count) категорий правил…")
+        let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis)
+        event(2, "Совпадений: \(report.hits.count). Без совпадений: \(report.missing.count).")
+        guard let output, !report.hits.isEmpty else { return report }
+        let unsigned = root.appendingPathComponent("unsigned.apk"), aligned = root.appendingPathComponent("aligned.apk"), signed = root.appendingPathComponent("signed.apk")
+        _ = try run(tools.apktool, ["b", "-o", unsigned.path, decoded.path], 3)
+        event(3, "Пересборка завершена. Выравнивание…")
+        _ = try run(tools.zipalign, ["-P", "16", "-f", "4", unsigned.path, aligned.path], 4)
+        event(4, "Подготовка локального тестового ключа…")
+        let keyDir = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("VKPatchStudio", isDirectory: true)
+        try fm.createDirectory(at: keyDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let key = keyDir.appendingPathComponent("local-test.p12")
+        if !fm.fileExists(atPath: key.path) {
+            let tempKey = keyDir.appendingPathComponent(UUID().uuidString + ".p12")
+            defer { try? fm.removeItem(at: tempKey) }
+            _ = try run(tools.keytool, ["-genkeypair", "-keystore", tempKey.path, "-storetype", "PKCS12", "-storepass", "android", "-keypass", "android", "-alias", "vkpatch", "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000", "-dname", "CN=Local APK Test"], 5)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempKey.path)
+            do { try fm.moveItem(at: tempKey, to: key) } catch { if !fm.fileExists(atPath: key.path) { throw error } }
+        }
+        event(5, "Подпись APK…")
+        _ = try run(tools.apksigner, ["sign", "--ks", key.path, "--ks-key-alias", "vkpatch", "--ks-pass", "pass:android", "--key-pass", "pass:android", "--out", signed.path, aligned.path], 6)
+        event(6, "Проверка подписи и выравнивания…")
+        _ = try run(tools.apksigner, ["verify", "--verbose", signed.path], 7)
+        _ = try run(tools.zipalign, ["-c", "-P", "16", "4", signed.path], 8)
+        // Publish only after verification. Move a staged file within the destination directory.
+        let staged = output.deletingLastPathComponent().appendingPathComponent(".vkpatch-" + UUID().uuidString + ".apk")
+        defer { try? fm.removeItem(at: staged) }
+        try fm.copyItem(at: signed, to: staged); try fm.moveItem(at: staged, to: output)
+        event(7, "Готово: \(output.lastPathComponent)")
+        return report
+    }
+}

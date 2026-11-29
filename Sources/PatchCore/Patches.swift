@@ -1,0 +1,175 @@
+import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
+
+public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
+    case music, video, feed, clips, banners
+    public var id: String { rawValue }
+    public var title: String { switch self {
+    case .music: return "Реклама в музыке"
+    case .video: return "Реклама в видео"
+    case .feed: return "Реклама в ленте"
+    case .clips: return "Реклама в клипах"
+    case .banners: return "Баннеры и рекламные SDK"
+    } }
+    public var detail: String { switch self {
+    case .music: return "Флаги и списки конфигурации аудиорекламы"
+    case .video: return "Флаги и списки рекламных пауз видео"
+    case .feed: return "Фильтрация рекламных DTO в списке публикаций"
+    case .clips: return "Фильтрация рекламных DTO в рекомендованных клипах"
+    case .banners: return "Известные загрузчики SDK, включая myTarget, и рекламные View"
+    } }
+}
+public struct Hit: Codable, Sendable, Equatable {
+    public let patch: Patch
+    public let file: String
+    public let target: String
+}
+public struct Report: Codable, Sendable {
+    public let package: String
+    public let analysisOnly: Bool
+    public let selected: [Patch]
+    public let hits: [Hit]
+    public let scannedFiles: Int
+    public let skippedFiles: Int
+    public var missing: [Patch] { selected.filter { p in !hits.contains { $0.patch == p } } }
+}
+public struct PatchError: LocalizedError, Sendable {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var errorDescription: String? { message }
+}
+public enum Engine {
+    // Exact names, not substring matching. VK-specific flags are unverified candidates.
+    static let flags: [Patch: Set<String>] = [
+        .music: ["isAudioAdsEnabled", "isAudioAdEnabled", "isMusicAdsEnabled", "isMusicAdEnabled", "shouldShowAudioAds", "shouldShowMusicAds"],
+        .video: ["isVideoAdsEnabled", "isVideoAdEnabled", "shouldShowVideoAds", "isPrerollEnabled", "isPrerollAdEnabled", "isMidrollAdEnabled"],
+        .feed: ["isFeedAdsEnabled", "isFeedAdEnabled", "shouldShowFeedAds", "isNewsfeedAdsEnabled"],
+        .banners: ["isBannerAdsEnabled", "shouldShowBannerAds"]
+    ]
+    static let sdk: Set<String> = [
+        "Lcom/google/android/gms/ads/BaseAdView;->loadAd(Lcom/google/android/gms/ads/AdRequest;)V",
+        "Lcom/google/android/gms/ads/AdView;->loadAd(Lcom/google/android/gms/ads/AdRequest;)V",
+        "Lcom/yandex/mobile/ads/banner/BannerAdView;->loadAd(Lcom/yandex/mobile/ads/common/AdRequest;)V",
+        "Lcom/my/target/ads/MyTargetView;->load()V",
+        "Lcom/my/target/ads/MyTargetView;->loadFromBid(Ljava/lang/String;)V"
+    ]
+    static let viewIDs: [Patch: Set<String>] = [
+        .music: ["audio_ad_banner", "music_ad_banner"], .video: ["video_ad_banner", "video_ad_overlay"],
+        .feed: ["feed_ad_banner", "newsfeed_ad_banner"], .banners: ["ad_banner", "banner_ad", "ad_view", "ad_container", "banner_ad_view"]
+    ]
+    static func vkClass(_ s: String) -> Bool {
+        ["Lcom/vkontakte/", "Lcom/vk/", "Lru/vk/"].contains { s.hasPrefix($0) }
+    }
+    static func splitAnnotations(_ body: [String]) -> ([String]?, [String]) {
+        var code: [String] = [], annotations: [String] = [], inside = false
+        for line in body {
+            let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if inside {
+                if t.hasPrefix(".annotation") || t.hasPrefix(".subannotation") { return (nil, []) }
+                annotations.append(line)
+                if t == ".end annotation" { inside = false }
+            } else if t == ".annotation system Ldalvik/annotation/Signature;" {
+                inside = true; annotations.append(line)
+            } else if t.hasPrefix(".annotation") || t.hasPrefix(".param") || t.hasPrefix(".parameter") {
+                return (nil, [])
+            } else { code.append(line) }
+        }
+        return inside ? (nil, []) : (code, annotations)
+    }
+    public static func transformSmali(_ source: String, selected: Set<Patch>, file: String, availableClasses: Set<String>? = nil) -> (String, [Hit]) {
+        let lines = source.components(separatedBy: "\n")
+        guard let declaration = lines.first(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix(".class ") }), let cls = declaration.split(whereSeparator: { $0.isWhitespace }).last.map(String.init) else { return (source, []) }
+        var out: [String] = [], hits: [Hit] = [], i = 0
+        while i < lines.count {
+            let header = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard header.hasPrefix(".method "), let end = lines[(i+1)...].firstIndex(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == ".end method" }) else { out.append(lines[i]); i += 1; continue }
+            let words = header.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            let sig = words.last ?? ""
+            let name = String(sig.prefix(while: { $0 != "(" }))
+            let body = lines[(i+1)..<end]
+            var match: Patch? = nil
+            var listGetter = false
+            var listFilter: ListFilterProfile.Rule?
+            let (codeBody, annotations) = splitAnnotations(Array(body))
+            let hasRegisters = body.contains { let t = $0.trimmingCharacters(in: .whitespaces); return t.hasPrefix(".locals ") || t.hasPrefix(".registers ") }
+            if hasRegisters, !words.contains("static"), !words.contains("abstract"), !words.contains("native"), !words.contains("synchronized"), !words.contains("declared-synchronized"), let codeBody, let filter = ListFilterProfile.match(cls: cls, signature: sig, body: codeBody, available: availableClasses), selected.contains(filter.patch) {
+                match = filter.patch; listFilter = filter
+            } else if hasRegisters, !words.contains("static"), !words.contains("abstract"), !words.contains("native"), !words.contains("synchronized"), !words.contains("declared-synchronized"), let codeBody, let profile = VK62209Profile.matchGetter(cls: cls, signature: sig, body: codeBody), selected.contains(profile) {
+                match = profile; listGetter = true
+            } else if !words.contains("abstract"), !words.contains("native"), !words.contains("synchronized"), !words.contains("declared-synchronized"), !body.contains(where: { let t = $0.trimmingCharacters(in: .whitespaces); return t.hasPrefix(".annotation") || t.hasPrefix(".param") || t.hasPrefix(".parameter") }), body.contains(where: { let t = $0.trimmingCharacters(in: .whitespaces); return t.hasPrefix(".locals ") || t.hasPrefix(".registers ") }) {
+                if vkClass(cls), sig == name + "()Z" {
+                    match = Patch.allCases.first { selected.contains($0) && (flags[$0]?.contains(name) ?? false) }
+                } else if selected.contains(.banners), sdk.contains(cls + "->" + sig) { match = .banners }
+            }
+            if let patch = match {
+                var replacement = listFilter.map { ListFilterProfile.replacement($0) } ?? (listGetter ? ["    .locals 1", "    invoke-static {}, Ljava/util/Collections;->emptyList()Ljava/util/List;", "    move-result-object v0", "    return-object v0"] : sig.hasSuffix("()Z") ? ["    .locals 1", "    const/4 v0, 0x0", "    return v0"] : ["    .locals 0", "    return-void"])
+                if listFilter != nil || listGetter { replacement.insert(contentsOf: annotations, at: 1) }
+                let meaningful = body.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                if meaningful != replacement.map({ $0.trimmingCharacters(in: .whitespaces) }) {
+                    out += [lines[i]] + replacement + [lines[end]]
+                    hits.append(Hit(patch: patch, file: file, target: cls + "->" + sig))
+                } else { out += lines[i...end] }
+            } else { out += lines[i...end] }
+            i = end + 1
+        }
+        return (out.joined(separator: "\n"), hits)
+    }
+    public static func transformLayout(_ source: String, selected: Set<Patch>, file: String) -> (String, [Hit]) {
+        guard let doc = try? XMLDocument(xmlString: source, options: [.nodePreserveAll]), let root = doc.rootElement() else { return (source, []) }
+        let android = "http://schemas.android.com/apk/res/android"
+        var hits: [Hit] = []
+        func walk(_ node: XMLElement) {
+            let id = node.attribute(forLocalName: "id", uri: android)?.stringValue ?? ""
+            let name = id.split(separator: "/").last.map(String.init) ?? ""
+            if (id.hasPrefix("@id/") || id.hasPrefix("@+id/")), let patch = Patch.allCases.first(where: { selected.contains($0) && (viewIDs[$0]?.contains(name) ?? false) }), node.name != "merge", node.name != "include", node.name != "layout", node.name != "data" {
+                let existing = node.attribute(forLocalName: "visibility", uri: android)
+                if existing?.stringValue != "gone" {
+                    if let existing { existing.stringValue = "gone" }
+                    else if let prefix = node.resolvePrefix(forNamespaceURI: android), !prefix.isEmpty {
+                        if let attr = XMLNode.attribute(withName: prefix + ":visibility", uri: android, stringValue: "gone") as? XMLNode { node.addAttribute(attr) }
+                    } else { return }
+                    hits.append(Hit(patch: patch, file: file, target: id))
+                }
+            }
+            for child in node.children ?? [] { if let element = child as? XMLElement { walk(element) } }
+        }
+        walk(root)
+        return (hits.isEmpty ? source : doc.xmlString, hits)
+    }
+    public static func inspect(root: URL, selected: Set<Patch>, analysisOnly: Bool) throws -> Report {
+        let manifest = try XMLDocument(contentsOf: root.appendingPathComponent("AndroidManifest.xml"), options: [])
+        guard let element = manifest.rootElement(), let package = element.attribute(forName: "package")?.stringValue, package == "com.vkontakte.android" else { throw PatchError("Поддерживается только APK com.vkontakte.android.") }
+        let android = "http://schemas.android.com/apk/res/android"
+        if element.attribute(forName: "split") != nil || (try? manifest.nodes(forXPath: "//uses-split").isEmpty) == false || (try? manifest.nodes(forXPath: "//application").compactMap { ($0 as? XMLElement)?.attribute(forLocalName: "isSplitRequired", uri: android)?.stringValue }.contains("true")) == true { throw PatchError("Нужен самостоятельный universal APK, а не split APK.") }
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles]) else { throw PatchError("Не удалось прочитать декодированный APK.") }
+        var availableClasses = Set<String>()
+        let required = Set(ListFilterProfile.rules.flatMap(\.excluded))
+        let directories = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]).filter { $0.lastPathComponent == "smali" || $0.lastPathComponent.hasPrefix("smali_classes") }
+        for cls in required {
+            let relative = String(cls.dropFirst().dropLast()) + ".smali"
+            for directory in directories {
+                let path = directory.appendingPathComponent(relative)
+                if let content = try? String(contentsOf: path, encoding: .utf8), content.components(separatedBy: "\n").contains(where: { line in
+                    let words = line.split(whereSeparator: \.isWhitespace)
+                    return words.first == ".class" && words.last.map(String.init) == cls && !words.contains("private") && words.contains("public")
+                }) { availableClasses.insert(cls); break }
+            }
+        }
+        var hits: [Hit] = [], scanned = 0, skipped = 0
+        for case let url as URL in enumerator {
+            let path = String(url.path.dropFirst(root.path.count + 1)), parts = path.split(separator: "/")
+            let smali = url.pathExtension == "smali" && (parts.first?.hasPrefix("smali") ?? false)
+            let layout = url.pathExtension == "xml" && parts.count >= 3 && parts[0] == "res" && parts[1].hasPrefix("layout")
+            guard smali || layout else { continue }
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true, let source = try? String(contentsOf: url, encoding: .utf8) else { skipped += 1; continue }
+            scanned += 1
+            let (changed, found) = smali ? transformSmali(source, selected: selected, file: path, availableClasses: availableClasses) : transformLayout(source, selected: selected, file: path)
+            if !found.isEmpty { if !analysisOnly { try changed.write(to: url, atomically: true, encoding: .utf8) }; hits += found }
+        }
+        return Report(package: package, analysisOnly: analysisOnly, selected: Patch.allCases.filter { selected.contains($0) }, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped)
+    }
+}

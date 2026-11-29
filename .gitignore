@@ -1,0 +1,7 @@
+.build/
+dist/
+.swiftpm/
+*.apk
+*.p12
+.DS_Store
+*.dmg

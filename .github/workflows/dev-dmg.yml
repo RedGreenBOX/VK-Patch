@@ -1,0 +1,53 @@
+name: Dev DMG (macOS ARM64)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vk-patch-dev-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify environment
+        run: |
+          test "$(uname -m)" = arm64
+          swift --version
+      - name: Test
+        run: swift test
+      - name: Build and verify DMG
+        run: bash build-dmg.sh
+      - name: Update rolling prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          asset="dist/VK-Patch-dev-arm64.dmg"
+          current="$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "A newer main commit exists; skipping obsolete release."
+            exit 0
+          fi
+          notes="$(printf 'Commit: %s\nBuild: %s\n\nmacOS 13+, Apple Silicon ARM64. Ad-hoc signed, not notarized.\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER")"
+          if gh release view dev --repo "$repo" >/dev/null 2>&1; then
+            gh release upload dev "$asset" --clobber --repo "$repo"
+            gh api --method PATCH "repos/$repo/git/refs/tags/dev" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit dev --repo "$repo" --title "Development build" --prerelease --latest=false --notes "$notes"
+          else
+            gh release create dev "$asset" --repo "$repo" --target "$GITHUB_SHA" --title "Development build" --prerelease --latest=false --notes "$notes"
+          fi
+          gh release view dev --repo "$repo" --json url,assets
