@@ -1,0 +1,120 @@
+import Foundation
+
+/// Exact SDK entry points and DTO fields observed in VK 10.0 (62209).
+/// No wildcard network interception; do not alter routing or server entitlements.
+enum PrivacyProfile {
+    enum Action {
+        case noReport
+        case forceArgument(String, String)
+        case builder([String])
+        case vpnGetter(String, Bool)
+        case musicPopup
+    }
+    struct Rule {
+        let patch: Patch
+        let owner: String
+        let signature: String
+        let action: Action
+        var id: String { owner + "->" + signature }
+    }
+    static let metrica = "Lio/appmetrica/analytics/AppMetrica;"
+    static let crash = "Lcom/google/firebase/crashlytics/FirebaseCrashlytics;"
+    static let builder = "Lio/appmetrica/analytics/AppMetricaConfig$Builder;"
+    static let reporter = "Lio/appmetrica/analytics/ReporterConfig$Builder;"
+    static let music = "Lcom/vk/api/generated/account/dto/AccountMusicBackgroundDto;"
+    static let rules: [Rule] = {
+        var r = [Rule]()
+        for sig in ["reportEvent(Ljava/lang/String;)V", "reportEvent(Ljava/lang/String;Ljava/lang/String;)V", "reportEvent(Ljava/lang/String;Ljava/util/Map;)V", "reportAppOpen(Landroid/app/Activity;)V", "reportAppOpen(Landroid/content/Intent;)V", "reportAppOpen(Ljava/lang/String;)V", "reportError(Ljava/lang/String;Ljava/lang/String;)V", "reportError(Ljava/lang/String;Ljava/lang/Throwable;)V", "reportError(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)V", "reportUnhandledException(Ljava/lang/Throwable;)V", "sendEventsBuffer()V"] {
+            r.append(Rule(patch: .telemetry, owner: metrica, signature: sig, action: .noReport))
+        }
+        for sig in ["log(Ljava/lang/String;)V", "recordException(Ljava/lang/Throwable;)V", "recordException(Ljava/lang/Throwable;Lxsna/hep;)V", "sendUnsentReports()V", "setUserId(Ljava/lang/String;)V"] {
+            r.append(Rule(patch: .telemetry, owner: crash, signature: sig, action: .noReport))
+        }
+        r.append(Rule(patch: .telemetry, owner: crash, signature: "setCrashlyticsCollectionEnabled(Z)V", action: .forceArgument("p1", "const/4 p1, 0x0")))
+        r.append(Rule(patch: .telemetry, owner: crash, signature: "setCrashlyticsCollectionEnabled(Ljava/lang/Boolean;)V", action: .forceArgument("p1", "sget-object p1, Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;")))
+        for name in ["setDataSendingEnabled", "setAdvIdentifiersTracking", "setLocationTracking"] {
+            r.append(Rule(patch: .tracking, owner: metrica, signature: name + "(Z)V", action: .forceArgument("p0", "const/4 p0, 0x0")))
+        }
+        for sig in ["setLocation(Landroid/location/Location;)V", "setUserProfileID(Ljava/lang/String;)V", "reportUserProfile(Lio/appmetrica/analytics/profile/UserProfile;)V", "reportAdRevenue(Lio/appmetrica/analytics/AdRevenue;)V", "reportExternalAdRevenue([Ljava/lang/Object;)V", "reportExternalAttribution(Lio/appmetrica/analytics/ExternalAttribution;)V", "reportReferralUrl(Ljava/lang/String;)V"] {
+            r.append(Rule(patch: .tracking, owner: metrica, signature: sig, action: .noReport))
+        }
+        r.append(Rule(patch: .tracking, owner: builder, signature: "build()Lio/appmetrica/analytics/AppMetricaConfig;", action: .builder(["withDataSendingEnabled", "withAdvIdentifiersTracking", "withLocationTracking", "withAppOpenTrackingEnabled", "withRevenueAutoTrackingEnabled"])))
+        r.append(Rule(patch: .tracking, owner: reporter, signature: "build()Lio/appmetrica/analytics/ReporterConfig;", action: .builder(["withDataSendingEnabled"])))
+        for (owner, signature, boxed) in [
+            ("CommonAudioStat$TypeAudioInputLagItem", "v()Z", false),
+            ("CommonAudioStat$TypeNetworkAudioStallItem", "h()Ljava/lang/Boolean;", true),
+            ("MobileOfficialAppsMiniappsStat$TypeMiniAppsPerformance", "A()Ljava/lang/Boolean;", true),
+            ("SchemeStat$TypeAppStarts", "F0()Ljava/lang/Boolean;", true),
+            ("SchemeStat$TypeSuperappScreenItem", "u()Ljava/lang/Boolean;", true)
+        ] {
+            let cls = "Lcom/vk/stat/scheme/" + owner + ";"
+            r.append(Rule(patch: .vpnPrivacy, owner: cls, signature: signature, action: .vpnGetter("isVpn", boxed)))
+        }
+        r.append(Rule(patch: .musicPopup, owner: music, signature: "<init>(Ljava/lang/Boolean;Ljava/lang/Integer;)V", action: .musicPopup))
+        return r
+    }()
+    static let byID = Dictionary(uniqueKeysWithValues: rules.map { ($0.id, $0) })
+
+    // Separate annotations (including Kotlin/Java metadata) from executable code.
+    // Refuse parameter annotations, complex nested annotations and malformed methods.
+    static func parse(_ body: [String]) -> (registers: String, metadata: [String], code: [String])? {
+        var registers: String?, metadata: [String] = [], code: [String] = []
+        var inAnnotation = false
+        for line in body {
+            let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if inAnnotation {
+                if t.hasPrefix(".annotation") || t.hasPrefix(".subannotation") { return nil }
+                metadata.append(line)
+                if t == ".end annotation" { inAnnotation = false }
+            } else if t.hasPrefix(".annotation ") {
+                inAnnotation = true; metadata.append(line)
+            } else if t.hasPrefix(".param") || t.hasPrefix(".parameter") || t == ".end annotation" {
+                return nil
+            } else if t.hasPrefix(".locals ") || t.hasPrefix(".registers ") {
+                guard registers == nil else { return nil }; registers = line
+            } else { code.append(line) }
+        }
+        guard !inAnnotation, let registers else { return nil }
+        return (registers, metadata, code)
+    }
+    static func transform(cls: String, signature: String, modifiers: [String], body: [String]) -> (Rule, [String])? {
+        guard let rule = byID[cls + "->" + signature],
+              !modifiers.contains("native"), !modifiers.contains("abstract"),
+              !modifiers.contains("synchronized"), !modifiers.contains("declared-synchronized"),
+              let parsed = parse(body) else { return nil }
+        let instructions = VK62209Profile.instructions(parsed.code)
+        let isStatic = modifiers.contains("static")
+        var replacement: [String]
+        switch rule.action {
+        case .noReport:
+            guard signature.hasSuffix(")V"), !signature.hasPrefix("<"), isStatic == (cls == metrica), !instructions.isEmpty else { return nil }
+            replacement = ["    .locals 0"] + parsed.metadata + ["    return-void"]
+        case let .forceArgument(register, instruction):
+            guard isStatic == (cls == metrica), !instructions.isEmpty, instructions.contains(where: { $0.contains(register) }) else { return nil }
+            // Preserve original implementation, replacing only the supplied opt-in value.
+            guard !instructions.contains(instruction) else { return nil }
+            replacement = [parsed.registers] + parsed.metadata + ["    " + instruction] + parsed.code
+        case let .builder(setters):
+            guard !isStatic, instructions.count == 4,
+                  instructions[0].hasPrefix("new-instance v0, "),
+                  instructions[1] == "const/4 v1, 0x0",
+                  instructions[2].hasPrefix("invoke-direct {v0, p0, v1}, "),
+                  instructions[3] == "return-object v0",
+                  [".locals 2", ".registers 3"].contains(parsed.registers.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+            let injected = ["    const/4 v0, 0x0"] + setters.map { "    invoke-virtual {p0, v0}, \(cls)->\($0)(Z)\(cls)" }
+            replacement = [parsed.registers] + parsed.metadata + injected + parsed.code
+        case let .vpnGetter(field, boxed):
+            guard !isStatic, instructions.count == 2 else { return nil }
+            let parts = instructions[0].replacingOccurrences(of: ",", with: " ").split(whereSeparator: \.isWhitespace).map(String.init)
+            let type = boxed ? "Ljava/lang/Boolean;" : "Z"
+            guard parts.count == 4, parts[0] == (boxed ? "iget-object" : "iget-boolean"), parts[2] == "p0", parts[3] == cls + "->" + field + ":" + type, instructions[1] == (boxed ? "return-object " : "return ") + parts[1] else { return nil }
+            replacement = ["    .locals 1"] + parsed.metadata + (boxed ? ["    sget-object v0, Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;", "    return-object v0"] : ["    const/4 v0, 0x0", "    return v0"])
+        case .musicPopup:
+            guard !isStatic, instructions.count == 4, instructions[0] == "invoke-direct {p0}, Ljava/lang/Object;-><init>()V", instructions[1] == "iput-object p1, p0, \(cls)->showSubscriptionWindow:Ljava/lang/Boolean;", instructions[2] == "iput-object p2, p0, \(cls)->audioBackgroundLimit:Ljava/lang/Integer;", instructions[3] == "return-void" else { return nil }
+            replacement = [parsed.registers] + parsed.metadata + ["    " + instructions[0], "    sget-object p1, Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;"] + instructions.dropFirst().map { "    " + $0 }
+        }
+        let clean: ([String]) -> [String] = { $0.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }
+        guard clean(body) != clean(replacement) else { return nil }
+        return (rule, replacement)
+    }
+}

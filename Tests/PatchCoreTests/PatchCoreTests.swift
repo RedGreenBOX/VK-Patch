@@ -225,3 +225,46 @@ extension PatchCoreTests {
         XCTAssertFalse(report.canApply); XCTAssertEqual(try String(contentsOf: file), before)
     }
 }
+
+extension PatchCoreTests {
+    func testTelemetryExactStaticReportPreservesAnnotations() {
+        let cls = PrivacyProfile.metrica
+        let input = smali(cls, "reportEvent(Ljava/lang/String;Ljava/util/Map;)V", body: "    .locals 0\n    .annotation system Ldalvik/annotation/Signature;\n        value = {\"test\"}\n    .end annotation\n    nop\n    return-void").replacingOccurrences(of: ".method public ", with: ".method public static ")
+        let (out, hits) = Engine.transformSmali(input, selected: [.telemetry], file: "x")
+        XCTAssertEqual(hits.count, 1); XCTAssertTrue(out.contains(".annotation system")); XCTAssertFalse(out.contains("nop"))
+        XCTAssertEqual(Engine.transformSmali(out, selected: [.telemetry], file: "x").1.count, 0)
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.tracking], file: "x").0, input)
+    }
+    func testForceTrackingFalse() {
+        let input = smali(PrivacyProfile.metrica, "setDataSendingEnabled(Z)V", body: "    .locals 0\n    invoke-static {p0}, Ltest/Example;->set(Z)V\n    return-void").replacingOccurrences(of: ".method public ", with: ".method public static ")
+        let (out, hits) = Engine.transformSmali(input, selected: [.tracking], file: "x")
+        XCTAssertEqual(hits.count, 1); XCTAssertTrue(out.contains("const/4 p0, 0x0")); XCTAssertTrue(out.contains("invoke-static {p0}"))
+        XCTAssertEqual(Engine.transformSmali(out, selected: [.tracking], file: "x").1.count, 0)
+    }
+    func testBuilderPreservesOriginalCreation() {
+        let cls = PrivacyProfile.builder
+        let input = smali(cls, "build()Lio/appmetrica/analytics/AppMetricaConfig;", body: "    .locals 2\n    new-instance v0, Lio/appmetrica/analytics/AppMetricaConfig;\n    const/4 v1, 0x0\n    invoke-direct {v0, p0, v1}, Lio/appmetrica/analytics/AppMetricaConfig;-><init>(\(cls)I)V\n    return-object v0")
+        let (out, hits) = Engine.transformSmali(input, selected: [.tracking], file: "x")
+        XCTAssertEqual(hits.count, 1); XCTAssertTrue(out.contains("withDataSendingEnabled(Z)")); XCTAssertTrue(out.contains("new-instance v0"))
+        XCTAssertEqual(Engine.transformSmali(out, selected: [.tracking], file: "x").1.count, 0)
+    }
+    func testVPNStatFieldOnly() {
+        let cls = "Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem;"
+        let input = smali(cls, "v()Z", body: "    .locals 1\n    iget-boolean v0, p0, \(cls)->isVpn:Z\n    return v0")
+        let (out, hits) = Engine.transformSmali(input, selected: [.vpnPrivacy], file: "x")
+        XCTAssertEqual(hits.count, 1); XCTAssertTrue(out.contains("const/4 v0, 0x0"))
+        XCTAssertEqual(Engine.transformSmali(input.replacingOccurrences(of: "isVpn:Z", with: "other:Z"), selected: [.vpnPrivacy], file: "x").1.count, 0)
+    }
+    func testMusicPopupDoesNotChangeLimit() {
+        let cls = PrivacyProfile.music
+        let input = smali(cls, "<init>(Ljava/lang/Boolean;Ljava/lang/Integer;)V", body: "    .locals 0\n    invoke-direct {p0}, Ljava/lang/Object;-><init>()V\n    iput-object p1, p0, \(cls)->showSubscriptionWindow:Ljava/lang/Boolean;\n    iput-object p2, p0, \(cls)->audioBackgroundLimit:Ljava/lang/Integer;\n    return-void")
+        let (out, hits) = Engine.transformSmali(input, selected: [.musicPopup], file: "x")
+        XCTAssertEqual(hits.count, 1); XCTAssertTrue(out.contains("sget-object p1")); XCTAssertTrue(out.contains("iput-object p2, p0, \(cls)->audioBackgroundLimit"))
+    }
+    func testPrivacyCatalogCounts() {
+        XCTAssertEqual(CompatibilityCatalog.expected(.telemetry).count, 18)
+        XCTAssertEqual(CompatibilityCatalog.expected(.tracking).count, 12)
+        XCTAssertEqual(CompatibilityCatalog.expected(.vpnPrivacy).count, 5)
+        XCTAssertEqual(CompatibilityCatalog.expected(.musicPopup).count, 1)
+    }
+}

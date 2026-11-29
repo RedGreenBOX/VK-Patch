@@ -5,11 +5,11 @@ import UniformTypeIdentifiers
 import PatchCore
 
 @main struct VKPatchStudioApp: App {
-    var body: some Scene { WindowGroup("VK Patch Studio") { ContentView().frame(minWidth: 760, minHeight: 600) } }
+    var body: some Scene { WindowGroup("VK Patch Studio") { ContentView().frame(minWidth: 760, minHeight: 740) } }
 }
 @MainActor final class Model: ObservableObject {
     @Published var input: URL?
-    @Published var selected = Set(Patch.allCases)
+    @Published var selected = Set([Patch.music, .video, .feed, .clips, .banners])
     @Published var tools = Tools.discover()
     @Published var busy = false
     @Published var step = 0
@@ -62,7 +62,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack { VStack(alignment: .leading) { Text("VK Patch Studio").font(.largeTitle.bold()); Text("Локальный модификатор Android APK").foregroundStyle(.secondary) }; Spacer(); Button("Инструменты") { showTools.toggle() }.disabled(model.busy) }
             GroupBox("Исходное приложение") { HStack { Image(systemName: "shippingbox").font(.title2); Text(model.input?.lastPathComponent ?? "APK не выбран").lineLimit(1).truncationMode(.middle); Spacer(); Button("Выбрать APK…") { model.choose() }.disabled(model.busy) }.padding(8) }.frame(maxWidth: .infinity)
-            GroupBox("Модификации (экспериментальные)") {
+            GroupBox("Модификации и приватность (экспериментальные)") {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Patch.allCases) { patch in
                         Toggle(isOn: Binding(get: { model.selected.contains(patch) }, set: { enabled in if enabled { model.selected.insert(patch) } else { model.selected.remove(patch) } })) { VStack(alignment: .leading, spacing: 2) { Text(patch.title); Text(patch.detail).font(.caption).foregroundStyle(.secondary) } }.toggleStyle(.checkbox)

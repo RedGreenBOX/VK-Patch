@@ -1,3 +1,8 @@
+# 0.6.0
+- Add opt-in privacy, tracking, VPN-stat and music subscription-window rules based on actual DEX methods/fields.
+- Add six regression tests. No claim of total telemetry removal or unlimited playback.
+- Fix resource-less APK smoke fixture.
+
 # 0.5.0
 - Strict per-rule compatibility, duplicate detection and fail-closed preflight. Unverified candidates are report-only.
 - Five regression tests for structural compatibility.

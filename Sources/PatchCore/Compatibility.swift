@@ -31,6 +31,7 @@ enum CompatibilityCatalog {
             result.insert(rule.owner + "->items")
         }
         if patch == .banners { result.formUnion(sdkRules) }
+        result.formUnion(PrivacyProfile.rules.filter { $0.patch == patch }.map(\.id))
         return result
     }
     static func assess(selected: [Patch], hits: [Hit], candidates: [Hit]) -> [Compatibility] {

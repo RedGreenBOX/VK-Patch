@@ -12,7 +12,12 @@ mkdir -p "$HOME" "$T/framework"
 cat > "$T/AndroidManifest.xml" <<'EOF'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.vkpatchsmoke"><uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/><application android:label="Smoke"/></manifest>
 EOF
-"$BIN/aapt2" link -I "$PLATFORM" --manifest "$T/AndroidManifest.xml" -o "$T/input.apk"
+mkdir -p "$T/res/values"
+printf '%s\n' '<resources><string name="app_name">Smoke</string></resources>' > "$T/res/values/strings.xml"
+# A resource-less APK triggers Apktool's shared-library resource detection.
+sed -i '' 's/android:label="Smoke"/android:label="@string\/app_name"/' "$T/AndroidManifest.xml"
+"$BIN/aapt2" compile --dir "$T/res" -o "$T/resources.zip"
+"$BIN/aapt2" link -I "$PLATFORM" --manifest "$T/AndroidManifest.xml" -o "$T/input.apk" "$T/resources.zip"
 "$BIN/apktool" d -p "$T/framework" -o "$T/decoded" "$T/input.apk"
 "$BIN/apktool" b -p "$T/framework" -o "$T/rebuilt.apk" "$T/decoded"
 "$BIN/zipalign" -P 16 -f 4 "$T/rebuilt.apk" "$T/aligned.apk"

@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -12,6 +12,10 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .feed: return "Реклама в ленте"
     case .clips: return "Реклама в клипах"
     case .banners: return "Баннеры и рекламные SDK"
+    case .telemetry: return "Телеметрия и диагностика SDK"
+    case .tracking: return "Рекламное отслеживание SDK"
+    case .vpnPrivacy: return "Признак VPN в статистике"
+    case .musicPopup: return "Окно подписки при фоновом прослушивании"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -19,6 +23,10 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .feed: return "Фильтрация рекламных DTO в списке публикаций"
     case .clips: return "Фильтрация рекламных DTO в рекомендованных клипах"
     case .banners: return "Известные загрузчики SDK, включая myTarget, и рекламные View"
+    case .telemetry: return "Известные точки отчётности AppMetrica и Crashlytics"
+    case .tracking: return "Отключение передачи данных, рекламных идентификаторов и геолокации AppMetrica"
+    case .vpnPrivacy: return "Убирает признак VPN из известных геттеров статистики, не меняет маршрутизацию"
+    case .musicPopup: return "Убирает локальный флаг окна подписки, не меняет лимит воспроизведения"
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {
@@ -99,6 +107,12 @@ public enum Engine {
             let sig = words.last ?? ""
             let name = String(sig.prefix(while: { $0 != "(" }))
             let body = lines[(i+1)..<end]
+            if let (rule, replacement) = PrivacyProfile.transform(cls: cls, signature: sig, modifiers: words, body: Array(body)), selected.contains(rule.patch) {
+                out += [lines[i]] + replacement + [lines[end]]
+                hits.append(Hit(patch: rule.patch, file: file, target: cls + "->" + sig, ruleID: rule.id))
+                i = end + 1
+                continue
+            }
             var match: Patch? = nil
             var listGetter = false
             var ruleID: String?
