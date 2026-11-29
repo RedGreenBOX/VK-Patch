@@ -1,3 +1,8 @@
+# 0.4.0
+- Bundled local Java, Apktool, zipalign, apksigner and aapt2; checksums, notices and offline smoke test.
+- Fix macOS temporary-directory path alias handling; two new regression tests.
+- CI results pending.
+
 # 0.3.0
 - Independent Clips checkbox and exact list filtering for newsfeed and recommended clips. Two getters and nine excluded DTO classes verified statically.
 - Preserve order, nulls, unknown types and generic-signature annotations.

@@ -6,7 +6,7 @@ public struct Tools: Sendable {
     public var apksigner: String
     public var keytool: String
     public init(apktool: String, zipalign: String, apksigner: String, keytool: String) { self.apktool = apktool; self.zipalign = zipalign; self.apksigner = apksigner; self.keytool = keytool }
-    public static func discover() -> Tools {
+    public static func discover(resourceURL: URL? = Bundle.main.resourceURL) -> Tools {
         let env = ProcessInfo.processInfo.environment, fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser.path
         let roots = [env["ANDROID_SDK_ROOT"], env["ANDROID_HOME"], home + "/Library/Android/sdk"].compactMap { $0 }
@@ -16,6 +16,10 @@ public struct Tools: Sendable {
         }
         let path = (env["PATH"] ?? "").split(separator: ":").map(String.init) + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
         func locate(_ name: String, _ extra: [String] = []) -> String { (extra + path).map { $0 + "/" + name }.first { fm.isExecutableFile(atPath: $0) } ?? "" }
+        if let bundled = resourceURL?.appendingPathComponent("Toolchain/bin", isDirectory: true).path,
+           ["apktool", "zipalign", "apksigner", "keytool"].allSatisfy({ fm.isExecutableFile(atPath: bundled + "/" + $0) }) {
+            return Tools(apktool: bundled + "/apktool", zipalign: bundled + "/zipalign", apksigner: bundled + "/apksigner", keytool: bundled + "/keytool")
+        }
         let java = env["JAVA_HOME"].map { [$0 + "/bin"] } ?? []
         return Tools(apktool: locate("apktool"), zipalign: locate("zipalign", buildTools), apksigner: locate("apksigner", buildTools), keytool: locate("keytool", java))
     }

@@ -129,3 +129,35 @@ extension PatchCoreTests {
         XCTAssertEqual(try Engine.inspect(root: root, selected: [.feed], analysisOnly: true).hits.count, 1)
     }
 }
+
+extension PatchCoreTests {
+    func testInspectThroughSymlink() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: base) }
+        let real = base.appendingPathComponent("real"), link = base.appendingPathComponent("alias")
+        let smaliDir = real.appendingPathComponent("smali_classes2")
+        try fm.createDirectory(at: smaliDir, withIntermediateDirectories: true)
+        try "<manifest package=\"com.vkontakte.android\"/>".write(to: real.appendingPathComponent("AndroidManifest.xml"), atomically: true, encoding: .utf8)
+        try smali().write(to: smaliDir.appendingPathComponent("Flags.smali"), atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(at: link, withDestinationURL: real)
+        let report = try Engine.inspect(root: link, selected: [.music], analysisOnly: true)
+        XCTAssertEqual(report.hits.map(\.file), ["smali_classes2/Flags.smali"])
+    }
+    func testDiscoverCompleteBundledToolchain() throws {
+        let fm = FileManager.default, root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let bin = root.appendingPathComponent("Toolchain/bin")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        for name in ["apktool", "zipalign", "apksigner", "keytool"] {
+            let url = bin.appendingPathComponent(name)
+            try "#!/bin/sh\nexit 0\n".write(to: url, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        let tools = Tools.discover(resourceURL: root)
+        XCTAssertEqual(tools.apktool, bin.appendingPathComponent("apktool").path)
+        XCTAssertEqual(tools.keytool, bin.appendingPathComponent("keytool").path)
+        XCTAssertEqual(tools.zipalign, bin.appendingPathComponent("zipalign").path)
+        XCTAssertEqual(tools.apksigner, bin.appendingPathComponent("apksigner").path)
+    }
+}

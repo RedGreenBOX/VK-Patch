@@ -139,6 +139,7 @@ public enum Engine {
         return (hits.isEmpty ? source : doc.xmlString, hits)
     }
     public static func inspect(root: URL, selected: Set<Patch>, analysisOnly: Bool) throws -> Report {
+        let root = root.resolvingSymlinksInPath().standardizedFileURL
         let manifest = try XMLDocument(contentsOf: root.appendingPathComponent("AndroidManifest.xml"), options: [])
         guard let element = manifest.rootElement(), let package = element.attribute(forName: "package")?.stringValue, package == "com.vkontakte.android" else { throw PatchError("Поддерживается только APK com.vkontakte.android.") }
         let android = "http://schemas.android.com/apk/res/android"
@@ -160,7 +161,10 @@ public enum Engine {
         }
         var hits: [Hit] = [], scanned = 0, skipped = 0
         for case let url as URL in enumerator {
-            let path = String(url.path.dropFirst(root.path.count + 1)), parts = path.split(separator: "/")
+            let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
+            let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+            guard canonical.path.hasPrefix(prefix) else { skipped += 1; continue }
+            let path = String(canonical.path.dropFirst(prefix.count)), parts = path.split(separator: "/")
             let smali = url.pathExtension == "smali" && (parts.first?.hasPrefix("smali") ?? false)
             let layout = url.pathExtension == "xml" && parts.count >= 3 && parts[0] == "res" && parts[1].hasPrefix("layout")
             guard smali || layout else { continue }
