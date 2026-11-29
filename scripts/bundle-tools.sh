@@ -20,7 +20,7 @@ for binary in "$ROOT/bin/zipalign" "$ROOT/bin/aapt2" "$ROOT/jdk/bin/java" "$ROOT
 done
 curl -fL --retry 3 --connect-timeout 20 -o "$ROOT/lib/apktool.jar" 'https://bitbucket.org/iBotPeaches/apktool/downloads/apktool_3.0.3.jar'
 echo "dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423  $ROOT/lib/apktool.jar" | shasum -a 256 -c -
-curl -fL --retry 3 --connect-timeout 20 -o "$ROOT/licenses/apktool-LICENSE" 'https://raw.githubusercontent.com/iBotPeaches/Apktool/v3.0.3/LICENSE'
+curl -fL --retry 3 --connect-timeout 20 -o "$ROOT/licenses/apktool-LICENSE" 'https://raw.githubusercontent.com/iBotPeaches/Apktool/v3.0.3/LICENSE.md'
 cat > "$ROOT/licenses/SOURCES.txt" <<'EOF'
 Eclipse Temurin JDK 21: GPL-2.0 with Classpath Exception; see jdk/legal and jdk/release.
 https://github.com/adoptium/temurin21-binaries/releases
@@ -57,6 +57,6 @@ unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
 exec "$here/../jdk/bin/keytool" "$@"
 EOF
 chmod 755 "$ROOT/bin/"*
-"$ROOT/bin/apktool" --version
+"$ROOT/bin/apktool" v
 "$ROOT/bin/apksigner" version
 "$ROOT/bin/aapt2" version
