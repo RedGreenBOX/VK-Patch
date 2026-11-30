@@ -13,7 +13,7 @@ final class YandexBrowserProfileTests: XCTestCase {
         }
         XCTAssertFalse(profile.recommended.contains(.yandexAliceSilentPush))
         XCTAssertFalse(profile.recommended.contains(.yandexAppsFlyerEvents))
-        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 35)
+        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 37)
         try RuleCatalog.validate()
     }
 
@@ -89,6 +89,40 @@ final class YandexBrowserProfileTests: XCTestCase {
         wrong[7] = "iget-object v0, p1, " + cls + "->logs:Ljava/lang/Boolean;"
         XCTAssertNil(YandexBrowser1928364978Profile.configDefaultsBody(owner: cls, copy: true, registers: ".locals 1", code: wrong))
         XCTAssertNil(YandexBrowser1928364978Profile.configDefaultsBody(owner: cls, copy: false, registers: ".locals 1", code: body))
+    }
+
+    func testQuarkSpotterKeepsBothCleanupPaths() throws {
+        let owner = YandexBrowser1928364978Profile.quarkSpotterOwner
+        let native = YandexBrowser1928364978Profile.quarkNativeOwner
+        let scope = "Lcom/yandex/quark/utils/jni/NativePointerScopes;"
+        let instance = "sget-object v0, " + scope + "->INSTANCE:" + scope
+        let cleanup = "invoke-virtual {v0, p1, v1, v1}, " + scope + "->exit(Ljava/lang/Object;Ljava/lang/Object;Lcom/yandex/quark/utils/jni/RetainedPointers;)V"
+        for name in ["nativeEnable", "nativeStart"] {
+            let body = [
+                instance,
+                "invoke-virtual {v0}, Ljava/lang/Object;->getClass()Ljava/lang/Class;",
+                "const/4 v1, 0x0", ":try_start_0",
+                "iget-wide v2, p1, Lcom/yandex/quark/utils/jni/NativeSharedPtr;->address:J",
+                "iget-object p0, p0, " + owner + "->nativeMethods:" + native,
+                "invoke-virtual {p0, v2, v3}, " + native + "->" + name + "(J)V",
+                ":try_end_0", ".catchall {:try_start_0 .. :try_end_0} :catchall_0",
+                cleanup, "return-void", ":catchall_0", "move-exception p0", instance, cleanup, "throw p0"
+            ]
+            var expected = body
+            expected[6] = "    nop"
+            XCTAssertEqual(YandexBrowser1928364978Profile.quarkSpotterBody(name: name, registers: ".locals 4", code: body), expected)
+            XCTAssertNil(YandexBrowser1928364978Profile.quarkSpotterBody(name: name, registers: ".locals 4", code: expected))
+            XCTAssertNil(YandexBrowser1928364978Profile.quarkSpotterBody(name: name, registers: ".locals 3", code: body))
+            var changed = body
+            changed[9] = "nop"
+            XCTAssertNil(YandexBrowser1928364978Profile.quarkSpotterBody(name: name, registers: ".locals 4", code: changed))
+            let fixture = ".class public " + owner + "\n.super Ljava/lang/Object;\n.method public " + name + "(Lcom/yandex/quark/utils/jni/NativeSharedPtr;)V\n    .locals 4\n" + body.joined(separator: "\n") + "\n.end method\n"
+            let (output, hits) = Engine.transformSmali(fixture, selected: [.yandexAliceWakeup], file: "fixture", structuralOnly: true)
+            XCTAssertEqual(hits.count, 1)
+            XCTAssertFalse(output.contains(native + "->" + name))
+            XCTAssertEqual(output.components(separatedBy: scope + "->exit").count, 3)
+            XCTAssertEqual(Engine.transformSmali(fixture, selected: [.yandexPushAnalytics], file: "fixture", structuralOnly: true).0, fixture)
+        }
     }
 
     func testMetricaOptOutPreservesDispatch() throws {

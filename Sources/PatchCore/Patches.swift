@@ -117,7 +117,7 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .yandexMetrica: return "Блокирует 12 проверенных внутренних диспетчеров событий, ошибок и профилей AppMetrica. Не отключает весь SDK или его идентификаторы."
     case .yandexMetricaOptOut: return "Выключает три внутренних настройки AppMetrica при вызове и задаёт приватные начальные значения в четырёх конструкторах AppMetricaConfig и ReporterConfig. Другие пути сбора требуют проверки."
     case .yandexPushAnalytics: return "Отключает 11 входов аналитики AppMetrica Push и VK Push; регистрация, доставка, Passport и обработка уведомлений сохраняются. Возможны изменения подтверждений доставки."
-    case .yandexAliceWakeup: return "Экспериментально: блокирует два Java-входа включения и запуска JNI spotter. Не гарантирует отключение нативной активации и не удаляет весь ассистент."
+    case .yandexAliceWakeup: return "Экспериментально: блокирует четыре входа запуска голосовой активации (обычный JNI и Quark), сохраняя освобождение нативных указателей. Не гарантирует отключение всех нативных путей и не удаляет весь ассистент."
     case .yandexAliceSilentPush: return "Экспериментально: отключает обработчик silent push синхронизации напоминаний Алисы. Обновление конфигурации браузера, Passport и доставка обычных push сохраняются."
     case .yandexAppsFlyerEvents: return "Экспериментально: отключает отчёты сеансов и вход событий без callback. Не изменяет сетевые возможности, атрибуцию с callback или проверки авторизации."
     case .gisAppsFlyer: return "Использует штатную ветку отключения атрибуции, блокирует получение UID и явную отправку событий."
@@ -478,9 +478,9 @@ public enum Engine {
             // Exact MAX/ shared MyTracker targets that fail their guard must
             // not fall through to a heuristic or look like absent methods.
             if let rule = PrivacyProfile.byID[cls + "->" + sig],
-               selected.contains(rule.patch), MAX6936Profile.diagnosticIDs.contains(rule.id) {
+               selected.contains(rule.patch), (MAX6936Profile.diagnosticIDs.contains(rule.id) || YandexBrowser1928364978Profile.rules.contains(where: { $0.id == rule.id })) {
                 if !structuralOnly {
-                    let reason = MAX6936Profile.rejectionReason(rule: rule, modifiers: words, body: Array(body))
+                    let reason = MAX6936Profile.diagnosticIDs.contains(rule.id) ? MAX6936Profile.rejectionReason(rule: rule, modifiers: words, body: Array(body)) : "структурная проверка Яндекс Браузера не пройдена"
                     hits.append(Hit(patch: rule.patch, file: file, target: rule.id + " · " + reason, rejectedRuleID: rule.id))
                 }
                 out += lines[i...end]

@@ -145,6 +145,43 @@ enum YandexBrowser1928364978Profile {
               action: .guardedNoReport(false, [spotter + "->nativeStart()V"]))
     ]
 
+    static let quarkSpotterOwner = "Lcom/yandex/quark/spotter/internal/jni/JniSpotterCapabilityNativeMethodsImpl;"
+    static let quarkNativeOwner = "Lcom/yandex/quark/spotter/internal/jni/JniSpotterCapabilityNativeMethods;"
+    private static let ptr = "Lcom/yandex/quark/utils/jni/NativeSharedPtr;"
+    private static let scope = "Lcom/yandex/quark/utils/jni/NativePointerScopes;"
+    private static let quarkSpotterRules: [PrivacyProfile.Rule] = ["nativeEnable", "nativeStart"].map { name in
+        .init(patch: .yandexAliceWakeup, owner: quarkSpotterOwner, signature: name + "(" + ptr + ")V",
+              action: .yandexQuarkSpotter(name))
+    }
+
+    /// The Quark wrapper retains pointer lifetime and handles exceptions.
+    /// Suppress only the call into the voice-activation engine; do not skip
+    /// the wrapper's normal or exceptional NativePointerScopes.exit calls.
+    static func quarkSpotterBody(name: String, registers: String, code: [String]) -> [String]? {
+        guard ["nativeEnable", "nativeStart"].contains(name),
+              [".locals 4", ".registers 6"].contains(registers.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        let trimmed = code.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let indices = trimmed.indices.filter { !trimmed[$0].isEmpty && !trimmed[$0].hasPrefix("#") &&
+            !trimmed[$0].hasPrefix(".") && !trimmed[$0].hasPrefix(":") }
+        let lines = indices.map { trimmed[$0].replacingOccurrences(of: #"\bp0\b"#, with: "v4", options: .regularExpression)
+            .replacingOccurrences(of: #"\bp1\b"#, with: "v5", options: .regularExpression) }
+        let instance = "sget-object v0, " + scope + "->INSTANCE:" + scope
+        let cleanup = "invoke-virtual {v0, v5, v1, v1}, " + scope + "->exit(Ljava/lang/Object;Ljava/lang/Object;Lcom/yandex/quark/utils/jni/RetainedPointers;)V"
+        let target = "invoke-virtual {v4, v2, v3}, " + quarkNativeOwner + "->" + name + "(J)V"
+        guard lines == [
+            instance,
+            "invoke-virtual {v0}, Ljava/lang/Object;->getClass()Ljava/lang/Class;",
+            "const/4 v1, 0x0",
+            "iget-wide v2, v5, " + ptr + "->address:J",
+            "iget-object v4, v4, " + quarkSpotterOwner + "->nativeMethods:" + quarkNativeOwner,
+            target, cleanup, "return-void", "move-exception v4", instance, cleanup, "throw v4"
+        ], trimmed.filter({ $0.hasPrefix(".catchall ") }).count == 1,
+           !trimmed.contains(where: { $0.hasPrefix(".catch ") }) else { return nil }
+        var result = code
+        result[indices[5]] = "    nop"
+        return result
+    }
+
     private static let silentPushRules: [PrivacyProfile.Rule] = [
         // AliceRemindersRefresher is one of two direct implementations of
         // the browser silent-push observer in the supplied APK. Do not block
@@ -172,7 +209,7 @@ enum YandexBrowser1928364978Profile {
                 "Lcom/appsflyer/internal/AFg1wSDK;->d(Lcom/appsflyer/internal/AFh1eSDK;)V"]))
     ]
 
-    static let rules = metricaRules + configRules + defaultsRules + pushRules + additionalPushRules + wakeupRules + silentPushRules + appsFlyerRules
+    static let rules = metricaRules + configRules + defaultsRules + pushRules + additionalPushRules + wakeupRules + quarkSpotterRules + silentPushRules + appsFlyerRules
 
     static func optOutBody(registers: String, code: [String], locals: Int, target: String) -> [String]? {
         let reg = registers.trimmingCharacters(in: .whitespacesAndNewlines)
