@@ -1,3 +1,8 @@
+# 0.26.1
+- Return ARM64 release build and offline smoke test to macOS 15; record OS version.
+- Keep Oracle JDK 27.0.1.1, run all bundled Java tools headless.
+- Validate actual bundled JVM properties and selected Apktool before APK decode; add helper path regression test.
+
 # 0.26.0
 - Replace bundled Temurin 21 with Oracle JDK 27.0.1.1 ARM64, released November 17, 2026.
 - Verify official SHA-256, exact version, vendor, architecture and bundled legal notices; preserve entire JDK Home.

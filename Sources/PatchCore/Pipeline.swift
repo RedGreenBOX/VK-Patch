@@ -6,6 +6,14 @@ public struct Tools: Sendable {
     public var apksigner: String
     public var keytool: String
     public init(apktool: String, zipalign: String, apksigner: String, keytool: String) { self.apktool = apktool; self.zipalign = zipalign; self.apksigner = apksigner; self.keytool = keytool }
+    /// Only trust the preflight helper next to the application's own bundled
+    /// Apktool, not a similarly named executable next to a custom tool.
+    func bundledJavaCheck(resourceURL: URL? = Bundle.main.resourceURL) -> String? {
+        guard let bin = resourceURL?.appendingPathComponent("Toolchain/bin", isDirectory: true),
+              !apktool.isEmpty,
+              URL(fileURLWithPath: apktool).standardizedFileURL == bin.appendingPathComponent("apktool").standardizedFileURL else { return nil }
+        return bin.appendingPathComponent("java-check").path
+    }
     public static func discover(resourceURL: URL? = Bundle.main.resourceURL) -> Tools {
         let env = ProcessInfo.processInfo.environment, fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser.path
@@ -138,6 +146,17 @@ public enum Pipeline {
             completed = step
             progress(Event(step: step, total: total, message: message))
         }
+        event(0, "Проверка Java и инструментов…")
+        do {
+            if let check = tools.bundledJavaCheck() {
+                _ = try run(check, [], 0)
+            }
+            // Also verify the actual Apktool launcher (including custom paths).
+            _ = try run(tools.apktool, ["v"], -1)
+        } catch {
+            throw PatchError("Не удалось запустить Java или Apktool. Проверьте совместимость macOS и встроенного JDK.\n\(error.localizedDescription)")
+        }
+        activity("Проверка Java и Apktool пройдена.")
         let decoded = root.appendingPathComponent("decoded")
         event(0, "Декомпиляция APK…")
         _ = try run(tools.apktool, ["d", "-p", framework.path, "-o", decoded.path, input.path], 1)

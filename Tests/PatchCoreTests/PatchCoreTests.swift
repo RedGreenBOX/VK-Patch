@@ -1151,3 +1151,16 @@ extension PatchCoreTests {
                        try Data(contentsOf: second.appendingPathComponent("smali/audio.smali")))
     }
 }
+
+extension PatchCoreTests {
+    func testJavaPreflightOnlyUsesOwnBundledToolchain() {
+        let resources = URL(fileURLWithPath: "/tmp/VK Patch Studio.app/Contents/Resources", isDirectory: true)
+        let bin = resources.appendingPathComponent("Toolchain/bin", isDirectory: true)
+        let bundled = Tools(apktool: bin.appendingPathComponent("apktool").path, zipalign: "", apksigner: "", keytool: "")
+        XCTAssertEqual(bundled.bundledJavaCheck(resourceURL: resources), bin.appendingPathComponent("java-check").path)
+        var external = bundled
+        external.apktool = "/opt/homebrew/bin/apktool"
+        XCTAssertNil(external.bundledJavaCheck(resourceURL: resources))
+        XCTAssertNil(bundled.bundledJavaCheck(resourceURL: nil))
+    }
+}

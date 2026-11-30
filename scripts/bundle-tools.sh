@@ -62,26 +62,48 @@ if [[ "${1:-}" == b || "${1:-}" == build ]]; then
   cp "$here/aapt2" "$work/aapt2"
   chmod 700 "$work/aapt2"
   echo "Apktool: using a private writable aapt2 copy" >&2
-  "$here/../jdk/bin/java" -Xmx4g "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@" --aapt "$work/aapt2"
+  "$here/../jdk/bin/java" -Djava.awt.headless=true -Xmx4g "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@" --aapt "$work/aapt2"
   exit $?
 fi
-exec "$here/../jdk/bin/java" -Xmx4g "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@"
+exec "$here/../jdk/bin/java" -Djava.awt.headless=true -Xmx4g "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@"
 EOF
 cat > "$ROOT/bin/apksigner" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
-exec "$here/../jdk/bin/java" -jar "$here/../lib/apksigner.jar" "$@"
+exec "$here/../jdk/bin/java" -Djava.awt.headless=true -jar "$here/../lib/apksigner.jar" "$@"
 EOF
 cat > "$ROOT/bin/keytool" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
-exec "$here/../jdk/bin/keytool" "$@"
+exec "$here/../jdk/bin/keytool" -J-Djava.awt.headless=true "$@"
+EOF
+cat > "$ROOT/bin/java-check" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd -P)"
+unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
+jdk="$here/../jdk"
+if ! result="$("$jdk/bin/java" -Djava.awt.headless=true -XshowSettings:properties -version 2>&1)"; then
+  printf '%s\n' "$result" >&2
+  echo 'Bundled Oracle JVM could not start.' >&2
+  exit 1
+fi
+for property in 'java.version = 27.0.1.1' 'java.vendor = Oracle Corporation' 'os.arch = aarch64' 'java.awt.headless = true'; do
+  if ! printf '%s\n' "$result" | sed 's/^[[:space:]]*//' | grep -Fxq "$property"; then
+    printf '%s\n' "$result" >&2
+    printf 'Unexpected JVM property: expected %s\n' "$property" >&2
+    exit 1
+  fi
+done
+printf 'Oracle JDK 27.0.1.1 · ARM64 · headless\n'
+/usr/bin/sw_vers
 EOF
 chmod 755 "$ROOT/bin/"*
+"$ROOT/bin/java-check"
 "$ROOT/bin/apktool" v
 "$ROOT/bin/apksigner" version
 "$ROOT/bin/aapt2" version

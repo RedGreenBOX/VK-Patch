@@ -14,7 +14,7 @@ concurrency:
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -24,6 +24,7 @@ jobs:
       - name: Verify environment
         run: |
           test "$(uname -m)" = arm64
+          sw_vers
           swift --version
       - name: Set up Oracle JDK 27.0.1.1
         shell: bash
@@ -70,7 +71,7 @@ jobs:
             echo "A newer main commit exists; skipping obsolete release."
             exit 0
           fi
-          notes="$(printf 'Commit: %s\nBuild: %s\n\nApple Silicon ARM64. Bundled Oracle JDK 27.0.1.1, Apktool and Android tools. Oracle JDK certified on macOS 26 and macOS 15 up to 15.6; older systems unverified. Ad-hoc signed, not notarized.\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER")"
+          notes="$(printf 'Commit: %s\nBuild: %s\n\nApple Silicon ARM64. Bundled Oracle JDK 27.0.1.1, Apktool and Android tools. Built and smoke-tested on macOS 15. Exact Sequoia 15.8.3 compatibility requires local verification. Ad-hoc signed, not notarized.\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER")"
           if gh release view dev --repo "$repo" >/dev/null 2>&1; then
             gh release upload dev "$asset" --clobber --repo "$repo"
             gh api --method PATCH "repos/$repo/git/refs/tags/dev" -f sha="$GITHUB_SHA" -F force=true >/dev/null

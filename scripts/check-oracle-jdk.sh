@@ -10,4 +10,4 @@ test -d "$JDK/legal"
 lipo "$JDK/bin/java" -verify_arch arm64
 lipo "$JDK/bin/keytool" -verify_arch arm64
 unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
-"$JDK/bin/java" -version >&2
+"$JDK/bin/java" -Djava.awt.headless=true -version >&2
