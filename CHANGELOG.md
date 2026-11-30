@@ -1,3 +1,9 @@
+# 0.76.1
+
+- Add optional unique-UID live TCP/UDP socket snapshots across IPv4/IPv6 before launch, after observation and in background; distinguish established/listening/other TCP and connected/unconnected UDP.
+- Fail closed on missing tables, shared/changed UID, malformed rows and duplicate live inodes; no elevation, endpoints or raw tables exported. Show aggregate snapshots in reports and comparison UI.
+- Add parser regression tests. GitHub Actions early failures still require runner/check annotation investigation; no build checks disabled.
+
 # 0.76.0
 
 - Add diagnostic JNINativeMethod candidates backed by adjacent RELATIVE relocations, bounded name/descriptor parsing and validated code addresses.

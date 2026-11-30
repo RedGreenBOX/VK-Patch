@@ -79,7 +79,7 @@ struct GISAndroidSheet: View {
                         }.pickerStyle(.segmented)
                         Toggle("Измерять время запуска, память и CPU", isOn: $measurePerformance).toggleStyle(StudioRowToggleStyle())
                         Toggle("Проверить сворачивание и возврат", isOn: $exerciseLifecycle).toggleStyle(StudioRowToggleStyle())
-                        Toggle("Измерять сетевой трафик по UID", isOn: $measureNetwork).toggleStyle(StudioRowToggleStyle())
+                        Toggle("Измерять трафик и сокеты по UID", isOn: $measureNetwork).toggleStyle(StudioRowToggleStyle())
                         Text("Сетевой замер опрашивает системную статистику. Вместе с проверкой сворачивания добавляет 10 секунд фонового наблюдения.")
                             .font(.caption).foregroundStyle(.secondary)
                         Text("Дополнительный сценарий отправит HOME и повторно откроет приложение. Замеры увеличивают нагрузку; используйте одинаковые условия.")
@@ -174,8 +174,11 @@ struct GISAndroidSheet: View {
                 Divider()
                 Text("Сетевая активность").fontWeight(.semibold)
                 trafficRow("Запуск и наблюдение", network.launchAndObservation, network.observationSeconds)
+                socketRow("До запуска", network.socketsBeforeLaunch)
+                socketRow("После наблюдения", network.socketsAfterObservation)
                 if network.backgroundRequested {
                     trafficRow("Фоновый интервал", network.background, network.backgroundSeconds)
+                    socketRow("В фоне", network.socketsInBackground)
                     Text("Фон · PSS: " + metric(network.backgroundPSSKiB.map { Double($0)/1024 },unit:"МиБ") + " · CPU: " + metric(network.backgroundCPUPercent,unit:"%"))
                 }
                 ForEach(network.limitations, id: \.self) { Text($0).foregroundStyle(.secondary) }
@@ -193,6 +196,18 @@ struct GISAndroidSheet: View {
             Text("Выбор версии — отметка пользователя, не проверка подписи. Отсутствие найденных ошибок не гарантирует стабильность.")
                 .foregroundStyle(.secondary)
         }.font(.caption).frame(maxWidth: .infinity, alignment: .leading).padding(12).modifier(GlassPanel())
+    }
+
+    @ViewBuilder private func socketRow(_ title: String, _ counts: AndroidSocketCounts?) -> some View {
+        if let counts {
+            Text(title + ": \(counts.total) сокетов").fontWeight(.medium)
+            Text("TCP: \(counts.tcpEstablished) установленных · \(counts.tcpListening) слушающих · \(counts.tcpOther) прочих")
+                .monospacedDigit()
+            Text("UDP: \(counts.udpConnected) подключённых · \(counts.udpUnconnected) неподключённых")
+                .monospacedDigit()
+        } else {
+            Text(title + ": таблицы сокетов недоступны").foregroundStyle(.secondary)
+        }
     }
 
     @ViewBuilder private func trafficRow(_ title: String, _ traffic: AndroidTraffic?, _ seconds: Double?) -> some View {
@@ -313,9 +328,20 @@ struct GISAndroidSheet: View {
             if value.original.network != nil || value.candidate.network != nil {
                 Text("Сеть Δ RX: " + metric(value.networkReceivedDeltaBytes.map(Double.init),unit:"Б") + " · TX: " + metric(value.networkSentDeltaBytes.map(Double.init),unit:"Б"))
                 Text("Фон Δ RX: " + metric(value.backgroundReceivedDeltaBytes.map(Double.init),unit:"Б") + " · TX: " + metric(value.backgroundSentDeltaBytes.map(Double.init),unit:"Б"))
+                socketComparison("TCP установлено после наблюдения", value.original.network?.socketsAfterObservation?.tcpEstablished, value.candidate.network?.socketsAfterObservation?.tcpEstablished)
+                socketComparison("UDP сокеты после наблюдения", udpCount(value.original.network?.socketsAfterObservation), udpCount(value.candidate.network?.socketsAfterObservation))
+                socketComparison("TCP установлено в фоне", value.original.network?.socketsInBackground?.tcpEstablished, value.candidate.network?.socketsInBackground?.tcpEstablished)
             }
             ForEach(value.limitations, id: \.self) { Text($0).foregroundStyle(.secondary) }
         }.font(.caption).frame(maxWidth: .infinity, alignment: .leading).padding(12).modifier(GlassPanel())
+    }
+
+    private func udpCount(_ counts: AndroidSocketCounts?) -> Int? {
+        counts.map { $0.udpConnected + $0.udpUnconnected }
+    }
+
+    private func socketComparison(_ title: String, _ original: Int?, _ candidate: Int?) -> some View {
+        Text(title + ": " + (original.map { String($0) } ?? "нет данных") + " → " + (candidate.map { String($0) } ?? "нет данных"))
     }
 
     private func metric(_ value: Double?, unit: String) -> String {

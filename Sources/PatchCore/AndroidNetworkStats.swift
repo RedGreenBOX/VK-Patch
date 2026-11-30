@@ -14,6 +14,9 @@ public struct AndroidNetworkObservation: Codable, Sendable {
     public let backgroundPSSKiB: Int?
     public let backgroundCPUPercent: Double?
     public let backgroundRequested: Bool
+    public let socketsBeforeLaunch: AndroidSocketCounts?
+    public let socketsAfterObservation: AndroidSocketCounts?
+    public let socketsInBackground: AndroidSocketCounts?
     public let limitations: [String]
 }
 enum AndroidNetworkStats {
@@ -21,7 +24,8 @@ enum AndroidNetworkStats {
     static let limitations = [
         "Счётчики Android по уникальному UID; включают вспомогательные процессы с этим UID, но не изолированные UID.",
         "Принудительный системный опрос и интервалы учёта могут вносить задержку. VPN, переадресация и сетевые условия влияют на результат.",
-        "Пакеты не являются соединениями. Число соединений, адреса серверов и содержимое трафика не измеряются."
+        "Пакеты не являются соединениями. TCP/UDP — отдельные снимки живых сокетов по UID, если доступны все четыре таблицы IPv4/IPv6. Это не число созданных соединений за интервал.",
+        "Ограничения Android, сетевые пространства имён и изолированные UID могут скрывать сокеты. Адреса, содержимое и сырые таблицы не экспортируются."
     ]
     struct Snapshot {
         // Raw identity strings are private, ephemeral, and never serialized.

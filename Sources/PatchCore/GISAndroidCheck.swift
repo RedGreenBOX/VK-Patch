@@ -227,6 +227,11 @@ public enum GISAndroidCheck {
             guard let networkUID else { return nil }
             return AndroidNetworkStats.snapshot(call: { try runner(adb,["-s",serial]+$0) },uid:networkUID,package:package)
         }
+        func socketSnapshot() -> AndroidSocketCounts? {
+            guard let networkUID else { return nil }
+            return AndroidSocketStats.snapshot(call: { try runner(adb,["-s",serial]+$0) },uid:networkUID,package:package)
+        }
+        let socketsBefore = socketSnapshot()
         let netBefore = networkSnapshot(), netStart = now()
         let before = try process(), start = try epoch()
         // The launcher name may contain a dollar sign; ADB shell concatenates
@@ -263,9 +268,11 @@ public enum GISAndroidCheck {
         } while true
         let observationComplete = now() >= deadline
         let netAfter = networkSnapshot(), netEnd = now()
+        let socketsAfter = socketSnapshot()
         var lifecycle: AndroidLifecycle?
         var backgroundTraffic: AndroidTraffic?, backgroundSeconds: Double?
         var backgroundPSS: Int?, backgroundCPU: Double?
+        var backgroundSockets: AndroidSocketCounts?
         // The optional lifecycle action is explicitly enabled by the user.
         // Never send keys if a different application is already foreground.
         if exerciseLifecycle, ok, let initial = samples.last, initial.count == 1,
@@ -282,11 +289,13 @@ public enum GISAndroidCheck {
                     let memory = try? call("shell","dumpsys","meminfo",String(pid))
                     let usage = try? call("shell","dumpsys","cpuinfo")
                     let bgAfter = networkSnapshot(), bgEnd = now()
+                    let sockets = socketSnapshot()
                     if let p = try? process(), p == initial,
                        let active = try? call("shell","dumpsys","activity","activities"),
                        !foreground(active,profile:profile) {
                         backgroundTraffic = AndroidNetworkStats.delta(bgBefore,bgAfter)
                         backgroundSeconds = bgEnd-bgStart
+                        backgroundSockets = sockets
                         if let memory { backgroundPSS = AndroidPerformanceParser.pss(memory,pid:pid,package:package) }
                         if let usage { backgroundCPU = AndroidPerformanceParser.cpu(usage,pid:pid,package:package) }
                     }
@@ -319,7 +328,9 @@ public enum GISAndroidCheck {
             observationSeconds: netBefore != nil && netAfter != nil ? netEnd-netStart : nil,
             background: backgroundTraffic, backgroundSeconds: backgroundSeconds,
             backgroundPSSKiB: backgroundPSS, backgroundCPUPercent: backgroundCPU,
-            backgroundRequested: exerciseLifecycle, limitations: AndroidNetworkStats.limitations) : nil
+            backgroundRequested: exerciseLifecycle, socketsBeforeLaunch: socketsBefore,
+            socketsAfterObservation: socketsAfter, socketsInBackground: backgroundSockets,
+            limitations: AndroidNetworkStats.limitations) : nil
         return .init(package: package, label: label, versionCode: code, versionName: name,
                      androidSDK: api, abis: abis, seconds: seconds, alreadyRunning: !before.isEmpty,
                      launchOK: ok, foregroundSeen: visible, samples: samples.count,
