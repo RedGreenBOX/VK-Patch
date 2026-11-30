@@ -546,10 +546,16 @@ extension PatchCoreTests {
         let rule = SAKDatabaseProfile.rules[index]
         let calls = index == 0 ? SAKDatabaseProfile.writerCalls : SAKDatabaseProfile.readerCalls
         let literals = index == 0 ? SAKDatabaseProfile.writeLiterals : SAKDatabaseProfile.readLiterals
-        let body = ([registerOverride ?? (index == 0 ? "    .locals 5" : "    .locals 17")] +
-            literals.map { "    const-string v0, \"" + $0 + "\"" } +
-            calls.map { "    invoke-virtual {p0}, " + $0 } +
-            [index == 0 ? "    return v0" : "    return-object v0"]).joined(separator: "\n")
+        let defaultRegisters: String = index == 0 ? "    .locals 5" : "    .locals 17"
+        var lines: [String] = [registerOverride ?? defaultRegisters]
+        for literal in literals {
+            lines.append("    const-string v0, \"" + literal + "\"")
+        }
+        for call in calls {
+            lines.append("    invoke-virtual {p0}, " + call)
+        }
+        lines.append(index == 0 ? "    return v0" : "    return-object v0")
+        let body = lines.joined(separator: "\n")
         return smali(rule.owner, rule.signature, body: body)
     }
     func testSAKCatalog() {
