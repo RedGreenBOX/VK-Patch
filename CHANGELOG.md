@@ -1,3 +1,9 @@
+# 0.51.0
+
+- Inventory SDK class-name literals in native libraries, resources and assets (ASCII/UTF-16LE), JNI symbol candidates and resource-name tokens.
+- Include native/resource roots in conservative reachability and suppress review queue on incomplete binary scans.
+- Add bounded scanning tests and JSON/UI diagnostics. No class or resource deletion.
+
 # 0.50.0
 
 - Extend DEX SDK diagnostics to member IDs and external method/field signatures, including array and prototype parameter types.

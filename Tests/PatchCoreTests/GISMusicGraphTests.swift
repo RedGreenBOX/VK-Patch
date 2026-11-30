@@ -22,6 +22,16 @@ final class GISMusicGraphTests: XCTestCase {
         XCTAssertEqual(result.reachable, 3)
         XCTAssertEqual(result.reviewCandidates, 2)
         XCTAssertEqual(result.candidateExamples, ["Lcom/zvuk/D;","Lcom/zvuk/E;"])
+        let evidence = GISMusicBinaryAudit.FileEvidence(path: "fixture", sdkClasses: ["Lcom/zvuk/D;"], integrationClasses: [], jniSymbols: [])
+        let binary = GISMusicBinaryAudit(nativeScanned: 1, nativeExpected: 1, resourceScanned: 1, resourceExpected: 1,
+            nativeEvidence: [evidence], resourceEvidence: [], resourceNames: [], sdkNamedFiles: 0, sdkNamedBytes: 0, error: nil)
+        let protected = graph.finish(expected: 6, expectedSDK: 5, manifest: [], error: nil, binary: binary)
+        XCTAssertEqual(protected.nativeRoots, 1)
+        XCTAssertEqual(protected.reachable, 5)
+        XCTAssertEqual(protected.reviewCandidates, 0)
+        let incomplete = GISMusicBinaryAudit(nativeScanned: 0, nativeExpected: 1, resourceScanned: 0, resourceExpected: 1,
+            nativeEvidence: [], resourceEvidence: [], resourceNames: [], sdkNamedFiles: 0, sdkNamedBytes: 0, error: "fixture failure")
+        XCTAssertNil(graph.finish(expected: 6, expectedSDK: 5, manifest: [], error: nil, binary: incomplete).reviewCandidates)
         let rooted = graph.finish(expected: 6, expectedSDK: 5, manifest: ["Lcom/zvuk/D;"], error: nil)
         XCTAssertEqual(rooted.reachable, 5)
         XCTAssertEqual(rooted.reviewCandidates, 0)

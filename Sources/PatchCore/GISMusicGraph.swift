@@ -10,6 +10,8 @@ public struct GISMusicGraph: Codable, Sendable {
     public let expectedSDKClasses: Int
     public let externalRoots: Int
     public let manifestRoots: Int
+    public let nativeRoots: Int?
+    public let resourceRoots: Int?
     public let reachable: Int
     public let reviewCandidates: Int?
     public let externalInvokeSites: Int
@@ -23,6 +25,9 @@ public struct GISMusicGraph: Codable, Sendable {
                       "Внешние invoke: \(externalInvokeSites) · обращения к полям: \(externalFieldSites)",
                       "Корни: внешние \(externalRoots), манифест \(manifestRoots) · достижимые классы SDK \(reachable)",
                       "Ссылки без определения: \(missingDefinitions)"]
+        if let nativeRoots, let resourceRoots {
+            result.append("Дополнительные защищённые корни: нативные \(nativeRoots), ресурсы \(resourceRoots)")
+        }
         if let reviewCandidates { result.append("Кандидатов для ручной проверки: \(reviewCandidates). Удаление запрещено.") }
         if let error { result.append("Граф неполный: " + error) }
         return result
@@ -111,13 +116,16 @@ enum GISMusicGraphScanner {
             }
         }
 
-        func finish(expected: Int, expectedSDK: Int, manifest: Set<String>, error: String?) -> GISMusicGraph {
+        func finish(expected: Int, expectedSDK: Int, manifest: Set<String>, error: String?,
+                    binary: GISMusicBinaryAudit? = nil) -> GISMusicGraph {
             let definitions = Set(graph.keys)
             let direct = external.intersection(definitions)
             let manifestRoots = manifest.intersection(definitions)
-            var seen = direct.union(manifestRoots)
+            let native = binary?.nativeRoots ?? []
+            let resources = binary?.resourceRoots ?? []
+            var seen = direct.union(manifestRoots).union(native.intersection(definitions)).union(resources.intersection(definitions))
             var queue = Array(seen), index = 0
-            var missing = external.union(manifest).subtracting(definitions)
+            var missing = external.union(manifest).union(native).union(resources).subtracting(definitions)
             for targets in graph.values { missing.formUnion(targets.subtracting(definitions)) }
             while index < queue.count {
                 let next = queue[index]; index += 1
@@ -125,19 +133,21 @@ enum GISMusicGraphScanner {
                     if seen.insert(target).inserted { queue.append(target) }
                 }
             }
-            let complete = error == nil && expected > 0 && owners.count == expected && graph.count == expectedSDK && missing.isEmpty
+            let complete = error == nil && binary?.error == nil && expected > 0 && owners.count == expected && graph.count == expectedSDK && missing.isEmpty
             let candidates = complete ? definitions.subtracting(seen) : []
-            let reason = error ?? (complete ? nil : "Число классов не совпало с DEX или есть неразрешённые ссылки.")
+            let reason = error ?? binary?.error ?? (complete ? nil : "Число классов не совпало с DEX или есть неразрешённые ссылки.")
             return GISMusicGraph(scannedClasses: owners.count, sdkClasses: graph.count,
                 expectedClasses: expected, expectedSDKClasses: expectedSDK,
-                externalRoots: direct.count, manifestRoots: manifestRoots.count, reachable: seen.count,
+                externalRoots: direct.count, manifestRoots: manifestRoots.count,
+                nativeRoots: binary.map { $0.nativeRoots.intersection(definitions).count },
+                resourceRoots: binary.map { $0.resourceRoots.intersection(definitions).count }, reachable: seen.count,
                 reviewCandidates: complete ? candidates.count : nil, externalInvokeSites: invokes,
                 externalFieldSites: fields, missingDefinitions: missing.count, examples: examples,
                 candidateExamples: Array(candidates.sorted().prefix(128)), error: reason)
         }
     }
 
-    static func scan(root: URL, inventory: GISMusicInventory, progress: (Int) -> Void) -> GISMusicGraph {
+    static func scan(root: URL, inventory: GISMusicInventory, binary: GISMusicBinaryAudit, progress: (Int) -> Void) -> GISMusicGraph {
         let expected = inventory.dex.reduce(0) { $0 + $1.classCount }
         var acc = Accumulator()
         var manifest = Set<String>()
@@ -181,9 +191,9 @@ enum GISMusicGraphScanner {
                 guard !failed else { throw invalid }
             }
             progress(count)
-            return acc.finish(expected: expected, expectedSDK: inventory.sdkClasses, manifest: manifest, error: nil)
+            return acc.finish(expected: expected, expectedSDK: inventory.sdkClasses, manifest: manifest, error: nil, binary: binary)
         } catch {
-            return acc.finish(expected: expected, expectedSDK: inventory.sdkClasses, manifest: manifest, error: error.localizedDescription)
+            return acc.finish(expected: expected, expectedSDK: inventory.sdkClasses, manifest: manifest, error: error.localizedDescription, binary: binary)
         }
     }
 }

@@ -696,6 +696,27 @@ struct ContentView: View {
                                 }
                             }.font(.subheadline)
                         }
+                        if let binary = report.gisMusicBinaryAudit {
+                            DisclosureGroup("SDK: JNI, нативные строки и ресурсы") {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ForEach(Array(binary.lines.enumerated()), id: \.offset) { _, line in
+                                        Text(line).font(.caption2).textSelection(.enabled)
+                                    }
+                                    ForEach(binary.nativeEvidence + binary.resourceEvidence) { file in
+                                        DisclosureGroup(file.path) {
+                                            ForEach(file.sdkClasses + file.integrationClasses + file.jniSymbols, id: \.self) { name in
+                                                Text(name).font(.caption2).textSelection(.enabled)
+                                            }
+                                        }.font(.caption2)
+                                    }
+                                    DisclosureGroup("Имена ресурсов zvuk_: \(binary.resourceNames.count)") {
+                                        ForEach(binary.resourceNames, id: \.self) { name in
+                                            Text(name).font(.caption2).textSelection(.enabled)
+                                        }
+                                    }
+                                }
+                            }.font(.subheadline)
+                        }
                         if let graph = report.gisMusicGraph {
                             DisclosureGroup("Граф SDK: \(graph.scannedClasses)/\(graph.expectedClasses) классов") {
                                 VStack(alignment: .leading, spacing: 4) {

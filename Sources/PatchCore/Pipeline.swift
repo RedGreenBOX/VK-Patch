@@ -248,8 +248,13 @@ public enum Pipeline {
             activity("2ГИС: инвентаризация классов и прямых зависимостей SDK «Звук»…")
             let music = GISMusicDEX.inventory(apk: input, archive: inventory)
             report.gisMusicInventory = music
+            activity("2ГИС: поиск строковых ссылок SDK в нативных библиотеках и ресурсах…")
+            let binary = GISMusicBinaryScanner.scan(root: decoded, archive: inventory) { done, total in
+                activity("Звук: нативные файлы и ресурсы \(done)/\(total)")
+            }
+            report.gisMusicBinaryAudit = binary
             activity("2ГИС: граф ссылок SDK по всем Smali-файлам…")
-            report.gisMusicGraph = GISMusicGraphScanner.scan(root: decoded, inventory: music) { count in
+            report.gisMusicGraph = GISMusicGraphScanner.scan(root: decoded, inventory: music, binary: binary) { count in
                 activity("Звук: проверено \(count)/\(music.dex.reduce(0) { $0 + $1.classCount }) классов")
             }
             if let audit = report.gisNativeAudit {
