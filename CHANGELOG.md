@@ -1,3 +1,9 @@
+# 0.75.0
+
+- Add strict local MAX 6936 CLI rebuild and independent signed APK verification with explicit profile-scoped category selection and exact original SHA-256.
+- Recheck archive preservation, selected manifest policies, method declarations, exact selected void stubs and cryptographic signatures. No claim of partial instruction or runtime verification.
+- Add selection and input rejection tests; document incremental rebuild procedure. No real APK rebuilt in the current environment.
+
 # 0.74.1
 
 - Add optional unique-UID Android network accounting snapshots and conservative byte/packet deltas, with shared UID, unavailable data and counter-reset guards.
