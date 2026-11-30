@@ -30,6 +30,7 @@ enum PrivacyProfile {
         case yandexOptOut(Int, String)
         case yandexConfigDefaults(Bool)
         case yandexQuarkSpotter(String)
+        case yandexSDKPrivacy
     }
     struct Rule {
         let patch: Patch
@@ -196,6 +197,9 @@ enum PrivacyProfile {
         case .sequenceQueue, .sequenceSender:
             guard !isStatic, let instructions = SequenceTelemetryProfile.replacement(rule: rule, code: instructions) else { return nil }
             replacement = Array(instructions.prefix(1)) + parsed.metadata + Array(instructions.dropFirst())
+        case .yandexSDKPrivacy:
+            guard let code = YandexSDKPrivacyProfile.transform(owner: cls, signature: signature, isStatic: isStatic, registers: parsed.registers, code: parsed.code) else { return nil }
+            replacement = [parsed.registers] + parsed.metadata + code
         case let .yandexQuarkSpotter(name):
             guard !isStatic, let code = YandexBrowser1928364978Profile.quarkSpotterBody(name: name, registers: parsed.registers, code: parsed.code) else { return nil }
             replacement = [parsed.registers] + parsed.metadata + code
