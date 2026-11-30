@@ -19,13 +19,14 @@ public struct UniversalAdReport: Codable, Sendable {
     public let changedCalls: Int
     public let changedFiles: Int
     public let findings: [Finding]
+    public let privacy: UniversalPrivacyAudit?
     public var canApply: Bool { scannedFiles == expectedFiles && expectedFiles > 0 && patchableCalls > 0 }
     public var lines: [String] {
         ["SDK: \(sdkNames.joined(separator: ", "))",
          "Проверено классов: \(scannedFiles)/\(expectedFiles). Точных вызовов: \(patchableCalls). Для проверки: \(reviewCalls).",
          "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles).",
          "До 300 примеров. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. SDK и ресурсы не удаляются.",
-         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 }
+         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (privacy?.lines ?? [])
     }
 }
 
@@ -85,6 +86,11 @@ enum UniversalAds {
         let findings: [UniversalAdReport.Finding]
     }
     static func inspect(_ source: String, file: String, apply: Bool, findingLimit: Int = 300) throws -> Inspection {
+        var ignored: UniversalPrivacy.Accumulator? = nil
+        return try inspect(source, file: file, apply: apply, findingLimit: findingLimit, privacy: &ignored)
+    }
+    static func inspect(_ source: String, file: String, apply: Bool, findingLimit: Int,
+                        privacy: inout UniversalPrivacy.Accumulator?) throws -> Inspection {
         var lines = source.components(separatedBy: "\n")
         var owner: String?, inMethod = false
         var names = Set<String>(), findings: [UniversalAdReport.Finding] = []
@@ -96,6 +102,7 @@ enum UniversalAds {
                       cls.hasPrefix("L"), cls.hasSuffix(";") else { throw invalid }
                 owner = String(cls)
                 if let name = sdk(String(cls)) { names.insert(name) }
+                if privacy != nil { privacy?.record(UniversalPrivacy.classSignals(String(cls)), file:file,line:i+1,target:String(cls)) }
             }
             if line.hasPrefix(".method ") || line.hasPrefix(".method\t") {
                 guard !inMethod else { throw invalid }
@@ -105,6 +112,13 @@ enum UniversalAds {
                 guard inMethod else { throw invalid }
                 inMethod = false
             }
+            if inMethod && privacy != nil {
+                let signals = UniversalPrivacy.literalSignals(line)
+                if !signals.isEmpty {
+                    // Record known exact markers only, never arbitrary literals.
+                    privacy?.record(signals,file:file,line:i+1,target:line)
+                }
+            }
             guard inMethod, line.hasPrefix("invoke-"),
                   let match = invocation.firstMatch(in: line, range: NSRange(line.startIndex..<line.endIndex, in: line)),
                   let op = Range(match.range(at: 1), in: line),
@@ -112,6 +126,11 @@ enum UniversalAds {
                   let dest = Range(match.range(at: 3), in: line),
                   let methodRange = Range(match.range(at: 4), in: line) else { continue }
             let target = String(line[dest]), opcode = String(line[op]), method = String(line[methodRange]).lowercased()
+            if privacy != nil {
+                let vpn = target == "Landroid/net/NetworkCapabilities;->hasTransport(I)Z" && i > 0 &&
+                    UniversalPrivacy.nearbyVPNConstant(previous:lines[i-1],registers:String(line[regs]),opcode:opcode)
+                privacy?.record(UniversalPrivacy.callSignals(target,vpnConstant:vpn),file:file,line:i+1,target:target)
+            }
             let knownSDK = sdk(target)
             if let knownSDK { names.insert(knownSDK) }
             guard let owner, sdk(owner) == nil else { continue }
@@ -161,7 +180,8 @@ enum UniversalAds {
     }
 
     static func run(root: URL, expected: [String: Int], identity: APKIdentity, sha: String,
-                    apply: Bool, progress: (Int, Int) -> Void) throws -> UniversalAdReport {
+                    apply: Bool, archive: APKArchive? = nil, nativeProgress: (Int,Int) -> Void = { _,_ in },
+                    progress: (Int, Int) -> Void) throws -> UniversalAdReport {
         let fm = FileManager.default
         let rootPath = Engine.scanPath(root.resolvingSymlinksInPath().path)
         let manifestURL = root.appendingPathComponent("AndroidManifest.xml")
@@ -170,8 +190,16 @@ enum UniversalAds {
               let size = m.fileSize, size <= APKInspector.maxManifestBytes else { throw invalid }
         let manifest = try Data(contentsOf: manifestURL)
         var names = Set<String>(), components = Set<String>()
+        var privacy: UniversalPrivacy.Accumulator? = .init()
+        var queriesDepth: Int?
         let actual = try APKInspector.parse(manifest) { node in
-            guard let name = node.androidStrings["name"] else { return }
+            if let depth = queriesDepth, node.depth <= depth { queriesDepth = nil }
+            if node.name == "queries" { queriesDepth = node.depth }
+            let manifestName = node.androidStrings["name"]
+            privacy?.record(UniversalPrivacy.manifestSignals(node:node.name,name:manifestName,
+                permission:node.androidStrings["permission"],inQueries:queriesDepth != nil),
+                file:"AndroidManifest.xml",line:node.offset,target:node.name + ": " + (manifestName ?? ""))
+            guard let name = manifestName else { return }
             if let provider = sdk("L" + name.replacingOccurrences(of: ".", with: "/") + ";") {
                 names.insert(provider); components.insert(node.name + ": " + name)
             }
@@ -205,7 +233,7 @@ enum UniversalAds {
                 totalBytes += size
                 let source = try String(contentsOf: file, encoding: .utf8)
                 let relative = String(path.dropFirst(rootPath.count + 1))
-                let result = try inspect(source, file: relative, apply: apply, findingLimit: max(0,300-findings.count))
+                let result = try inspect(source, file: relative, apply: apply, findingLimit: max(0,300-findings.count), privacy: &privacy)
                 guard owners.insert(result.owner).inserted else { throw invalid }
                 names.formUnion(result.sdkNames); findings += result.findings
                 patchable += result.patchable; review += result.review
@@ -224,6 +252,7 @@ enum UniversalAds {
         }
         guard scanned == total else { throw invalid }
         progress(scanned, total)
+        if let archive { privacy?.inspectArchive(root:root,archive:archive,progress:nativeProgress) }
         if apply {
             for change in changes {
                 guard try String(contentsOf: change.url, encoding: .utf8) == change.before else { throw invalid }
@@ -233,6 +262,6 @@ enum UniversalAds {
         return .init(sourceSHA256: sha, scannedFiles: scanned, expectedFiles: total,
                      sdkNames: names.sorted(), manifestComponents: components.sorted(),
                      patchableCalls: patchable, reviewCalls: review, changedCalls: apply ? patchable : 0,
-                     changedFiles: changes.count, findings: findings)
+                     changedFiles: changes.count, findings: findings, privacy: privacy?.report())
     }
 }

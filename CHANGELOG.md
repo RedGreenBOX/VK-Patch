@@ -1,3 +1,10 @@
+# 0.61.0
+
+- Extend universal analysis with 19 privacy categories and distinct permission/manifest, SDK, API, literal and heuristic evidence; bounded examples, exact counters, UI and JSON.
+- Detect audio capture, speech/hotword, generic VPN/network APIs vs adjacent VPN constant, package visibility, device data, analytics, telemetry, background tasks and more.
+- Add bounded native string and archive-name inventory; list skipped native files. New privacy categories are diagnostic only. Preserve existing banner modifications and all presets.
+- Add classification and evidence-limit tests. No runtime monitoring or proof of actual collection/transmission.
+
 # 0.60.1
 
 - Retain the resource-reference build regression fix integrated in main.

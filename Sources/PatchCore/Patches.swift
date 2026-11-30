@@ -206,7 +206,7 @@ public struct Report: Codable, Sendable {
     public var expectedRules: Int { compatibility.reduce(0) { $0 + $1.expected } }
     public var analysisSummary: String {
         if let universalAds {
-            return "Рекламных вызовов: \(universalAds.patchableCalls) · отключено \(universalAds.changedCalls) · для проверки \(universalAds.reviewCalls)"
+            return "Баннеры: \(universalAds.patchableCalls) · отключено \(universalAds.changedCalls) · признаки приватности: \(universalAds.privacy?.total ?? 0)"
         }
         return "Правил: \(matchedRules)/\(expectedRules) · Категорий к применению: \(compatiblePatches.count)/\(selected.count)"
     }

@@ -186,7 +186,7 @@ import PatchCore
                     }
                 } else if !info.isSplit && !isPackageSet {
                     universalAdMode = true
-                    status = "Универсальный режим: \(info.package). Сначала выполните анализ рекламы."
+                    status = "Универсальный режим: \(info.package). Сначала выполните анализ приватности."
                 } else {
                     failed = true
                     status = "Для неизвестных split-приложений нужен самостоятельный APK."
@@ -527,7 +527,7 @@ struct ContentView: View {
 
     private var universalPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Универсальная реклама", systemImage: "magnifyingglass").font(.headline)
+            Label("Реклама и приватность", systemImage: "magnifyingglass").font(.headline)
             Text("Без привязки к пакету и версии APK").font(.caption).foregroundStyle(.secondary)
             if model.profile != nil {
                 Button("Вернуться к пресетам") { model.universalAdMode = false; model.report = nil; model.output = nil }
@@ -537,8 +537,16 @@ struct ContentView: View {
             Label("Рекламные SDK", systemImage: "checkmark.shield").font(.subheadline)
             Text("AdMob, AppLovin, Meta, Yandex, Unity и другие. Точные вызовы загрузки баннеров отключаются; остальные точки показываются для проверки.")
                 .font(.caption).foregroundStyle(.secondary)
+            Text("Аналитика, телеметрия, статистика, микрофон, ассистенты, VPN, другие приложения, идентификаторы, геолокация и прочие API.")
+                .font(.caption).foregroundStyle(.secondary)
             if let ads = model.report?.universalAds {
                 Divider()
+                if let audit = ads.privacy {
+                    Text("Признаки: \(audit.categories.filter { $0.total > 0 }.count)/\(audit.categories.count) категорий · \(audit.total) находок")
+                        .font(.caption.monospacedDigit())
+                    Text("Признаки не доказывают фактическую слежку. Новые категории только для анализа.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
                 Text("Найдено: \(ads.patchableCalls) · для проверки: \(ads.reviewCalls)").font(.caption.monospacedDigit())
                 if !ads.sdkNames.isEmpty { Text(ads.sdkNames.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary) }
                 if ads.changedCalls > 0 { Text("Отключено: \(ads.changedCalls)").font(.caption) }
@@ -578,7 +586,7 @@ struct ContentView: View {
             }.disabled(model.busy || model.checkingTools)
             if model.canUseUniversalAds {
                 Button { model.universalAdMode = true; model.report = nil; model.output = nil } label: {
-                    Label("Универсальный поиск рекламы", systemImage: "magnifyingglass")
+                    Label("Универсальный аудит приватности", systemImage: "magnifyingglass")
                 }.buttonStyle(.bordered).disabled(model.busy || model.checkingTools)
             }
             if model.gisCanUseARM64 {
@@ -890,6 +898,32 @@ struct ContentView: View {
                         if let ads = report.universalAds {
                             ForEach(Array(ads.lines.enumerated()), id: \.offset) { _, line in
                                 Text(line).font(.caption2).textSelection(.enabled)
+                            }
+                            if let audit = ads.privacy {
+                                DisclosureGroup("Приватность: \(audit.categories.filter { $0.total > 0 }.count)/\(audit.categories.count) категорий") {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text("Нативные строки: \(audit.nativeScanned)/\(audit.nativeExpected) библиотек").font(.caption2)
+                                        if !audit.nativeSkipped.isEmpty {
+                                            DisclosureGroup("Не проверены: \(audit.nativeSkipped.count)") {
+                                                ForEach(audit.nativeSkipped, id: \.self) { path in Text(path).font(.caption2).textSelection(.enabled) }
+                                            }
+                                        }
+                                        ForEach(audit.categories) { category in
+                                            DisclosureGroup(category.category.title + " · " + String(category.total)) {
+                                                ForEach(category.counts) { count in
+                                                    Text("\(count.kind.title): \(count.count)").font(.caption2)
+                                                }
+                                                ForEach(category.examples) { evidence in
+                                                    VStack(alignment: .leading, spacing: 2) {
+                                                        Text(evidence.kind.title + " · " + evidence.explanation).font(.caption2)
+                                                        Text(evidence.file + ":" + String(evidence.line)).font(.caption2).foregroundStyle(.secondary)
+                                                        Text(evidence.target).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                                                    }.frame(maxWidth: .infinity, alignment: .leading)
+                                                }
+                                            }.font(.caption)
+                                        }
+                                    }.frame(maxWidth: .infinity, alignment: .leading)
+                                }
                             }
                             ForEach(ads.findings) { finding in
                                 VStack(alignment: .leading, spacing: 3) {
