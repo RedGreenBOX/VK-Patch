@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips, installedApps, deviceData
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -55,6 +55,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .vkStories: return "Истории"
     case .vkPopups: return "Рекламные всплывающие окна"
     case .vkClips: return "Раздел «Клипы»"
+    case .installedApps: return "Список установленных приложений"
+    case .deviceData: return "Идентификаторы и модель устройства в аналитике"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -69,7 +71,7 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .extendedTelemetry: return "Дополнительные события AppMetrica, Crashlytics и Firebase Analytics"
     case .vkStats: return "Отключает известный диагностический отчёт запуска и отчёты звонков"
     case .vpnPayload: return "Убирает признак VPN из четырёх известных статистических DTO"
-    case .manifestPrivacy: return "Отключает сбор Firebase при старте и исключает разрешение AD_ID"
+    case .manifestPrivacy: return "Отключает сбор Firebase при старте и убирает разрешения для рекламных ID и полной видимости пакетов"
     case .localMusicLimit: return "Использует существующую ветку выключенного audio_background_limit; экспериментально"
     case .reporterTelemetry: return "События, ошибки, отчёты модулей и WebView через внутренние реализации SDK"
     case .contactStats: return "Три точки создания статистических событий синхронизации контактов, без изменения самой синхронизации"
@@ -105,6 +107,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .vkStories: return "Возвращает пустой список историй из основного ответа ленты историй."
     case .vkPopups: return "Блокирует два промо-окна, предлагающих открыть отдельное приложение VK Видео."
     case .vkClips: return "Исключает «Клипы» из серверного списка вкладок и очищает основной список клипов."
+    case .installedApps: return "Возвращает пустой список при массовом запросе пакетов. Адресные проверки видны в отчёте. Может повлиять на обмен данными между приложениями."
+    case .deviceData: return "Убирает Android ID, идентификаторы SIM и телефона, MAC и свойства модели из известных SDK сбора данных. Другие обращения видны в отчёте."
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {
@@ -298,6 +302,13 @@ public enum Engine {
     }
 
     private static func transformSmali(_ source: String, selected: Set<Patch>, file: String, availableClasses: Set<String>?, structuralOnly: Bool, plan: ScanPlan) -> (String, [Hit]) {
+        let (updated, existingHits) = transformCatalogSmali(source, selected: selected, file: file,
+            availableClasses: availableClasses, structuralOnly: structuralOnly, plan: plan)
+        let (result, privacyHits) = PrivacyCallSites.transform(updated, selected: selected, file: file, structuralOnly: structuralOnly)
+        return (result, existingHits + privacyHits)
+    }
+
+    private static func transformCatalogSmali(_ source: String, selected: Set<Patch>, file: String, availableClasses: Set<String>?, structuralOnly: Bool, plan: ScanPlan) -> (String, [Hit]) {
         // Apktool puts the .class declaration on the first line. Retain the
         // original fallback for other valid input layouts.
         let first = source.prefix(while: { $0 != "\n" }).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -452,26 +463,29 @@ public enum Engine {
         let manifest: XMLDocument?
         let package: String
         let actualIdentity: APKIdentity?
+        let rawManifest: Data?
         let android = "http://schemas.android.com/apk/res/android"
         if preserveResources {
             let attributes = try FileManager.default.attributesOfItem(atPath: manifestURL.path)
             guard let size = attributes[.size] as? NSNumber, size.intValue <= APKInspector.maxManifestBytes else { throw PatchError("Бинарный манифест слишком большой.") }
-            let raw = try APKInspector.parse(Data(contentsOf: manifestURL))
+            let bytes = try Data(contentsOf: manifestURL)
+            rawManifest = bytes
+            let raw = try APKInspector.parse(bytes)
             guard !raw.isSplit, let identity, raw == identity else { throw PatchError("Бинарный манифест не совпадает с исходным APK.") }
             actualIdentity = raw; package = raw.package; manifest = nil
         } else {
             let doc = try XMLDocument(contentsOf: manifestURL, options: [])
             guard let element = doc.rootElement(), let name = element.attribute(forName: "package")?.stringValue else { throw PatchError("Некорректный манифест APK.") }
             if element.attribute(forName: "split") != nil || (try? doc.nodes(forXPath: "//uses-split").isEmpty) == false || (try? doc.nodes(forXPath: "//application").compactMap { ($0 as? XMLElement)?.attribute(forLocalName: "isSplitRequired", uri: android)?.stringValue }.contains("true")) == true { throw PatchError("Нужен самостоятельный universal APK, а не split APK.") }
-            package = name; manifest = doc; actualIdentity = identity
+            package = name; manifest = doc; actualIdentity = identity; rawManifest = nil
         }
         guard let profile = ApplicationProfile(rawValue: package) else { throw PatchError("Поддерживаются ВКонтакте, VK Видео и 2ГИС.") }
         if let identity, identity.package != package || identity.isSplit { throw PatchError("Пакет APK изменился между распознаванием и декомпиляцией.") }
         let selected = autoSelect ? Set(profile.patches) : requested
         guard selected.isSubset(of: Set(profile.patches)) else { throw PatchError("Выбранные модификации не относятся к \(profile.title).") }
         var binaryPlan: (updated: Data?, hits: [Hit])?
-        if preserveResources && selected.contains(.manifestPrivacy) {
-            binaryPlan = try BinaryManifestPrivacy.plan(Data(contentsOf: manifestURL))
+        if let rawManifest, selected.contains(.manifestPrivacy) {
+            binaryPlan = try BinaryManifestPrivacy.plan(rawManifest)
         }
         let element = manifest?.rootElement()
         let fm = FileManager.default
@@ -532,12 +546,16 @@ public enum Engine {
             let results = ScanConcurrency.batches(batch, workers: workers) { files -> ScanResult in
                 var result = ScanResult()
                 for url in files {
-                    let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
-                    guard canonical.path.hasPrefix(prefix) else { result.skipped += 1; continue }
-                    let path = String(canonical.path.dropFirst(prefix.count)), parts = path.split(separator: "/")
-                    let smali = url.pathExtension == "smali" && (parts.first?.hasPrefix("smali") ?? false)
-                    let layout = !preserveResources && url.pathExtension == "xml" && parts.count >= 3 && parts[0] == "res" && parts[1].hasPrefix("layout")
+                    let ext = url.pathExtension
+                    guard ext == "smali" || (!preserveResources && ext == "xml") else { continue }
+                    let lexicalPath = url.path
+                    guard lexicalPath.hasPrefix(prefix) else { result.skipped += 1; continue }
+                    let path = String(lexicalPath.dropFirst(prefix.count)), parts = path.split(separator: "/")
+                    let smali = ext == "smali" && (parts.first?.hasPrefix("smali") ?? false)
+                    let layout = ext == "xml" && parts.count >= 3 && parts[0] == "res" && parts[1].hasPrefix("layout")
                     guard smali || layout else { continue }
+                    let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
+                    guard canonical.path == lexicalPath else { result.skipped += 1; continue }
                     guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
                           values.isRegularFile == true, values.isSymbolicLink != true,
                           let source = try? String(contentsOf: url, encoding: .utf8) else { result.skipped += 1; continue }

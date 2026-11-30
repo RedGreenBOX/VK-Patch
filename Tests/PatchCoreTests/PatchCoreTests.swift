@@ -318,14 +318,17 @@ extension PatchCoreTests {
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let file = root.appendingPathComponent("AndroidManifest.xml")
-        let source = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.vkontakte.android\"><uses-permission android:name=\"com.google.android.gms.permission.AD_ID\"/><uses-permission android:name=\"android.permission.INTERNET\"/><application><meta-data android:name=\"firebase_analytics_collection_deactivated\" android:value=\"false\"/><meta-data android:name=\"firebase_messaging_auto_init_enabled\" android:value=\"true\"/></application></manifest>"
+        let source = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.vkontakte.android\"><uses-permission android:name=\"com.google.android.gms.permission.AD_ID\"/><uses-permission android:name=\"android.permission.QUERY_ALL_PACKAGES\"/><uses-permission-sdk-23 android:name=\"android.permission.ACCESS_ADSERVICES_AD_ID\"/><uses-permission android:name=\"android.permission.INTERNET\"/><queries><package android:name=\"com.example.integration\"/></queries><application><meta-data android:name=\"firebase_analytics_collection_deactivated\" android:value=\"false\"/><meta-data android:name=\"firebase_messaging_auto_init_enabled\" android:value=\"true\"/></application></manifest>"
         try source.write(to: file, atomically: true, encoding: .utf8)
         let analysis = try Engine.inspect(root: root, selected: [.manifestPrivacy], analysisOnly: true)
-        XCTAssertTrue(analysis.canApply); XCTAssertEqual(analysis.hits.count, 4)
+        XCTAssertTrue(analysis.canApply); XCTAssertEqual(analysis.hits.count, 6)
         XCTAssertEqual(try String(contentsOf: file), source)
         XCTAssertTrue(try Engine.inspect(root: root, selected: [.manifestPrivacy], analysisOnly: false).canApply)
         let patched = try String(contentsOf: file)
         XCTAssertFalse(patched.contains("permission.AD_ID"))
+        XCTAssertFalse(patched.contains("QUERY_ALL_PACKAGES"))
+        XCTAssertFalse(patched.contains("ACCESS_ADSERVICES_AD_ID"))
+        XCTAssertTrue(patched.contains("com.example.integration"))
         XCTAssertTrue(patched.contains("android.permission.INTERNET"))
         XCTAssertTrue(patched.contains("firebase_messaging_auto_init_enabled"))
         XCTAssertTrue(patched.contains("firebase_crashlytics_collection_enabled"))
@@ -363,7 +366,7 @@ extension PatchCoreTests {
         XCTAssertEqual(CompatibilityCatalog.expected(.extendedTelemetry).count, 15)
         XCTAssertEqual(CompatibilityCatalog.expected(.vkStats).count, 3)
         XCTAssertEqual(CompatibilityCatalog.expected(.vpnPayload).count, 4)
-        XCTAssertEqual(CompatibilityCatalog.expected(.manifestPrivacy).count, 4)
+        XCTAssertEqual(CompatibilityCatalog.expected(.manifestPrivacy).count, 6)
     }
 }
 
@@ -653,11 +656,11 @@ extension PatchCoreTests {
 }
 
 extension PatchCoreTests {
-    func testWholeCatalogHas194DistinctRulesAcross48Categories() throws {
+    func testWholeCatalogHas198DistinctRulesAcross50Categories() throws {
         try RuleCatalog.validate()
-        XCTAssertEqual(RuleCatalog.entries.count, 194)
-        XCTAssertEqual(Set(RuleCatalog.entries.map(\.ruleID)).count, 194)
-        XCTAssertEqual(Set(RuleCatalog.entries.map(\.patch)).count, 48)
+        XCTAssertEqual(RuleCatalog.entries.count, 198)
+        XCTAssertEqual(Set(RuleCatalog.entries.map(\.ruleID)).count, 198)
+        XCTAssertEqual(Set(RuleCatalog.entries.map(\.patch)).count, 50)
         XCTAssertEqual(PrivacyProfile.byID.count, PrivacyProfile.rules.count)
     }
     func testCatalogRejectsCrossCategoryCollisionAndMissingCategory() {
@@ -772,12 +775,12 @@ extension PatchCoreTests {
 
 extension PatchCoreTests {
     func testApplicationProfilesKeepVKAndVideoIndependent() {
-        XCTAssertEqual(ApplicationProfile.vk.patches.count, 27)
-        XCTAssertEqual(ApplicationProfile.video.patches.count, 14)
+        XCTAssertEqual(ApplicationProfile.vk.patches.count, 29)
+        XCTAssertEqual(ApplicationProfile.video.patches.count, 16)
         XCTAssertTrue(ApplicationProfile.video.patches.contains(.videoBannerRequests))
         XCTAssertFalse(ApplicationProfile.vk.patches.contains(.videoBannerRequests))
         XCTAssertFalse(ApplicationProfile.video.patches.contains(.reporterTelemetry))
-        XCTAssertEqual(ApplicationProfile.video.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 54)
+        XCTAssertEqual(ApplicationProfile.video.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 58)
     }
     func testVideoTrackerTargetsRequireExactInvocation() {
         for rule in VKVideo57043Profile.rules {

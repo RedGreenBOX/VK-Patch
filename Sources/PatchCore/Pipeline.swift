@@ -339,7 +339,8 @@ public enum Pipeline {
         activity("Проверка CRC всех записей готового APK…")
         _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
         try inventory.verifyRebuilt(APKArchive.read(signed, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
-        guard try APKInspector.readManifest(signed) == expectedManifest, try APKInspector.identify(signed) == identity else { throw PatchError("Проверка итогового манифеста не пройдена.") }
+        let signedManifest = try APKInspector.readManifest(signed)
+        guard signedManifest == expectedManifest, try APKInspector.parse(signedManifest) == identity else { throw PatchError("Проверка итогового манифеста не пройдена.") }
         if let nativePlan {
             activity("2ГИС: проверка SHA-256 библиотеки в подписанном APK…")
             try nativePlan.verifyAPK(signed, temporary: root.appendingPathComponent("native-verify.so"))
