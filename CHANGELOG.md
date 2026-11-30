@@ -1,3 +1,9 @@
+# 0.72.0
+
+- Add measured MAX 6936 source-reference diagnostics: SHA-256, 17 declared method flags/code sizes and four exact Tracer metadata entries.
+- Independently verify signed MAX manifest preserves all unselected binary XML start elements and selected policies are compliant; fail closed on unexpected changes.
+- Add three regression tests; preserve 0.70.1 UI changes. No full Apktool or Android verification.
+
 # 0.71.1
 
 - Expand native Android smoke tests to VK, VK Video, 2GIS and MAX with profile-specific package attribution and manual checklists.

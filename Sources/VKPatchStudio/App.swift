@@ -1000,6 +1000,11 @@ struct ContentView: View {
                                 Text(line).font(.caption2).textSelection(.enabled)
                             }
                         }
+                        if let manifest = report.maxManifestVerification {
+                            ForEach(Array(manifest.lines.enumerated()), id: \.offset) { _, line in
+                                Text(line).font(.caption2).textSelection(.enabled)
+                            }
+                        }
                         if let methods = report.maxMethodAudit {
                             DisclosureGroup("MAX: объявления DEX") {
                                 ForEach(Array(methods.lines.enumerated()), id: \.offset) { _, line in

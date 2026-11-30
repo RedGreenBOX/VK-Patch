@@ -502,6 +502,12 @@ public enum Pipeline {
             if let verification = report.maxDEXVerification { activity(verification.lines.joined(separator: "\n")) }
         }
         let signedManifest = try APKInspector.readManifest(signed)
+        if maxOriginal != nil {
+            report.maxManifestVerification = try MAXManifestVerification.verify(
+                original: APKInspector.readManifest(input), rebuilt: signedManifest,
+                selected: Set(report.appliedPatches ?? []))
+            if let verification = report.maxManifestVerification { activity(verification.lines.joined(separator: "\n")) }
+        }
         guard signedManifest == expectedManifest, try APKInspector.parse(signedManifest) == identity else { throw PatchError("Проверка итогового манифеста не пройдена.") }
         if let nativePlan {
             activity("2ГИС: проверка SHA-256 библиотеки в подписанном APK…")

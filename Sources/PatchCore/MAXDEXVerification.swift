@@ -14,10 +14,11 @@ public struct MAXMethodAudit: Codable, Sendable {
     public let presentTargets: Int
     public let exactStubTargets: Int
     public let missingTargets: [String]
+    public let sourceReference: MAXSourceReferenceAudit?
     public var lines: [String] {
         ["MAX DEX: \(presentTargets)/\(expectedTargets) целевых объявлений, \(exactStubTargets) уже имеют тело return-void.",
          "Проверено объявлений выбранных классов: \(methods.count). Размер кода не доказывает семантическую эквивалентность."] +
-        missingTargets.map { "Не найдено объявление: " + $0 }
+        missingTargets.map { "Не найдено объявление: " + $0 } + (sourceReference?.lines ?? [])
     }
 
     /// Does not need Apktool, only reads the input archive.
@@ -28,7 +29,13 @@ public struct MAXMethodAudit: Codable, Sendable {
         }
         let snapshot = try MAXDEXVerification.snapshot(apk: input,
             archive: APKArchive.read(input, requireCaseInsensitivePaths: false))
-        return MAXDEXVerification.audit(snapshot, identity: identity)
+        let reference: MAXSourceReferenceAudit?
+        if identity.versionCode == "6936" {
+            reference = MAXSourceReference.assess(snapshot: snapshot,
+                entries: try MAXManifestVerification.capture(APKInspector.readManifest(input)),
+                sha: try GISNativePlan.digestFile(input))
+        } else { reference = nil }
+        return MAXDEXVerification.audit(snapshot, identity: identity, reference: reference)
     }
 }
 
@@ -101,7 +108,7 @@ enum MAXDEXVerification {
         return result
     }
 
-    static func audit(_ snapshot: Snapshot, identity: APKIdentity) -> MAXMethodAudit {
+    static func audit(_ snapshot: Snapshot, identity: APKIdentity, reference: MAXSourceReferenceAudit? = nil) -> MAXMethodAudit {
         let present = targetIDs.intersection(snapshot.methods.keys)
         let stubs = stubIDs.filter { snapshot.methods[$0]?.returnVoidOnly == true }
         return .init(package: identity.package, versionCode: identity.versionCode,
@@ -109,7 +116,7 @@ enum MAXDEXVerification {
                 snapshot.methods[key].map { .init(signature: key, flags: $0.flags,
                     codeUnits: $0.codeUnits, returnVoidOnly: $0.returnVoidOnly) }
             }, expectedTargets: targetIDs.count, presentTargets: present.count,
-            exactStubTargets: stubs.count, missingTargets: targetIDs.subtracting(present).sorted())
+            exactStubTargets: stubs.count, missingTargets: targetIDs.subtracting(present).sorted(), sourceReference: reference)
     }
 
     static func verify(original: Snapshot, rebuilt: Snapshot, selected: Set<Patch>) throws -> MAXDEXVerificationResult {
