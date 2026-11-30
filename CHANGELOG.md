@@ -1,3 +1,9 @@
+# 0.64.0
+
+- Add a read-only ADB smoke-test snapshot utility and manual original/candidate result comparison for MAX; distinguish incomplete, baseline failure, candidate failure and different environment/build.
+- Add four offline Python regression tests to Linux CI and a reproducible 10-case Android checklist. No device or account data collection beyond version/ABI metadata.
+- Document exact Tracer initializer/provider code sizes from both supplied builds; keep shared initialization intact. Preserve 0.62.1 SDK member diagnostics.
+
 # 0.63.0
 
 - Extend universal privacy detection to 27 categories, including background location, geofencing/GNSS, nearby networks/devices, movement, network operations, possible coordinate transfer, media/files and accounts.

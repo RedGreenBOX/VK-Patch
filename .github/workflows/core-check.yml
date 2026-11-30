@@ -17,6 +17,8 @@ jobs:
           persist-credentials: false
       - name: Verify Swift
         run: swift --version
+      - name: Test Android smoke-test helper
+        run: python3 tools/test-max-android-check.py
       - name: Test core and export rule catalog
         shell: bash
         run: |
