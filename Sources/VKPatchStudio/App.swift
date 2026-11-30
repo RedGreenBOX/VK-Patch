@@ -39,6 +39,7 @@ import PatchCore
     @Published var gisMusicIsolation = false
     @Published var gisMusicBlockStartup = false
     @Published var gisMusicPruning = false
+    @Published var gisMusicGroupPruning = false
     @Published var gisCommercialMarkers = false
     @Published var gisNavigationAds = false
     var profile: ApplicationProfile? { identity?.profile }
@@ -142,7 +143,7 @@ import PatchCore
     }
     func load(_ url: URL) {
         guard !busy, !checkingTools else { return }
-        gisDynamicNative = false; gisDynamicSHA = nil; gisMusicCleanup = false; gisMusicIsolation = false; gisMusicBlockStartup = false; gisMusicPruning = false
+        gisDynamicNative = false; gisDynamicSHA = nil; gisMusicCleanup = false; gisMusicIsolation = false; gisMusicBlockStartup = false; gisMusicPruning = false; gisMusicGroupPruning = false
         gisARM64Only = false; gisAdStories = false; gisSaluteFlag = false; gisBrandedBanners = false; gisZvukFlags = false; gisCommercialMarkers = false; gisNavigationAds = false
         presentationTask?.cancel()
         input = url; identity = nil; selected = []; report = nil; output = nil
@@ -233,6 +234,7 @@ import PatchCore
         let musicIsolation = arm64Only && nativeOptions.contains(.zvukFlags) && gisMusicIsolation
         let musicBlockStartup = musicIsolation && musicCleanup && identity?.knownBuild == true && !gisDynamicNative && gisMusicBlockStartup
         let musicPruning = musicBlockStartup && gisMusicPruning
+        let musicGroupPruning = musicPruning && gisMusicGroupPruning
         let dynamicNativeSHA = arm64Only && gisDynamicNative ? gisDynamicSHA : nil
         if arm64Only && gisDynamicNative && (dynamicNativeSHA == nil || nativeOptions.isEmpty) {
             failed = true; status = "2ГИС: нужен полный анализ и хотя бы одна нативная категория."
@@ -250,7 +252,7 @@ import PatchCore
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     defer { continuation.finish() }
-                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning) { event in
+                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning) { event in
                         continuation.yield(event)
                     }
                 }.value
@@ -569,6 +571,12 @@ struct ContentView: View {
                                     .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                                 Text("Требуется точный исходный APK. Ссылки проверяются повторно. Экономия минимальна, Android не проверен.")
                                     .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
+                                if model.gisMusicPruning {
+                                    Toggle("Расширенное удаление групп SDK (до 128 классов)", isOn: $model.gisMusicGroupPruning)
+                                        .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                                    Text("Заменяет режим 9 интерфейсов. Группы до 64 классов; сохраняются внешние и динамические зависимости, обнаруженные статически. Возможны сбои Android.")
+                                        .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
+                                }
                             }
                         }
                     }
@@ -798,7 +806,7 @@ struct ContentView: View {
                     }
                 }
                 if let pruning = report.gisMusicPruning {
-                    Text("Удаление классов «Звук»: \(pruning.removed.count)/\(pruning.considered) · сохранено \(pruning.retained.count)")
+                    Text("Удаление классов «Звук»: \(pruning.removed.count)/\(pruning.considered) · сохранено \(pruning.retained.count) · групп \(pruning.groups?.count ?? 0)")
                         .font(.caption).foregroundStyle(Color.secondary)
                 }
                 if let isolation = report.gisMusicIsolation {

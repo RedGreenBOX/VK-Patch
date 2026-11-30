@@ -5,6 +5,7 @@ public struct GISMusicPruningResult: Codable, Sendable {
     public let removed: [String]
     public let retained: [String]
     public let smaliBytesRemoved: UInt64
+    public let groups: [[String]]?
 }
 
 enum GISMusicPruning {
@@ -38,8 +39,9 @@ enum GISMusicPruning {
         return result
     }
 
-    static func verify(_ actual: Snapshot, original: Snapshot, removed: Set<String>) throws {
-        guard removed.isSubset(of: candidates), removed.isSubset(of: original.classes),
+    static func verify(_ actual: Snapshot, original: Snapshot, removed: Set<String>, grouped: Bool = false) throws {
+        let allowed = grouped ? removed.count <= GISMusicGroupPruning.maxTotal && removed.allSatisfy(GISMusicGroupPruning.allowed) : removed.isSubset(of: candidates)
+        guard allowed, removed.isSubset(of: original.classes),
               actual.classes == original.classes.subtracting(removed),
               removed.isDisjoint(with: actual.types) else { throw invalid }
     }
@@ -84,6 +86,7 @@ enum GISMusicPruning {
     }
 
     static func apply(root: URL, original: Snapshot, binary: GISMusicBinaryAudit,
+                      grouped: Bool = false, extraRoots: Set<String> = [],
                       progress: (Int) -> Void) throws -> GISMusicPruningResult {
         guard binary.error == nil, binary.nativeScanned == binary.nativeExpected,
               binary.resourceScanned == binary.resourceExpected,
@@ -94,10 +97,16 @@ enum GISMusicPruning {
         let manifest = try Data(contentsOf: root.appendingPathComponent("AndroidManifest.xml"))
         let manifestEvidence = try GISMusicBinaryScanner.inspect(manifest, path: "AndroidManifest.xml")
         var state = Scan()
+        let scope = grouped ? Set(original.classes.filter(GISMusicGroupPruning.allowed)) : candidates
+        var planner = GISMusicGroupPruning.Planner(candidates: scope)
+        var groupFiles: [String: URL] = [:]
+        guard !scope.isEmpty, scope.count <= 10_000 else { throw invalid }
         // Protect any candidate mentioned in a native/resource/manifest token.
         for ref in binary.nativeRoots.union(binary.resourceRoots).union(manifestEvidence.sdkClasses) {
-            for candidate in candidates where mentions(ref, owner: candidate) { state.protected.insert(candidate) }
+            if grouped { planner.roots.formUnion(GISMusicGroupPruning.references(ref, candidates: scope)) }
+            else { for candidate in candidates where mentions(ref, owner: candidate) { state.protected.insert(candidate) } }
         }
+        if grouped { planner.roots.formUnion(extraRoots.intersection(scope)) }
         let keys: [URLResourceKey] = [.isDirectoryKey,.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]
         var bytes = 0
         for dir in try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: keys) {
@@ -122,24 +131,48 @@ enum GISMusicPruning {
                       path.hasPrefix(prefix), Engine.scanPath(file.resolvingSymlinksInPath().path) == path else { throw invalid }
                 bytes += size
                 let owner = "L" + String(path.dropFirst(prefix.count).dropLast(".smali".count)) + ";"
-                try state.add(source: String(contentsOf: file, encoding: .utf8), url: file, expectedOwner: owner)
+                let source = try String(contentsOf: file, encoding: .utf8)
+                if grouped {
+                    let cls = try GISMusicGraphScanner.inspect(source).owner
+                    guard cls == owner, state.seen.insert(cls).inserted else { throw invalid }
+                    if scope.contains(cls) { groupFiles[cls] = file }
+                    planner.record(owner: cls, refs: GISMusicGroupPruning.references(source, candidates: scope),
+                                   protect: scope.contains(cls) && GISMusicGroupPruning.protectedImplementation(source))
+                } else {
+                    try state.add(source: source, url: file, expectedOwner: owner)
+                }
                 if state.seen.count % 2048 == 0 { progress(state.seen.count) }
             }
             guard !failed else { throw invalid }
         }
         progress(state.seen.count)
-        guard state.seen == original.classes, Set(state.files.keys) == candidates else { throw invalid }
-        let removed = candidates.subtracting(state.protected).sorted()
+        guard state.seen == original.classes else { throw invalid }
+        let groups: [[String]]?
+        let removed: [String]
+        if grouped {
+            guard Set(groupFiles.keys) == scope else { throw invalid }
+            groups = try planner.groups()
+            removed = (groups ?? []).flatMap { $0 }.sorted()
+        } else {
+            guard Set(state.files.keys) == candidates else { throw invalid }
+            groups = nil
+            removed = candidates.subtracting(state.protected).sorted()
+        }
         var removedBytes: UInt64 = 0
         // All preflight scans complete before the first deletion. Workspace is
         // private and discarded on error; nothing is published before DEX verification.
         for owner in removed {
-            guard let file = state.files[owner], emptyMarker(try String(contentsOf: file, encoding: .utf8), owner: owner),
+            guard let file = grouped ? groupFiles[owner] : state.files[owner],
                   let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { throw invalid }
+            let source = try String(contentsOf: file, encoding: .utf8)
+            if grouped {
+                guard try GISMusicGraphScanner.inspect(source).owner == owner,
+                      !GISMusicGroupPruning.protectedImplementation(source) else { throw invalid }
+            } else { guard emptyMarker(source, owner: owner) else { throw invalid } }
             try fm.removeItem(at: file)
             removedBytes += UInt64(size)
         }
-        return .init(considered: candidates.count, removed: removed,
-                     retained: candidates.intersection(state.protected).sorted(), smaliBytesRemoved: removedBytes)
+        return .init(considered: scope.count, removed: removed,
+                     retained: scope.subtracting(removed).sorted(), smaliBytesRemoved: removedBytes, groups: groups)
     }
 }

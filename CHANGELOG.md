@@ -1,3 +1,9 @@
+# 0.56.1
+
+- Add separately opted-in group pruning for the exact audited 2GIS APK. Protect external/native/resource/metadata roots and classes with dynamic-risk indicators; retain their transitive dependencies.
+- Remove only whole weakly connected unrooted components, at most 64 classes per group and 128 total. Verify no retained graph edges to removed classes and validate exact DEX class/type sets before and after signing.
+- Add group-planning regression tests and result counters. Preserve the previous nine-interface mode. No Android/runtime guarantee or actual group-mode APK size measured.
+
 # 0.56.0
 
 - Fix 0.55.0 regression failures: update catalog counts and preserve regression coverage for unsupported MAX inventory-call selections.

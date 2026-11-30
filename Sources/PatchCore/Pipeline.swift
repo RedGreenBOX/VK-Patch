@@ -105,9 +105,9 @@ public enum Pipeline {
         }
         return text
     }
-    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         if input.pathExtension.lowercased() == "apks" {
-            guard !arm64Only, nativeOptions.isEmpty, dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning else {
+            guard !arm64Only, nativeOptions.isEmpty, dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning, !musicGroupPruning else {
                 throw PatchError("Оптимизация ARM64 и нативные патчи доступны для самостоятельного APK.")
             }
             return try runPackageSet(input: input, output: output, selected: requested, tools: tools,
@@ -115,13 +115,13 @@ public enum Pipeline {
         }
         return try runAPK(input: input, output: output, selected: requested, tools: tools,
             autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers,
-            arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, progress: progress)
+            arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, progress: progress)
     }
 
     private static func runAPK(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools,
                                autoSelect: Bool, compatibleOnly: Bool, scanWorkers: Int?, arm64Only: Bool = false,
                                nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil,
-                               musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, allowSplitBase: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+                               musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, allowSplitBase: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         let inventory = try APKArchive.read(input, requireCaseInsensitivePaths: false)
@@ -132,6 +132,9 @@ public enum Pipeline {
         progress(Event(step: 0, total: total, message: "Структура APK: \(inventory.entries.count) файлов · \(inventory.dex.count) DEX · \(inventory.expandedSize / 1_048_576) МиБ распакованных данных.", kind: .activity))
         guard !identity.isSplit || allowSplitBase else { throw PatchError("Для split APK откройте набор APKS.") }
         guard let profile = ApplicationProfile(rawValue: identity.package) else { throw PatchError("Неподдерживаемое приложение: \(identity.package).") }
+        if musicGroupPruning && !musicPruning {
+            throw PatchError("2ГИС: групповое удаление требует пробного удаления SDK.")
+        }
         if musicPruning {
             guard musicBlockStartup, !analysis,
                   try GISNativePlan.digestFile(input) == GISMusicPruning.sourceSHA else {
@@ -349,11 +352,14 @@ public enum Pipeline {
         if musicPruning {
             guard let original = pruneSource, let binary = pruneBinary else { throw PatchError("2ГИС: отсутствует исходный граф.") }
             activity("2ГИС: пробное удаление пустых интерфейсов SDK после изоляции…")
-            let result = try GISMusicPruning.apply(root: decoded, original: original, binary: binary) { count in
+            let extraRoots = musicGroupPruning ? try GISMusicGroupPruning.additionalRoots(apk: input, archive: inventory,
+                candidates: Set(original.classes.filter(GISMusicGroupPruning.allowed))) : []
+            let result = try GISMusicPruning.apply(root: decoded, original: original, binary: binary,
+                grouped: musicGroupPruning, extraRoots: extraRoots) { count in
                 activity("Звук: повторно проверено \(count)/\(original.classes.count) классов")
             }
             report.gisMusicPruning = result
-            activity("Звук: удалено \(result.removed.count)/\(result.considered) пустых интерфейсов, сохранено \(result.retained.count).")
+            activity("Звук: удалено \(result.removed.count)/\(result.considered) классов, сохранено \(result.retained.count); групп \(result.groups?.count ?? 0).")
         }
         let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
         let rawCommand = tools.bundledJavaCheck() != nil ? "--raw-build" : "b"
@@ -363,7 +369,7 @@ public enum Pipeline {
         try inventory.verifyRebuilt(APKArchive.read(unsigned, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let result = report.gisMusicPruning, let original = pruneSource {
             let rebuilt = try GISMusicPruning.snapshot(apk: unsigned, archive: APKArchive.read(unsigned, requireCaseInsensitivePaths: false))
-            try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed))
+            try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed), grouped: result.groups != nil)
         }
         let rebuiltIdentity = try APKInspector.identify(unsigned)
         guard rebuiltIdentity == identity else { throw PatchError("После пересборки изменились пакет, версия или split-статус APK.") }
@@ -390,7 +396,7 @@ public enum Pipeline {
         try inventory.verifyRebuilt(APKArchive.read(signed, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let result = report.gisMusicPruning, let original = pruneSource {
             let rebuilt = try GISMusicPruning.snapshot(apk: signed, archive: APKArchive.read(signed, requireCaseInsensitivePaths: false))
-            try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed))
+            try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed), grouped: result.groups != nil)
             activity("2ГИС: подтверждён точный набор оставшихся классов и отсутствие удалённых типов в DEX.")
         }
         let signedManifest = try APKInspector.readManifest(signed)
