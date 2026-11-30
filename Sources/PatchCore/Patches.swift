@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -26,6 +26,7 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .nativeDiagnostics: return "Нативная диагностика WebRTC"
     case .measurementTelemetry: return "События Google Measurement"
     case .vkEventTracking: return "Внутренние события VkMainTracker"
+    case .sequenceTelemetry: return "Очередь и отправка аналитики SBA"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -47,6 +48,7 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .nativeDiagnostics: return "Блокирует Java-входы запуска Metrics и Breakpad; не изменяет библиотеки звонков"
     case .measurementTelemetry: return "Блокирует три известных входа событий и рекламных показов AppMeasurement"
     case .vkEventTracking: return "Блокирует вход явного объекта Event в VkMainTracker; не меняет регистрацию трекеров"
+    case .sequenceTelemetry: return "Не сохраняет новые пакеты SBA; накопленные события исключаются локально без HTTP. Экспериментально."
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {

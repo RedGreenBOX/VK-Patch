@@ -12,6 +12,8 @@ enum PrivacyProfile {
         case guardedNoReport(Bool, [String])
         case vpnFieldWrite(String, Int)
         case vpnPrimitiveWrite(String, Int)
+        case sequenceQueue
+        case sequenceSender
     }
     struct Rule {
         let patch: Patch
@@ -74,6 +76,7 @@ enum PrivacyProfile {
         r.append(Rule(patch: .vpnPayload, owner: audioLag, signature: audioLagInit, action: .vpnPrimitiveWrite("p9", 25)))
         r.append(contentsOf: InternalTelemetryProfile.rules)
         r.append(contentsOf: NativeTelemetryProfile.rules)
+        r.append(contentsOf: SequenceTelemetryProfile.rules)
         return r
     }()
     static let byID = Dictionary(uniqueKeysWithValues: rules.map { ($0.id, $0) })
@@ -109,6 +112,9 @@ enum PrivacyProfile {
         let isStatic = modifiers.contains("static")
         var replacement: [String]
         switch rule.action {
+        case .sequenceQueue, .sequenceSender:
+            guard !isStatic, let instructions = SequenceTelemetryProfile.replacement(rule: rule, code: instructions) else { return nil }
+            replacement = Array(instructions.prefix(1)) + parsed.metadata + Array(instructions.dropFirst())
         case .noReport:
             guard signature.hasSuffix(")V"), !signature.hasPrefix("<"), isStatic == (cls == metrica), !instructions.isEmpty else { return nil }
             replacement = ["    .locals 0"] + parsed.metadata + ["    return-void"]

@@ -454,3 +454,54 @@ extension PatchCoreTests {
         }
     }
 }
+
+extension PatchCoreTests {
+    private func sequenceFixture(_ index: Int) -> String {
+        let rule = SequenceTelemetryProfile.rules[index]
+        let calls = index == 0 ? SequenceTelemetryProfile.queueCalls : SequenceTelemetryProfile.senderCalls
+        let literals = index == 0
+            ? ["    const-string v0, \"INSERT INTO events(\\n    sequence_id) VALUES (?)\"",
+               "    const-string v0, \"UPDATE sequence SET sequence_number = ? WHERE sequence_id = ?\"",
+               "    const-string v0, \"Sequence analytics\""]
+            : ["    const-string v0, \"POST\"", "    sget-object v0, \(SequenceTelemetryProfile.emptyResult)->a:\(SequenceTelemetryProfile.emptyResult)"]
+        let body = (["    .locals 1"] + literals + calls.map { "    invoke-virtual {p0}, " + $0 } + [index == 0 ? "    return-void" : "    return-object v0"]).joined(separator: "\n")
+        return smali(rule.owner, rule.signature, body: body)
+    }
+    func testSequenceTelemetryCatalog() {
+        XCTAssertEqual(CompatibilityCatalog.expected(.sequenceTelemetry), Set(SequenceTelemetryProfile.rules.map(\.id)))
+        XCTAssertEqual(CompatibilityCatalog.expected(.sequenceTelemetry).count, 2)
+    }
+    func testSequenceQueueStopsRecording() {
+        let input = sequenceFixture(0)
+        let (output, hits) = Engine.transformSmali(input, selected: [.sequenceTelemetry], file: "db")
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertFalse(output.contains("executeInsert"))
+        XCTAssertTrue(output.contains("return-void"))
+        XCTAssertEqual(Engine.transformSmali(output, selected: [.sequenceTelemetry], file: "db").1.count, 0)
+        let unrelated = input.replacingOccurrences(of: "INSERT INTO events(", with: "INSERT INTO messages(")
+        XCTAssertEqual(Engine.transformSmali(unrelated, selected: [.sequenceTelemetry], file: "db").0, unrelated)
+    }
+    func testSequenceSenderDiscardsWithoutHTTP() {
+        let input = sequenceFixture(1)
+        let (output, hits) = Engine.transformSmali(input, selected: [.sequenceTelemetry], file: "sender")
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertFalse(output.contains("Lokhttp3/"))
+        XCTAssertTrue(output.contains("new-instance v0, " + SequenceTelemetryProfile.consumedResult))
+        XCTAssertTrue(output.contains("sget-object v0, " + SequenceTelemetryProfile.emptyResult))
+        XCTAssertEqual(Engine.transformSmali(output, selected: [.sequenceTelemetry], file: "sender").1.count, 0)
+    }
+    func testSequenceRefusesUnverifiedCallAndWrongSelection() {
+        for index in 0...1 {
+            let input = sequenceFixture(index)
+            XCTAssertEqual(Engine.transformSmali(input, selected: [.telemetry], file: "x").0, input)
+            for call in (index == 0 ? SequenceTelemetryProfile.queueCalls : SequenceTelemetryProfile.senderCalls) {
+                let unknown = input.replacingOccurrences(of: call, with: "Lexample/Other;->a()V")
+                XCTAssertEqual(Engine.transformSmali(unknown, selected: [.sequenceTelemetry], file: "x").0, unknown)
+            }
+        }
+    }
+    func testSequenceWorkerCleanupRemains() {
+        let input = smali("Lcom/vk/stat/background/StatSendPeriodicWorkWithStatInit;", "b()V", body: "    .locals 1\n    invoke-virtual {v0}, Lxsna/cry0;->e(Lxsna/a4k0;)V\n    return-void")
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.sequenceTelemetry], file: "worker").0, input)
+    }
+}

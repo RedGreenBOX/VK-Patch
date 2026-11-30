@@ -1,3 +1,8 @@
+# 0.11.0
+- Two guarded SBA analytics queue / sender rules with local batch disposal.
+- Preserve statistical database cleanup workers and shared networking.
+- Five regression tests. Device and CI verification pending.
+
 # 0.10.0
 - Audit 93 native libraries; add six guarded managed telemetry entry-point rules.
 - Preserve shared dispatch, native library binaries and network functions.
