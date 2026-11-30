@@ -318,6 +318,7 @@ import PatchCore
 struct ContentView: View {
     @ObservedObject var model: Model
     @State private var showTools = false
+    @State private var showAndroid = false
     @State private var showPatches = false
     @State private var showReport = false
     @State private var dropTarget = false
@@ -362,6 +363,7 @@ struct ContentView: View {
         .sheet(isPresented: $showTools) { StudioSettingsView(model: model, isSheet: true) }
         .sheet(isPresented: $showPatches) { patchesSheet }
         .sheet(isPresented: $showReport) { reportSheet }
+        .sheet(isPresented: $showAndroid) { GISAndroidSheet() }
     }
 
     private var welcome: some View {
@@ -481,6 +483,9 @@ struct ContentView: View {
             }
             Spacer()
             LiveIndicator(active: model.busy)
+            Button { showAndroid = true } label: {
+                Label("Диагностика Android", systemImage: "iphone.and.arrow.forward").labelStyle(.iconOnly)
+            }.help("Проверка установленного 2ГИС на Android").accessibilityLabel("Диагностика Android").disabled(model.busy || model.checkingTools)
             if hasInput {
                 Button { focusJournal.toggle() } label: {
                     Label(focusJournal ? "Показать панель" : "Развернуть журнал",

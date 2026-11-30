@@ -1,0 +1,69 @@
+import Foundation
+import XCTest
+@testable import PatchCore
+
+final class GISAndroidCheckTests: XCTestCase {
+    func testDevicesAndPIDs() throws {
+        let devices = try GISAndroidCheck.devices(adb: "/adb") { _, _ in
+            "List of devices attached\nemulator-5554 device\nother unauthorized\n"
+        }
+        XCTAssertEqual(devices.map(\.id), ["emulator-5554"])
+        XCTAssertThrowsError(try GISAndroidCheck.devices(adb: "/adb") { _, _ in "-bad device\n" })
+        XCTAssertEqual(try GISAndroidCheck.parsePIDs("12 13"), [12,13])
+        XCTAssertTrue(try GISAndroidCheck.parsePIDs("").isEmpty)
+        XCTAssertThrowsError(try GISAndroidCheck.parsePIDs("not a pid"))
+        XCTAssertTrue(GISAndroidCheck.foreground("topResumedActivity=ActivityRecord{ ru.dublgis.dgismobile/.Main }"))
+        XCTAssertFalse(GISAndroidCheck.foreground("topResumedActivity=ActivityRecord{ ru.dublgis.dgismobile.other/.Main }"))
+    }
+
+    func testCrashAttributionAndProcessState() throws {
+        let crash = """
+        1700000000.100 10 10 E AndroidRuntime: Process: ru.dublgis.dgismobile, PID: 10
+        1700000000.200 10 10 E AndroidRuntime: java.lang.NoClassDefFoundError: secret
+        1700000000.300 11 11 E AndroidRuntime: java.lang.VerifyError: unrelated
+        1699999990.000 10 10 E AndroidRuntime: java.lang.NoSuchFieldError: old
+        """
+        let events = "1700000001.100 20 20 I am_anr: [0,10,ru.dublgis.dgismobile,secret]"
+        let e = try GISAndroidCheck.evidence(crash: crash, events: events, start: 1700000000, end: 1700000002, pids: [])
+        XCTAssertEqual(e.errors["class_not_found"], 1)
+        XCTAssertEqual(e.errors["verification"], 0)
+        XCTAssertEqual(e.errors["member_linkage"], 0)
+        XCTAssertEqual(e.anr, 1)
+        XCTAssertEqual(GISAndroidCheck.conclusion(launch: true, samples: [[10]], foreground: true, evidence: e), "failure_evidence")
+        let clean = try GISAndroidCheck.evidence(crash: "", events: "", start: 1700000000, end: 1700000002, pids: [])
+        XCTAssertEqual(GISAndroidCheck.conclusion(launch: true, samples: [[10],[10]], foreground: true, evidence: clean), "no_failure_observed")
+        XCTAssertEqual(GISAndroidCheck.conclusion(launch: true, samples: [[10],[11]], foreground: true, evidence: clean), "process_interrupted")
+        XCTAssertEqual(GISAndroidCheck.conclusion(launch: true, samples: [[10]], foreground: false, evidence: clean), "incomplete")
+        XCTAssertThrowsError(try GISAndroidCheck.evidence(crash: "unexpected", events: "", start: 0, end: 1, pids: []))
+    }
+
+    func testMockedRun() throws {
+        final class Clock: @unchecked Sendable { var time: Double = 0 }
+        let clock = Clock()
+        let runner: GISAndroidCheck.Runner = { _, args in
+            if args == ["devices"] { return "secret-device device\n" }
+            switch Array(args.dropFirst(2)) {
+            case ["shell","getprop","ro.build.version.sdk"]: return "36\n"
+            case ["shell","getprop","ro.product.cpu.abilist"]: return "arm64-v8a\n"
+            case ["shell","pm","path","--user","0",GISAndroidCheck.package]: return "package:/data/app/secret/base.apk\n"
+            case ["shell","dumpsys","package",GISAndroidCheck.package]: return "versionCode=282010641 minSdk=28\nversionName=7.32.0\n"
+            case ["shell","date","+%s"]: return String(1700000000+Int(clock.time))
+            case ["shell","pidof " + GISAndroidCheck.package + " || true"]: return "100\n"
+            case ["shell","dumpsys","activity","activities"]: return "topResumedActivity=ActivityRecord{ ru.dublgis.dgismobile/.Main }\n"
+            default:
+                if args.contains("resolve-activity") { return GISAndroidCheck.package + "/.Main\n" }
+                if args.contains("start") { return "Status: ok\n" }
+                if args.contains("logcat") { return "" }
+                throw PatchError("Unexpected mock call")
+            }
+        }
+        let report = try GISAndroidCheck.run(adb: "/adb", serial: "secret-device", label: "candidate", seconds: 10,
+            runner: runner, now: { clock.time }, pause: { clock.time += $0 })
+        XCTAssertEqual(report.conclusion, "no_failure_observed")
+        XCTAssertEqual(report.samples, 6)
+        XCTAssertEqual(report.manualCases.count, 8)
+        let json = String(decoding: try JSONEncoder().encode(report), as: UTF8.self)
+        XCTAssertFalse(json.contains("secret"))
+        XCTAssertFalse(json.contains("/data/app/"))
+    }
+}

@@ -1,3 +1,9 @@
+# 0.69.1
+
+- Add a native Swift ADB smoke-test implementation and separate SwiftUI Android diagnostics sheet, with device selection, observation duration, progress and redacted JSON export.
+- Keep the existing main-window layout and Python CLI. No Python dependency for GUI. Require existing Platform Tools and explicit launch; no APK install or reset.
+- Add mock ADB, parser and privacy regression tests. No real device or visual runtime verification.
+
 # 0.69.0
 
 - Add optional guarded MAX Tracer SampleUploadWorker preparation/upload suppression via the existing null-result path. Preserve worker result, shared transport and original cleanup paths; samples may remain on disk.
