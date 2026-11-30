@@ -1,3 +1,9 @@
+# 0.49.0
+
+- Add bounded DEX inventory of named Zvuk classes and direct external inheritance/interface links, plus manifest component inventory.
+- Opt-in cleanup tied to the native Zvuk option: remove only the exact AndroidX Startup initializer metadata and numeric Smali .line directives in the SDK namespace. Keep all classes, services, resources and executable instructions.
+- Add regression tests and report counters. No claim of full SDK removal or Android validation.
+
 # 0.48.0
 
 - Add opt-in dynamic 2GIS ARM64 plan execution after full analysis of all 22 sites and validated ELF sections; re-scan against the approved source digest, never import JSON plans.

@@ -105,7 +105,7 @@ public enum Pipeline {
         }
         return text
     }
-    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         let inventory = try APKArchive.read(input)
@@ -113,6 +113,11 @@ public enum Pipeline {
         progress(Event(step: 0, total: total, message: "Структура APK: \(inventory.entries.count) файлов · \(inventory.dex.count) DEX · \(inventory.expandedSize / 1_048_576) МиБ распакованных данных.", kind: .activity))
         guard !identity.isSplit else { throw PatchError("Нужен самостоятельный APK, а не split APK.") }
         guard let profile = identity.profile else { throw PatchError("Неподдерживаемое приложение: \(identity.package).") }
+        if musicCleanup {
+            guard !analysis, profile == .gis, arm64Only, nativeOptions.contains(.zvukFlags) else {
+                throw PatchError("2ГИС: очистка SDK требует выбранного нативного патча «Звук» и ARM64-only.")
+            }
+        }
         if dynamicNativeSHA != nil {
             guard !analysis, profile == .gis, arm64Only, !nativeOptions.isEmpty else {
                 throw PatchError("2ГИС: динамический режим требует выбранных нативных патчей и ARM64-only APK.")
@@ -240,6 +245,8 @@ public enum Pipeline {
         if profile == .gis && analysis {
             activity("2ГИС: поиск нативных ключей конфигурации и ссылок ARM64…")
             report.gisNativeAudit = GISNativeScanner.audit(root: decoded, inventory: inventory)
+            activity("2ГИС: инвентаризация классов и прямых зависимостей SDK «Звук»…")
+            report.gisMusicInventory = GISMusicDEX.inventory(apk: input, archive: inventory)
             if let audit = report.gisNativeAudit {
                 activity(audit.error == nil ? "2ГИС: найдено \(audit.found)/\(audit.features.count) ключей, \(audit.referenced) со ссылками." : "2ГИС: нативная диагностика не завершена. Подробности в отчёте.")
             }
@@ -270,12 +277,19 @@ public enum Pipeline {
             try nativePlan.apply(root: decoded)
             activity("2ГИС: изменено \(nativePlan.edits.count) ARM64-инструкций. SHA-256 соответствует плану.")
         }
+        if musicCleanup {
+            guard nativePlan?.options.contains(.zvukFlags) == true else { throw PatchError("2ГИС: нативный патч «Звук» не применён.") }
+            activity("2ГИС: отключение автозапуска SDK и удаление отладочных номеров строк…")
+            let cleanup = try GISMusicCleanup.apply(root: decoded)
+            report.gisMusicCleanup = cleanup
+            activity("2ГИС: SDK — \(cleanup.filesChanged)/\(cleanup.sdkFiles) файлов; удалено \(cleanup.debugLinesRemoved) директив .line; автозапуск: \(cleanup.initializerRemoved ? "удалён" : "отсутствовал").")
+        }
         let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
         let rawCommand = tools.bundledJavaCheck() != nil ? "--raw-build" : "b"
         _ = try run(tools.apktool, [rawCommand, "--jobs", String(jobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
         guard try APKInspector.readManifest(unsigned) == expectedManifest else { throw PatchError("Пересборка изменила бинарный манифест.") }
         activity("Проверка сохранности файлов и DEX после пересборки…")
-        try inventory.verifyRebuilt(APKArchive.read(unsigned), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true, removedARM32: removedARM32, nativePlan: nativePlan)
+        try inventory.verifyRebuilt(APKArchive.read(unsigned), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
         let rebuiltIdentity = try APKInspector.identify(unsigned)
         guard rebuiltIdentity == identity else { throw PatchError("После пересборки изменились пакет, версия или split-статус APK.") }
         event(3, "Пересборка завершена. Выравнивание…")
@@ -298,7 +312,7 @@ public enum Pipeline {
         _ = try run(tools.zipalign, ["-c", "-P", "16", "4", signed.path], 8)
         activity("Проверка CRC всех записей готового APK…")
         _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
-        try inventory.verifyRebuilt(APKArchive.read(signed), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true, removedARM32: removedARM32, nativePlan: nativePlan)
+        try inventory.verifyRebuilt(APKArchive.read(signed), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
         guard try APKInspector.readManifest(signed) == expectedManifest, try APKInspector.identify(signed) == identity else { throw PatchError("Проверка итогового манифеста не пройдена.") }
         if let nativePlan {
             activity("2ГИС: проверка SHA-256 библиотеки в подписанном APK…")

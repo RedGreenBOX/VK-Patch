@@ -49,7 +49,18 @@ public enum APKInspector {
         return data
     }
 
-    static func parse(_ data: Data) throws -> APKIdentity {
+    struct ManifestNode {
+        let name: String
+        let depth: Int
+        let offset: Int
+        let size: Int
+        let namespaceIndex: Int
+        let nameIndex: Int
+        let attributeCount: Int
+        let androidStrings: [String: String]
+    }
+
+    static func parse(_ data: Data, visit: ((ManifestNode) throws -> Void)? = nil) throws -> APKIdentity {
         let invalid = PatchError("Повреждённый или неподдерживаемый AndroidManifest.xml.")
         guard data.count >= 8, data.count <= maxManifestBytes else { throw invalid }
         let bytes = [UInt8](data)
@@ -124,8 +135,9 @@ public enum APKInspector {
                     if stack.isEmpty { guard name == "manifest", package == nil else { throw invalid } }
                     let isRoot = stack.isEmpty
                     if stack.count == 1 && name == "uses-split" { split = true }
-                    if isRoot || (stack.count == 1 && name == "application") {
+                    if isRoot || (stack.count == 1 && name == "application") || visit != nil {
                         var seen = Set<String>()
+                        var androidStrings: [String: String] = [:]
                         for i in 0..<count {
                             let a = ext + attrStart + i*attrSize
                             let nsIndex = u32(a), key = try string(u32(a+4)), raw = u32(a+8)
@@ -138,11 +150,21 @@ public enum APKInspector {
                             else if type == 0x10 || type == 0x11 { text = String(value) }
                             else if type == 0x12 { text = value == 0 ? "false" : "true" }
                             else { text = nil }
+                            if visit != nil && ns == android && type == 3 {
+                                let typed = try string(value)
+                                guard raw == 0xffffffff || text == typed else { throw invalid }
+                                androidStrings[key] = typed
+                            }
                             if isRoot && ns.isEmpty && key == "package" { package = text }
                             if isRoot && ns.isEmpty && key == "split" { split = true }
                             if isRoot && ns == android && key == "versionName" { versionName = text }
                             if isRoot && ns == android && key == "versionCode" { versionCode = (type == 0x10 || type == 0x11) ? String(value) : text }
-                            if !isRoot && ns == android && key == "isSplitRequired" && (text == "true" || text == "1" || (type == 0x12 && value != 0)) { split = true }
+                            if stack.count == 1 && name == "application" && ns == android && key == "isSplitRequired" && (text == "true" || text == "1" || (type == 0x12 && value != 0)) { split = true }
+                        }
+                        if let visit {
+                            try visit(ManifestNode(name: name, depth: stack.count, offset: pos, size: size,
+                                namespaceIndex: u32(ext), nameIndex: u32(ext+4), attributeCount: count,
+                                androidStrings: androidStrings))
                         }
                     }
                     guard stack.count < 256 else { throw invalid }
