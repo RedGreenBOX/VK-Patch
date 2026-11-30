@@ -1,0 +1,119 @@
+import Foundation
+
+/// Preview data derived from the selected APK, independently of its version.
+public struct APKPresentation: Sendable {
+    public let icons: [Data]
+    public let canRemoveARM32: Bool
+    public let hasSupportedNativeLibrary: Bool
+
+    public init(input: URL, identity: APKIdentity, tools: Tools) throws {
+        let archive = try APKArchive.read(input, requireCaseInsensitivePaths: false)
+        canRemoveARM32 = identity.profile == .gis && (try? archive.arm64Removal()) != nil
+        hasSupportedNativeLibrary = canRemoveARM32 && GISNativePlan.matchesOriginal(archive)
+
+        let rasterExtensions: Set<String> = ["png", "webp", "jpg", "jpeg"]
+        func isRaster(_ path: String) -> Bool {
+            rasterExtensions.contains(URL(fileURLWithPath: path).pathExtension.lowercased())
+        }
+        var candidates: [String] = []
+        if let aapt2 = Self.aapt2(tools), let workspace = try? Workspace() {
+            defer { _ = workspace.cleanup() }
+            func dump(_ arguments: [String], log: String) -> String? {
+                try? Pipeline.command(aapt2, ["dump"] + arguments,
+                    log: workspace.root.appendingPathComponent(log))
+            }
+            if let output = dump(["badging", input.path], log: "badging.log") {
+                candidates = Self.iconPaths(from: output)
+            }
+            if !candidates.contains(where: isRaster),
+               let manifest = dump(["xmltree", input.path, "--file", "AndroidManifest.xml"], log: "manifest.log") {
+                let ids = Self.iconResourceIDs(from: manifest)
+                if !ids.isEmpty, let resources = dump(["resources", input.path], log: "resources.log") {
+                    let paths = Self.resourcePaths(from: resources, ids: ids)
+                    candidates += ids.flatMap { (paths[$0] ?? []).reversed() }
+                }
+            }
+        }
+        let launcherNames: Set<String> = ["ic_launcher", "ic_launcher_round", "launcher_icon", "app_icon"]
+        candidates += archive.entries.keys.filter { path in
+            let url = URL(fileURLWithPath: path)
+            let parent = url.deletingLastPathComponent().lastPathComponent
+            return path.hasPrefix("res/") && (parent.hasPrefix("mipmap") || parent.hasPrefix("drawable")) &&
+                launcherNames.contains(url.deletingPathExtension().lastPathComponent)
+        }.sorted { (archive.entries[$0]?.size ?? 0, $0) > (archive.entries[$1]?.size ?? 0, $1) }
+
+        let limit = 2 * 1024 * 1024
+        var seen = Set<String>()
+        var images: [Data] = []
+        for path in candidates where seen.insert(path).inserted {
+            // unzip interprets glob metacharacters in entry names.
+            guard path.hasPrefix("res/"), path.rangeOfCharacter(from: CharacterSet(charactersIn: "*?[]")) == nil,
+                  isRaster(path), let entry = archive.entries[path], (1...UInt64(limit)).contains(entry.size),
+                  let data = try? APKInspector.readEntry(input, name: path, maxBytes: limit),
+                  UInt64(data.count) == entry.size else { continue }
+            images.append(data)
+            if images.count == 4 { break }
+        }
+        icons = images
+    }
+
+    static func iconPaths(from badging: String) -> [String] {
+        var densities: [(Int, String)] = []
+        var defaults: [String] = []
+        for line in badging.split(whereSeparator: \.isNewline) {
+            if line.hasPrefix("application-icon-"),
+               let colon = line.firstIndex(of: ":"),
+               let density = Int(line[line.index(line.startIndex, offsetBy: "application-icon-".count)..<colon]) {
+                let value = line[line.index(after: colon)...]
+                if value.first == "'", value.last == "'", value.count > 2 {
+                    densities.append((density, String(value.dropFirst().dropLast())))
+                }
+            } else if line.hasPrefix("application:") || line.hasPrefix("launchable-activity:"),
+                      let start = line.range(of: " icon='"),
+                      let end = line[start.upperBound...].firstIndex(of: "'") {
+                defaults.append(String(line[start.upperBound..<end]))
+            }
+        }
+        return densities.sorted { $0.0 > $1.0 }.map { $0.1 } + defaults
+    }
+
+    static func iconResourceIDs(from manifest: String) -> [String] {
+        let lines = manifest.split(whereSeparator: \.isNewline).map {
+            $0.trimmingCharacters(in: .whitespaces)
+        }
+        guard let application = lines.firstIndex(where: { $0.hasPrefix("E: application ") }) else { return [] }
+        let attributes = lines.dropFirst(application + 1).prefix { $0.hasPrefix("A:") }
+        return ["icon", "roundIcon"].compactMap { name in
+            guard let line = attributes.first(where: { $0.contains("/apk/res/android:" + name + "(") }),
+                  let reference = line.range(of: "=@0x") else { return nil }
+            let hex = line[reference.upperBound...].prefix(while: \.isHexDigit).lowercased()
+            return hex.count == 8 ? "0x" + hex : nil
+        }
+    }
+
+    static func resourcePaths(from resources: String, ids: [String]) -> [String: [String]] {
+        let wanted = Set(ids)
+        var current: String?
+        var paths: [String: [String]] = [:]
+        for line in resources.split(whereSeparator: \.isNewline) {
+            let item = line.drop(while: \.isWhitespace)
+            if item.hasPrefix("resource ") {
+                let id = String(item.dropFirst("resource ".count).prefix(while: { !$0.isWhitespace }))
+                current = wanted.contains(id) ? id : nil
+            } else if let current, let marker = item.range(of: "(file) ") {
+                let path = item[marker.upperBound...].prefix(while: { !$0.isWhitespace })
+                paths[current, default: []].append(String(path))
+            }
+        }
+        return paths
+    }
+
+    private static func aapt2(_ tools: Tools) -> String? {
+        let fm = FileManager.default
+        let directories = [tools.zipalign, tools.apktool].filter { $0.hasPrefix("/") }
+            .map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
+        let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
+            .map(String.init).filter { $0.hasPrefix("/") }
+        return (directories + path).map { $0 + "/aapt2" }.first { fm.isExecutableFile(atPath: $0) }
+    }
+}

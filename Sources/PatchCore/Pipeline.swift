@@ -115,15 +115,15 @@ public enum Pipeline {
         guard let profile = identity.profile else { throw PatchError("Неподдерживаемое приложение: \(identity.package).") }
         let removedARM32: Set<String>
         if arm64Only && !analysis {
-            guard profile == .gis, identity.knownBuild else {
-                throw PatchError("ARM64-оптимизация доступна только для проверенной сборки 2ГИС 282010641.")
+            guard profile == .gis else {
+                throw PatchError("ARM64-оптимизация доступна для 2ГИС.")
             }
             removedARM32 = try inventory.arm64Removal()
         } else { removedARM32 = [] }
         let nativePlan: GISNativePlan?
         if !nativeOptions.isEmpty {
-            guard !analysis, profile == .gis, identity.knownBuild, !removedARM32.isEmpty else {
-                throw PatchError("Нативные патчи 2ГИС требуют известной сборки и режима «Только ARM64».")
+            guard !analysis, profile == .gis, !removedARM32.isEmpty else {
+                throw PatchError("Нативные патчи 2ГИС требуют режима «Только ARM64».")
             }
             let plan = try GISNativePlan(nativeOptions)
             try plan.validateOriginal(inventory)
@@ -211,19 +211,19 @@ public enum Pipeline {
         if preserveResources { decodeArgs.append("--no-res") }
         decodeArgs.append(input.path)
         _ = try run(tools.apktool, decodeArgs, 1)
-        event(1, "Поиск \(selected.count) категорий правил…")
+        event(1, "Поиск в Smali: \(selected.count) категорий · \(RuleCatalog.entries.filter { selected.contains($0.patch) }.count) правил…")
         var report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources) { scanned, matches, message in
             activity(message, scanned: scanned, matches: matches)
         }
         if profile == .gis && analysis {
             activity("2ГИС: поиск нативных ключей конфигурации и ссылок ARM64…")
-            report.gisNativeAudit = GISNativeScanner.audit(root: decoded, inventory: inventory, identity: identity)
+            report.gisNativeAudit = GISNativeScanner.audit(root: decoded, inventory: inventory)
             if let audit = report.gisNativeAudit {
                 activity(audit.error == nil ? "2ГИС: найдено \(audit.found)/\(audit.features.count) ключей, \(audit.referenced) со ссылками." : "2ГИС: нативная диагностика не завершена. Подробности в отчёте.")
             }
         }
         progress(Event(step: completed, total: total, message: report.diagnosticLines.joined(separator: "\n"), kind: .output))
-        event(2, analysis ? "Анализ завершён: \(report.hits.count) совпадений." :
+        event(2, analysis ? "Анализ завершён · " + report.analysisSummary :
             report.canPublish ? "Пересборка APK · \(report.appliedPatches?.count ?? 0) из \(report.selected.count) категорий…" : "Совместимость не подтверждена. APK не создан.")
         guard let output, report.canPublish else { return report }
         let unsigned = root.appendingPathComponent("unsigned.apk"), aligned = root.appendingPathComponent("aligned.apk"), signed = root.appendingPathComponent("signed.apk")

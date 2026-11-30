@@ -1,14 +1,15 @@
 import Foundation
 
-// Field identities observed in the supplied 10.0 (62209) APK. No reliance on
-// obfuscated method names. Only trivial field getters are eligible.
+// Stable Android API DTO fields. Getters may be renamed by the obfuscator.
 enum VK62209Profile {
     static let fields: [String: (Patch, Set<String>)] = [
         "Lcom/vk/api/generated/audio/dto/AudioAdsConfigDto;": (.music, ["sections", "typesAllowed"]),
         "Lcom/vk/api/generated/video/dto/VideoAdsDto;": (.video, ["midrollPercents", "sections"]),
         "Lcom/vk/api/generated/video/dto/VideoVideoAdsInstreamSectionsDto;": (.video, ["preroll", "midroll", "postroll"]),
         "Lcom/vk/api/generated/video/dto/VideoVideoAdsBannersDto;": (.video, ["overlay"]),
-        "Lcom/vk/api/generated/video/dto/VideoVideoAdsSportSectionsDto;": (.videoSportAds, ["overlay"])
+        "Lcom/vk/api/generated/video/dto/VideoVideoAdsSportSectionsDto;": (.videoSportAds, ["overlay"]),
+        "Lcom/vk/api/generated/stories/dto/StoriesGetV5113ResponseDto;": (.vkStories, ["items"]),
+        "Lcom/vk/api/generated/shortVideo/dto/ShortVideoGetFeedDto;": (.vkClips, ["items"])
     ]
     static func instructions(_ body: [String]) -> [String] {
         return body.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter {

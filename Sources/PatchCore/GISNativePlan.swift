@@ -150,9 +150,13 @@ struct GISNativePlan {
         crc = value.0; sha = value.1
     }
 
+    static func matchesOriginal(_ archive: APKArchive) -> Bool {
+        guard let entry = archive.entries[path] else { return false }
+        return entry.size == length && entry.crc == originalCRC
+    }
+
     func validateOriginal(_ archive: APKArchive) throws {
-        guard let entry = archive.entries[Self.path], entry.size == Self.length,
-              entry.crc == Self.originalCRC else {
+        guard Self.matchesOriginal(archive) else {
             throw PatchError("2ГИС: нативная библиотека отличается от исследованной версии. Снимите экспериментальные нативные патчи.")
         }
     }

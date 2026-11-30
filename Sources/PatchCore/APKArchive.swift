@@ -26,7 +26,7 @@ struct APKArchive {
         return tail == "MANIFEST.MF" || tail.hasPrefix("SIG-") ||
             [".SF", ".RSA", ".DSA", ".EC"].contains { tail.hasSuffix($0) }
     }
-    static func read(_ url: URL) throws -> APKArchive {
+    static func read(_ url: URL, requireCaseInsensitivePaths: Bool = true) throws -> APKArchive {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let length = try handle.seekToEnd()
@@ -82,7 +82,7 @@ struct APKArchive {
             var prefix = ""
             for (index, part) in parts.enumerated() {
                 prefix += (index == 0 ? "" : "/") + part
-                let folded = prefix.precomposedStringWithCanonicalMapping.lowercased()
+                let folded = requireCaseInsensitivePaths ? prefix.precomposedStringWithCanonicalMapping.lowercased() : prefix
                 if let previous = paths[folded], previous != prefix {
                     throw PatchError("Конфликт имён файлов на macOS: \(previous) / \(prefix). Нужен APK без неоднозначных имён.")
                 }

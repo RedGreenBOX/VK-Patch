@@ -22,6 +22,9 @@ import PatchCore
 @MainActor final class Model: ObservableObject {
     @Published var input: URL?
     @Published var identity: APKIdentity?
+    @Published var applicationIcon: NSImage?
+    @Published var apkPresentation: APKPresentation?
+    private var presentationTask: Task<Void, Never>?
     @Published var selected = Set<Patch>()
     @Published var gisARM64Only = false
     @Published var gisAdStories = false
@@ -129,7 +132,9 @@ import PatchCore
     func load(_ url: URL) {
         guard !busy, !checkingTools else { return }
         gisARM64Only = false; gisAdStories = false; gisSaluteFlag = false; gisBrandedBanners = false; gisZvukFlags = false; gisCommercialMarkers = false; gisNavigationAds = false
+        presentationTask?.cancel()
         input = url; identity = nil; selected = []; report = nil; output = nil
+        applicationIcon = nil; apkPresentation = nil
         step = 0; total = 0; failed = false; activity = ""; operationJournal = OperationJournal()
         scanned = nil; matches = nil; startedAt = nil; endedAt = nil; lastMessageAt = nil
         busy = true; status = "Распознавание APK…"
@@ -140,8 +145,16 @@ import PatchCore
                 identity = info
                 if let profile = info.profile {
                     selected = profile.recommended
-                    status = info.knownBuild ? "\(profile.title) распознано. Выберите модификации." :
-                        "\(profile.title) распознано. Для этой сборки нужна проверка совместимости."
+                    status = "\(profile.title) распознано. Выберите модификации или запустите анализ."
+                    let settings = tools
+                    presentationTask = Task {
+                        let preview = await Task.detached(priority: .utility) {
+                            try? APKPresentation(input: url, identity: info, tools: settings)
+                        }.value
+                        guard !Task.isCancelled else { return }
+                        apkPresentation = preview
+                        applicationIcon = preview?.icons.lazy.compactMap { NSImage(data: $0) }.first
+                    }
                 } else {
                     failed = true
                     status = info.isSplit ? "Split APK не поддерживается. Выберите полный APK." :
@@ -170,9 +183,9 @@ import PatchCore
             }
         }
         let settings = tools, patches = selected, target = destination
-        let arm64Only = profile == .gis && identity?.knownBuild == true && gisARM64Only && !analysis
+        let arm64Only = profile == .gis && apkPresentation?.canRemoveARM32 == true && gisARM64Only && !analysis
         var requestedNative: GISNativeOptions = []
-        if arm64Only {
+        if arm64Only && apkPresentation?.hasSupportedNativeLibrary == true {
             if gisAdStories { requestedNative.insert(.adStories) }
             if gisSaluteFlag { requestedNative.insert(.saluteFlag) }
             if gisBrandedBanners { requestedNative.insert(.brandedBanners) }
@@ -199,7 +212,7 @@ import PatchCore
                 }.value
                 await consumer.value
                 report = result
-                if analysis { status = "Анализ завершён. APK не изменён." }
+                if analysis { status = "Анализ завершён · " + result.analysisSummary }
                 else if !result.canPublish { status = "APK не создан: \(result.compatiblePatches.count) из \(result.selected.count) категорий совместимы. Подробности в журнале." }
                 else {
                     output = target
@@ -238,23 +251,24 @@ struct ContentView: View {
             header.padding(.horizontal, 16).padding(.vertical, 9)
             Divider()
             GeometryReader { geometry in
-                HStack(alignment: .top, spacing: 12) {
-                    if !focusJournal {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 10) {
-                                source
-                                if model.profile != nil { presets }
-                                if model.report != nil || model.output != nil { result }
-                            }.padding(.bottom, 6)
-                        }
-                        .frame(width: geometry.size.width < 850 ? 218 : 256)
-                        .accessibilityLabel("Исходный APK и модификации")
+                VStack(spacing: 10) {
+                    if focusJournal {
+                        contextBar
+                    } else {
+                        source
                     }
-                    VStack(spacing: 9) {
-                        if focusJournal { contextBar }
-                        journal.layoutPriority(10)
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .layoutPriority(1)
+                    if let report = model.report, !model.busy {
+                        result(report)
+                    }
+                    HStack(alignment: .top, spacing: 12) {
+                        if !focusJournal, model.profile != nil {
+                            ScrollView { presets }
+                                .frame(width: geometry.size.width < 850 ? 218 : 256)
+                                .accessibilityLabel("Модификации")
+                        }
+                        journal.layoutPriority(1)
+                    }
+                    .frame(maxHeight: .infinity)
                 }.padding(12)
             }
             Divider()
@@ -262,10 +276,7 @@ struct ContentView: View {
         }
         .background { StudioBackdrop() }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: focusJournal)
-        .onChange(of: model.startedAt) { date in
-            if date != nil { focusJournal = true }
-            else { focusJournal = false }
-        }
+        .onChange(of: model.input) { _ in focusJournal = false }
         .sheet(isPresented: $showTools) { StudioSettingsView(model: model, isSheet: true) }
         .sheet(isPresented: $showPatches) { patchesSheet }
         .sheet(isPresented: $showReport) { reportSheet }
@@ -273,23 +284,13 @@ struct ContentView: View {
 
     private var contextBar: some View {
         HStack(spacing: 10) {
-            StudioGlyph(symbol: model.profile == .gis ? "map.fill" : model.profile == .video ? "play.rectangle.fill" : "doc.zipper", size: 31)
+            applicationGlyph(size: 31)
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.profile?.title ?? "Исходный APK").font(.subheadline.weight(.semibold))
                 Text("\(model.identity?.versionName ?? "—") · сборка \(model.identity?.versionCode ?? "—") · \(model.selected.count)/\(model.availablePatches.count) категорий")
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
             Spacer(minLength: 4)
-            if let report = model.report, !model.busy {
-                Button("Отчёт") { showReport = true }
-                if let output = model.output {
-                    Button { NSWorkspace.shared.activateFileViewerSelecting([output]) } label: {
-                        Label("APK", systemImage: "folder")
-                    }.buttonStyle(.borderedProminent).help("Показать готовый APK")
-                } else if !report.canApply, !report.compatiblePatches.isEmpty, Set(report.selected) == model.selected {
-                    Button("Только совместимые") { model.start(analysis: false, compatibleOnly: true) }
-                }
-            }
         }.padding(9).modifier(GlassPanel())
     }
 
@@ -318,33 +319,37 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder private func applicationGlyph(size: CGFloat) -> some View {
+        if let icon = model.applicationIcon {
+            Image(nsImage: icon)
+                .resizable().scaledToFit()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.21))
+                .accessibilityHidden(true)
+        } else {
+            StudioGlyph(symbol: model.identity != nil && model.profile == nil ? "exclamationmark.triangle.fill" : "doc.zipper",
+                        color: model.identity != nil && model.profile == nil ? .orange : StudioPalette.blue, size: size)
+        }
+    }
+
     private var source: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Исходный APK").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            if let info = model.identity {
-                HStack(spacing: 9) {
-                    StudioGlyph(symbol: info.profile == nil ? "exclamationmark.triangle.fill" : info.profile == .gis ? "map.fill" : info.profile == .video ? "play.rectangle.fill" : "bubble.left.and.bubble.right.fill",
-                                color: info.profile == nil ? .orange : StudioPalette.blue, size: 36)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(info.profile?.title ?? "Неподдерживаемый APK").font(.subheadline.weight(.semibold))
-                        Text("\(info.versionName ?? "—") · \(info.versionCode ?? "—")")
-                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    }
+        HStack(spacing: 12) {
+            applicationGlyph(size: 40)
+            VStack(alignment: .leading, spacing: 4) {
+                if let info = model.identity {
+                    Text(info.profile?.title ?? "Неподдерживаемый APK").font(.headline)
+                    Text([info.versionName, info.versionCode.map { "сборка \($0)" }, model.input?.lastPathComponent]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        .lineLimit(1).truncationMode(.middle).help(model.input?.path ?? info.package)
+                } else {
+                    Text(model.busy ? "Распознавание APK…" : "Выберите или перетащите APK").font(.headline)
+                    Text("ВКонтакте, VK Видео и 2ГИС").font(.caption).foregroundStyle(.secondary)
                 }
-                Text(model.input?.lastPathComponent ?? info.package)
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
-                    .help(model.input?.path ?? info.package)
-                if info.profile != nil && !info.knownBuild {
-                    Label("Новая сборка: нужна проверка", systemImage: "info.circle").font(.caption2).foregroundStyle(.orange)
-                }
-                Button("Заменить APK…") { model.choose() }.disabled(model.busy || model.checkingTools)
-            } else {
-                StudioGlyph(symbol: "arrow.down.doc.fill", color: StudioPalette.cyan, size: 36)
-                Text(model.busy ? "Распознавание APK…" : "Выберите или перетащите APK").font(.subheadline.weight(.semibold))
-                Text("Приложение определяется автоматически.").font(.caption).foregroundStyle(.secondary)
-                Button("Выбрать APK…") { model.choose() }
-                    .buttonStyle(.borderedProminent).disabled(model.busy || model.checkingTools)
             }
+            Spacer(minLength: 8)
+            Button(model.input == nil ? "Выбрать APK…" : "Заменить APK…") { model.choose() }
+                .buttonStyle(.bordered).disabled(model.busy || model.checkingTools)
         }
         .padding(12).modifier(GlassPanel())
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(dropTarget ? Color.accentColor : Color.clear, lineWidth: 2))
@@ -381,14 +386,14 @@ struct ContentView: View {
                     showPatches = true
                 }
             }.disabled(model.busy || model.checkingTools)
-            if model.profile == .gis && model.identity?.knownBuild == true {
+            if model.apkPresentation?.canRemoveARM32 == true {
                 Divider()
                 Toggle("Только ARM64", isOn: $model.gisARM64Only)
                     .toggleStyle(.switch).font(.caption)
                     .disabled(model.busy || model.checkingTools)
                 Text("Экспериментально: исключить ARM32. Только для 64-битных устройств. Исходный APK сохранится.")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if model.gisARM64Only {
+                if model.gisARM64Only && model.apkPresentation?.hasSupportedNativeLibrary == true {
                     Divider()
                     Text("Нативные патчи · экспериментально").font(.caption.weight(.semibold))
                     Toggle("Отключить рекламные и FMCG-истории", isOn: $model.gisAdStories).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
@@ -397,7 +402,7 @@ struct ContentView: View {
                     Toggle("Отключить коммерческие метки, окраску и рекламу по краям карты", isOn: $model.gisCommercialMarkers).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                     Toggle("Отключить брендированную рекламу в навигации", isOn: $model.gisNavigationAds).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                     Toggle("Отключить интеграцию и промо «Звук» (без удаления SDK)", isOn: $model.gisZvukFlags).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
-                    Text("Только точная библиотека 282010641. Шесть независимых экспериментальных опций. Не удаляют всю рекламу, интерфейс или музыкальный SDK. Не применяются при анализе.")
+                    Text("Поддержка определяется по содержимому нативной библиотеки. Шесть экспериментальных опций применяются при сборке.")
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -461,29 +466,30 @@ struct ContentView: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var result: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(model.output != nil ? "APK готов" : "Отчёт совместимости",
-                  systemImage: model.output != nil ? "checkmark.circle.fill" : "doc.text.magnifyingglass")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(model.output != nil ? Color.green : Color.primary)
-            if let report = model.report {
-                Text("\(report.hits.count) совпадений · \(report.compatiblePatches.count)/\(report.selected.count) категорий")
-                    .font(.caption).foregroundStyle(.secondary)
+    private func result(_ report: Report) -> some View {
+        HStack(spacing: 12) {
+            StudioGlyph(symbol: model.output == nil ? "doc.text.magnifyingglass" : "checkmark.circle.fill",
+                        color: model.output == nil ? StudioPalette.blue : .green, size: 31)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.output == nil ? "Итог анализа" : "APK готов").font(.subheadline.weight(.semibold))
+                Text(report.analysisSummary)
+                    .font(.caption).monospacedDigit()
+                Text("Файлов: \(report.scannedFiles) · Пропущено: \(report.skippedFiles) · Кандидатов: \(report.candidates.count)")
+                    .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
                 if let audit = report.gisNativeAudit {
                     Text(audit.error == nil ? "ARM64: \(audit.found)/\(audit.features.count) ключей · \(audit.referenced) со ссылками" : "ARM64: диагностика не завершена")
-                        .font(.caption).foregroundStyle(Color.secondary)
+                        .font(.caption2).foregroundStyle(.secondary)
                 }
             }
+            Spacer(minLength: 0)
             if let output = model.output {
-                Text(output.lastPathComponent).font(.caption2).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
-                Button("Показать APK") { NSWorkspace.shared.activateFileViewerSelecting([output]) }.buttonStyle(.borderedProminent)
-            } else if let report = model.report, !report.canApply,
-                      !report.compatiblePatches.isEmpty, Set(report.selected) == model.selected {
+                Button("Показать APK") { NSWorkspace.shared.activateFileViewerSelecting([output]) }
+                    .buttonStyle(.borderedProminent)
+            } else if !report.canApply, !report.compatiblePatches.isEmpty, Set(report.selected) == model.selected {
                 Button("Только совместимые") { model.start(analysis: false, compatibleOnly: true) }.disabled(!ready)
             }
-            Button("Подробности") { showReport = true }.disabled(model.report == nil || model.busy)
-        }.padding(12).modifier(GlassPanel())
+            Button("Подробности") { showReport = true }
+        }.padding(10).modifier(GlassPanel())
     }
 
     private var progressColor: Color {
@@ -506,15 +512,17 @@ struct ContentView: View {
                     }
                 }
                 Spacer(minLength: 8)
+                Button { model.start(analysis: true) } label: {
+                    Label("Анализ APK", systemImage: "magnifyingglass")
+                }.buttonStyle(.bordered).disabled(!ready)
                 Menu {
-                    Button("Только анализ") { model.start(analysis: true) }
-                    Button("Применить только совместимые категории") { model.start(analysis: false, compatibleOnly: true) }
-                    Button("Сохранить APK в другом месте…") { model.start(analysis: false, chooseDestination: true) }
+                    Button("Требовать совпадения всех категорий") { model.start(analysis: false) }
+                    Button("Сохранить APK в другом месте…") { model.start(analysis: false, chooseDestination: true, compatibleOnly: true) }
                 } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton).fixedSize().disabled(!ready)
                     .help("Дополнительные действия")
                 Button {
-                    model.start(analysis: false)
+                    model.start(analysis: false, compatibleOnly: true)
                 } label: {
                     Label(model.busy ? "Обработка…" : "Модифицировать APK", systemImage: "wand.and.stars")
                         .padding(.horizontal, 7).padding(.vertical, 4)
@@ -596,7 +604,8 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Отчёт совместимости").font(.title2.bold())
             if let report = model.report {
-                Text("\(report.hits.count) совпадений · \(report.scannedFiles) файлов · \(report.skippedFiles) пропущено")
+                Text(report.analysisSummary).font(.subheadline.monospacedDigit())
+                Text("Файлов: \(report.scannedFiles) · Пропущено: \(report.skippedFiles) · Кандидатов: \(report.candidates.count)")
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 if let applied = report.appliedPatches {
                     Text("Применено: \(applied.count)/\(report.selected.count) · Исключено: \(report.excludedPatches.count)")
@@ -669,7 +678,10 @@ struct ContentView: View {
                             DisclosureGroup {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(item.status).font(.caption).foregroundStyle(.secondary)
-                                    if item.candidateCount > 0 { Text("Кандидатов: \(item.candidateCount)").font(.caption) }
+                                    ForEach(Array(report.candidates.filter { $0.patch == item.patch }.enumerated()), id: \.offset) { _, hit in
+                                        Text("Кандидат · \(hit.file): \(hit.target)")
+                                            .font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                                    }
                                     ForEach(item.missingRules, id: \.self) { Text("Нет: \($0)").font(.caption2).textSelection(.enabled) }
                                     ForEach(item.ambiguousRules, id: \.self) { Text("Дубликат: \($0)").font(.caption2).textSelection(.enabled) }
                                     ForEach(item.unexpectedRules, id: \.self) { Text("Неожиданно: \($0)").font(.caption2).textSelection(.enabled) }

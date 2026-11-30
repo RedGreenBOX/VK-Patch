@@ -15,12 +15,16 @@ public enum APKInspector {
     static let maxManifestBytes = 8 * 1024 * 1024
     public static func identify(_ input: URL) throws -> APKIdentity { try parse(readManifest(input)) }
     static func readManifest(_ input: URL) throws -> Data {
+        try readEntry(input, name: "AndroidManifest.xml", maxBytes: maxManifestBytes)
+    }
+
+    static func readEntry(_ input: URL, name: String, maxBytes: Int) throws -> Data {
         guard input.isFileURL, input.pathExtension.lowercased() == "apk" else { throw PatchError("Выберите файл APK.") }
         let values = try input.resourceValues(forKeys: [.isRegularFileKey])
         guard values.isRegularFile == true else { throw PatchError("APK должен быть обычным файлом.") }
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        process.arguments = ["-p", input.path, "AndroidManifest.xml"]
+        process.arguments = ["-p", input.path, name]
         var environment = ProcessInfo.processInfo.environment
         environment.removeValue(forKey: "UNZIP"); environment.removeValue(forKey: "UNZIPOPT")
         process.environment = environment
@@ -32,7 +36,7 @@ public enum APKInspector {
         var data = Data()
         do {
             while let block = try pipe.fileHandleForReading.read(upToCount: 65_536), !block.isEmpty {
-                guard data.count <= maxManifestBytes - block.count else { throw PatchError("AndroidManifest.xml слишком большой.") }
+                guard data.count <= maxBytes - block.count else { throw PatchError("Запись APK слишком большая: \(name).") }
                 data.append(block)
             }
         } catch {
@@ -41,7 +45,7 @@ public enum APKInspector {
             throw error
         }
         process.waitUntilExit()
-        guard process.terminationStatus == 0, process.terminationReason == .exit else { throw PatchError("Не удалось прочитать AndroidManifest.xml из APK.") }
+        guard process.terminationStatus == 0, process.terminationReason == .exit else { throw PatchError("Не удалось прочитать запись APK: \(name).") }
         return data
     }
 

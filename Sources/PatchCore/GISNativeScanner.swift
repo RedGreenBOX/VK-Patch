@@ -202,7 +202,7 @@ enum GISNativeScanner {
         return features
     }
 
-    static func audit(root: URL, inventory: APKArchive, identity: APKIdentity) -> GISNativeAudit {
+    static func audit(root: URL, inventory: APKArchive) -> GISNativeAudit {
         let names = inventory.entries.keys.filter { path in
             let name = path.lowercased()
             return ["zvuk", "salute", "sber_assistant", "sberassistant", "sber-salute"].contains { name.contains($0) }
@@ -228,8 +228,7 @@ enum GISNativeScanner {
             sha = digest
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             guard data.count == Int(entry.size) else { throw invalid }
-            let exact = identity.knownBuild && entry.size == GISNativePlan.length &&
-                entry.crc == GISNativePlan.originalCRC && digest == GISNativePlan.originalSHA
+            let exact = GISNativePlan.matchesOriginal(inventory) && digest == GISNativePlan.originalSHA
             let matched = exact ? plan.edits.filter { edit in
                 guard edit.offset <= UInt64(data.count - 4) else { return false }
                 let pos = Int(edit.offset)
