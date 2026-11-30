@@ -1,3 +1,8 @@
+# 0.12.0
+- Add four guarded analytics dispatch rules (Measurement service operations and VkMainTracker event fan-out).
+- Document the SAK / statEvents request factories and registration dependency; preserve shared transport and cleanup.
+- Three regression tests. Runtime verification pending.
+
 # 0.11.0
 - Two guarded SBA analytics queue / sender rules with local batch disposal.
 - Preserve statistical database cleanup workers and shared networking.

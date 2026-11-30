@@ -505,3 +505,38 @@ extension PatchCoreTests {
         XCTAssertEqual(Engine.transformSmali(input, selected: [.sequenceTelemetry], file: "worker").0, input)
     }
 }
+
+extension PatchCoreTests {
+    func testAnalyticsDispatchCatalog() {
+        XCTAssertEqual(CompatibilityCatalog.expected(.measurementDispatch).count, 3)
+        XCTAssertEqual(CompatibilityCatalog.expected(.vkTrackerDispatch).count, 1)
+    }
+    func testAnalyticsDispatchRequiresEveryCall() {
+        for rule in AnalyticsDispatchProfile.rules {
+            guard case let .guardedNoReport(isStatic, markers) = rule.action else { XCTFail("unexpected rule"); continue }
+            XCTAssertFalse(isStatic)
+            let body = (["    .locals 0"] + markers.map { "    invoke-interface/range {p0 .. p0}, " + $0 } + ["    return-void"]).joined(separator: "\n")
+            let input = smali(rule.owner, rule.signature, body: body)
+            let (out, hits) = Engine.transformSmali(input, selected: [rule.patch], file: "fixture")
+            XCTAssertEqual(hits.map(\.ruleID), [rule.id], rule.id)
+            XCTAssertFalse(out.contains("invoke-interface"))
+            XCTAssertEqual(Engine.transformSmali(out, selected: [rule.patch], file: "fixture").1.count, 0)
+            for marker in markers {
+                let changed = input.replacingOccurrences(of: marker, with: "Lexample/Other;->a()V")
+                XCTAssertEqual(Engine.transformSmali(changed, selected: [rule.patch], file: "fixture").0, changed)
+            }
+            XCTAssertEqual(Engine.transformSmali(input, selected: [.sequenceTelemetry], file: "fixture").0, input)
+        }
+    }
+    func testAnalyticsPreservesCleanupAndSharedExecutors() {
+        for (owner, signature) in [
+            (AnalyticsDispatchProfile.google + "zzco;", "zza()V"),
+            (AnalyticsDispatchProfile.google + "zzef;", "zzV(" + AnalyticsDispatchProfile.google + "zzdu;)V"),
+            (AnalyticsDispatchProfile.tracker, "m(Lxsna/egz;)V"),
+            ("Lxsna/cry0;", "d(Lxsna/fqy0$a;ZZLxsna/yim0;Z)V")
+        ] {
+            let input = smali(owner, signature)
+            XCTAssertEqual(Engine.transformSmali(input, selected: [.measurementDispatch, .vkTrackerDispatch], file: "fixture").0, input)
+        }
+    }
+}

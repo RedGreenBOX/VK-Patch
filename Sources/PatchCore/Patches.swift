@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -27,6 +27,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .measurementTelemetry: return "События Google Measurement"
     case .vkEventTracking: return "Внутренние события VkMainTracker"
     case .sequenceTelemetry: return "Очередь и отправка аналитики SBA"
+    case .measurementDispatch: return "Внутренняя отправка событий Google Measurement"
+    case .vkTrackerDispatch: return "Финальная рассылка событий VkMainTracker"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -49,6 +51,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .measurementTelemetry: return "Блокирует три известных входа событий и рекламных показов AppMeasurement"
     case .vkEventTracking: return "Блокирует вход явного объекта Event в VkMainTracker; не меняет регистрацию трекеров"
     case .sequenceTelemetry: return "Не сохраняет новые пакеты SBA; накопленные события исключаются локально без HTTP. Экспериментально."
+    case .measurementDispatch: return "Блокирует передачу событий и рекламных показов в интерфейс Measurement; сохраняет очистку и инициализацию"
+    case .vkTrackerDispatch: return "Блокирует рассылку объектов Event зарегистрированным трекерам; не отключает общую очередь"
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {

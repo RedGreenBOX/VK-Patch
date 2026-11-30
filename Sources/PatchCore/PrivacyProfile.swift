@@ -77,6 +77,7 @@ enum PrivacyProfile {
         r.append(contentsOf: InternalTelemetryProfile.rules)
         r.append(contentsOf: NativeTelemetryProfile.rules)
         r.append(contentsOf: SequenceTelemetryProfile.rules)
+        r.append(contentsOf: AnalyticsDispatchProfile.rules)
         return r
     }()
     static let byID = Dictionary(uniqueKeysWithValues: rules.map { ($0.id, $0) })
