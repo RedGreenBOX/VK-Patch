@@ -1,3 +1,8 @@
+# 0.43.0
+
+- 2GIS ARM64: six guarded availability and advertising field changes for Salute, self-promo, ecommerce ads and marker coloring; 22 instruction edits and 63 pinned variants.
+- Read-only native feature anchor and candidate xref inventory for new versions. No automatic patching of unknown builds or SDK deletion.
+
 # 0.42.0
 
 - 2GIS ARM64: extend existing marker, banner and music options with five guarded instruction changes (viewport-edge ads, discounts promo, Zvuk sidebar, mini-player promo and secondary enable gate).
