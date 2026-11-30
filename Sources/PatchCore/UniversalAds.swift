@@ -262,6 +262,8 @@ enum UniversalAds {
         var findings: [UniversalAdReport.Finding] = [], owners = Set<String>()
         var available: [UniversalModification:Int] = [:]
         var changes: [(url: URL, before: String, after: String)] = []
+        var forwarding = UniversalForwarding.Index()
+        var flowFiles: [(url:URL,relative:String,size:Int)] = []
         let total = expected.values.reduce(0,+)
         for dir in dirs.sorted(by: { $0.path < $1.path }) {
             let prefix = rootPath + "/" + dir.lastPathComponent + "/"
@@ -285,6 +287,8 @@ enum UniversalAds {
                 let relative = String(path.dropFirst(rootPath.count + 1))
                 let result = try inspect(source, file: relative, apply: apply, findingLimit: max(0,300-findings.count), privacy: &privacy, categories: categories)
                 guard owners.insert(result.owner).inserted else { throw invalid }
+                forwarding.collect(source,owner:result.owner)
+                flowFiles.append((file,relative,size))
                 names.formUnion(result.sdkNames); findings += result.findings
                 patchable += result.patchable; review += result.review
                 for (category,count) in result.available { available[category,default:0] += count }
@@ -308,6 +312,22 @@ enum UniversalAds {
         }
         guard scanned == total else { throw invalid }
         progress(scanned, total)
+        let summaries = forwarding.resolve()
+        var flowScanned = 0
+        if !summaries.isEmpty {
+            for item in flowFiles.sorted(by: { $0.relative < $1.relative }) {
+                let info = try item.url.resourceValues(forKeys: Set(keys))
+                guard info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == item.size,
+                      Engine.scanPath(item.url.resolvingSymlinksInPath().path) == rootPath + "/" + item.relative else { throw invalid }
+                let source = try String(contentsOf:item.url,encoding:.utf8)
+                UniversalForwarding.scan(source,file:item.relative,summaries:summaries,privacy:&privacy)
+                flowScanned += 1
+                if flowScanned % 1024 == 0 { progress(flowScanned,total) }
+            }
+            progress(flowScanned,total)
+        }
+        privacy?.interprocedural = .init(wrapperCandidates:forwarding.candidates.count,
+            resolvedWrappers:summaries.count,scannedClasses:flowScanned,expectedClasses:total,truncated:forwarding.truncated)
         if let archive { privacy?.inspectArchive(root:root,archive:archive,progress:nativeProgress) }
         if apply {
             guard !categories.isEmpty, categories.allSatisfy({ (available[$0] ?? 0) > 0 }) else {

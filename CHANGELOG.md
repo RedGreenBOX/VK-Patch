@@ -1,3 +1,9 @@
+# 0.70.0
+
+- Add bounded cross-class static forwarding summaries, exact parameter/return validation and iterative resolution across DEX files.
+- Reuse register provenance for sources/transforms/sinks behind wrappers; report separate interprocedural evidence and coverage. Reject unsupported calls. No automatic modifications.
+- Add regression tests for nested wrappers, changed arguments, branches and cycles.
+
 # 0.69.2
 
 - Replace the header app glyph with a typographic VK Patch Studio wordmark.

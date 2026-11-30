@@ -36,7 +36,7 @@ public enum PrivacyCategory: String, Codable, CaseIterable, Sendable {
 }
 
 public enum PrivacyEvidenceKind: String, Codable, CaseIterable, Sendable {
-    case permission, manifest, sdk, api, literal, heuristic, nativeLiteral, archiveName, registerFlow
+    case permission, manifest, sdk, api, literal, heuristic, nativeLiteral, archiveName, registerFlow, interproceduralFlow
     public var title: String {
         switch self {
         case .permission: return "Разрешение"
@@ -48,6 +48,7 @@ public enum PrivacyEvidenceKind: String, Codable, CaseIterable, Sendable {
         case .nativeLiteral: return "Строка нативной библиотеки"
         case .archiveName: return "Имя файла APK"
         case .registerFlow: return "Локальная цепочка регистров"
+        case .interproceduralFlow: return "Межпроцедурная цепочка"
         }
     }
 }
@@ -78,12 +79,13 @@ public struct UniversalPrivacyAudit: Codable, Sendable {
     public let nativeExpected: Int
     public let nativeSkipped: [String]
     public let archiveEntries: Int
+    public let interprocedural: UniversalInterproceduralAudit?
     public var total: Int { categories.reduce(0) { $0 + $1.total } }
     public var lines: [String] {
         ["Приватность: \(categories.filter { $0.total > 0 }.count)/\(categories.count) категорий с признаками · \(total) статических находок.",
          "Нативные библиотеки: \(nativeScanned)/\(nativeExpected) проверено по строковым маркерам; пропущено \(nativeSkipped.count). Имена записей APK: \(archiveEntries).",
          "Разрешение, наличие SDK или вызов API не доказывают выполнение, передачу данных или постоянную прослушку. Нулевой результат не гарантирует отсутствия функции. Модифицируются только выбранные точные вызовы из каталога; остальные признаки диагностические."] +
-        categories.filter { $0.total > 0 }.map { item in
+        (interprocedural?.lines ?? []) + categories.filter { $0.total > 0 }.map { item in
             item.category.title + ": " + item.counts.map { "\($0.kind.title) \($0.count)" }.joined(separator: " · ")
         }
     }
@@ -451,6 +453,7 @@ enum UniversalPrivacy {
         var nativeExpected = 0
         var nativeSkipped: [String] = []
         var archiveEntries = 0
+        var interprocedural: UniversalInterproceduralAudit?
         mutating func record(_ signals: [Signal], file: String, line: Int, target: String) {
             for s in signals {
                 counts[s.category, default: [:]][s.kind, default: 0] += 1
@@ -509,7 +512,7 @@ enum UniversalPrivacy {
                 }, examples:Kind.allCases.flatMap { examples[category]?[$0] ?? [] })
             }
             return .init(categories:categories,nativeScanned:nativeScanned,nativeExpected:nativeExpected,
-                         nativeSkipped:nativeSkipped.sorted(),archiveEntries:archiveEntries)
+                         nativeSkipped:nativeSkipped.sorted(),archiveEntries:archiveEntries,interprocedural:interprocedural)
         }
     }
 }

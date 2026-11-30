@@ -65,6 +65,8 @@ enum UniversalRegisterFlow {
         let line: Int
         var shape: Shape
         var conversions = 0
+        var forwarding: [String] = []
+        var hops = 0
     }
 
     struct Method {
@@ -198,7 +200,8 @@ enum UniversalRegisterFlow {
             barrier()
         }
 
-        mutating func invoke(target: String, opcode: String, registers: String, line: Int) -> [UniversalPrivacy.Signal] {
+        mutating func invoke(target: String, opcode: String, registers: String, line: Int,
+                             forwardedBy: String? = nil, forwardedDepth: Int = 0) -> [UniversalPrivacy.Signal] {
             guard tick(), !inAnnotation else { barrier(); return [] }
             pending = nil
             guard total != nil else { barrier(); return [] }
@@ -206,13 +209,16 @@ enum UniversalRegisterFlow {
                let arguments = args(registers,opcode:opcode,words:sink.words) {
                 var signals: [UniversalPrivacy.Signal] = []
                 for i in sink.arguments {
-                    guard i < arguments.count, let trace = values[arguments[i]], trace.shape == .object else { continue }
+                    guard i < arguments.count, var trace = values[arguments[i]], trace.shape == .object else { continue }
+                    if let forwardedBy { trace.forwarding.append(forwardedBy); trace.hops += forwardedDepth }
+                    guard trace.hops <= 16 else { continue }
                     let category: PrivacyCategory = trace.category == .location ? .locationTransfer : trace.category
                     let explanation = "Источник " + trace.source + " (строка " + String(trace.line) +
                         ") → аргумент " + String(i) + ": " + sink.description +
                         "; преобразований " + String(trace.conversions) +
                         ". Локальная цепочка регистров, выполнение и фактическая отправка не установлены."
-                    signals.append(.init(category:category,kind:.registerFlow,explanation:explanation))
+                    let chain = trace.forwarding.isEmpty ? "" : " Статические обёртки: " + trace.forwarding.joined(separator:" → ") + "; переходов: " + String(trace.hops) + "."
+                    signals.append(.init(category:category,kind:trace.forwarding.isEmpty ? .registerFlow : .interproceduralFlow,explanation:explanation+chain))
                 }
                 barrier()
                 return signals
@@ -220,7 +226,8 @@ enum UniversalRegisterFlow {
             if let source = UniversalRegisterFlow.sources[target], opcodeMatches(opcode,source.opcode),
                args(registers,opcode:opcode,words:source.words) != nil {
                 barrier()
-                pending = .init(category:source.category,source:target,line:line,shape:source.shape)
+                pending = .init(category:source.category,source:target,line:line,shape:source.shape,
+                                forwarding:forwardedBy.map { [$0] } ?? [],hops:forwardedDepth)
                 return []
             }
             if let transform = UniversalRegisterFlow.transforms[target], opcodeMatches(opcode,transform.opcode),
@@ -229,7 +236,8 @@ enum UniversalRegisterFlow {
                transform.input != .wide || arguments[1] == first+1 {
                 barrier()
                 value.shape = .object; value.conversions += 1
-                if value.conversions <= 8 { pending = value }
+                if let forwardedBy { value.forwarding.append(forwardedBy); value.hops += forwardedDepth }
+                if value.conversions <= 8 && value.hops <= 16 { pending = value }
                 return []
             }
             barrier()
