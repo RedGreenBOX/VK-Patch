@@ -54,6 +54,53 @@ final class UniversalNativeELFTests: XCTestCase {
         XCTAssertEqual(report.xrefFeatures?.first?.key,"AudioRecord")
         XCTAssertEqual(report.xrefFeatures?.first?.references.first?.adrpOffset,0x210)
     }
+    func testRelativeJNITableAndBranchCandidates() throws {
+        var data = fixture()
+        func put<T:FixedWidthInteger>(_ x:T,_ at:Int) {
+            var v = x.littleEndian
+            withUnsafeBytes(of:&v) { data.replaceSubrange(at..<(at+$0.count),with:$0) }
+        }
+        // Three RELATIVE slots in the data section. Expand the RELA table
+        // to 96 bytes and add a seventh section for the JNI table.
+        put(UInt16(7),60)
+        put(UInt64(96),0x600+3*64+32)
+        let s=0x600+6*64
+        put(UInt32(1),s+4); put(UInt64(3),s+8)
+        put(UInt64(0x2120),s+16); put(UInt64(0x420),s+24); put(UInt64(24),s+32)
+        let name=Data("nativeRead".utf8)+Data([0]), sig=Data("()V".utf8)+Data([0])
+        data.replaceSubrange(0x290..<(0x290+name.count),with:name)
+        data.replaceSubrange(0x2a0..<(0x2a0+sig.count),with:sig)
+        for (i,target) in [UInt64(0x1090),0x10a0,0x1010].enumerated() {
+            let at=0x3b8+i*24
+            put(UInt64(0x2120+i*8),at); put(UInt64(1027),at+8); put(target,at+16)
+        }
+        put(UInt32(0x97fffffc),0x220) // BL from 0x1020 to 0x1010
+        put(UInt32(0xf9400000 | (215<<10) | (1<<5) | 2),0x230)
+        put(UInt32(0xd63f0040),0x234)
+        let report=try UniversalNativeELF.inspect(data,path:"lib",xrefKeys:[],scanXrefs:true)
+        XCTAssertEqual(report.links?.registrationCandidates,1)
+        XCTAssertEqual(report.links?.registrations.first?.name,"nativeRead")
+        XCTAssertEqual(report.links?.registrations.first?.signature,"()V")
+        XCTAssertEqual(report.links?.registrations.first?.functionVA,0x1010)
+        XCTAssertEqual(report.links?.directCalls,1)
+        XCTAssertEqual(report.links?.registerNativesCandidates,1)
+        data[0x2a0]=65
+        let invalid=try UniversalNativeELF.inspect(data,path:"lib",xrefKeys:[],scanXrefs:true)
+        XCTAssertEqual(invalid.links?.registrationCandidates,0)
+        XCTAssertEqual(invalid.links?.directCalls,1) // still exported JNI
+    }
+    func testDuplicateRelativePointersAndDescriptorValidation() {
+        var index=UniversalNativeJNI.RelativeIndex()
+        index.insert(16,target:32); index.insert(16,target:48)
+        XCTAssertNil(index.slots[16])
+        index.invalidate(24); index.insert(24,target:64)
+        XCTAssertNil(index.slots[24])
+        XCTAssertTrue(UniversalNativeJNI.methodSignature("([ILjava/lang/String;)Ljava/lang/Object;"))
+        XCTAssertFalse(UniversalNativeJNI.methodSignature("(V)V"))
+        XCTAssertFalse(UniversalNativeJNI.methodSignature("()Lbad//Class;"))
+        XCTAssertFalse(UniversalNativeJNI.methodSignature("()[V"))
+        XCTAssertFalse(UniversalNativeJNI.methodName("x/y"))
+    }
     func testMalformedSectionsAndSymbolOffsets() throws {
         var data = fixture()
         data[60]=0

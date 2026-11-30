@@ -1,3 +1,9 @@
+# 0.76.0
+
+- Add diagnostic JNINativeMethod candidates backed by adjacent RELATIVE relocations, bounded name/descriptor parsing and validated code addresses.
+- Detect direct ARM64 BL references to JNI exports/candidate methods and adjacent JNIEnv-slot-215 LDR/BLR shapes; report exact addresses and limitations, not runtime registration or full call graph.
+- Add synthetic JNI table/branch tests, reject duplicate slots and malformed descriptors. Native bytes remain unchanged.
+
 # 0.75.1
 
 - Use explicit rectangular hit areas for modification rows, primary buttons and compact icon controls; native visual switches/checkboxes are driven by a single full-row semantic action, including settings and Android diagnostic toggles.

@@ -19,6 +19,7 @@ public struct UniversalNativeAudit: Codable, Sendable {
         public let xrefFeatures: [GISNativeAudit.Feature]?
         public let xrefScanned: Bool
         public let xrefTruncated: Bool
+        public let links: UniversalNativeLinks?
         public let error: String?
     }
     public var expectedARM64 = 0
@@ -28,10 +29,11 @@ public struct UniversalNativeAudit: Codable, Sendable {
         let parsed = libraries.filter { $0.error == nil }
         var result = ["ELF ARM64: разобрано \(parsed.count)/\(expectedARM64) библиотек, ошибок \(libraries.count-parsed.count), пропущено \(skipped.count).",
                       "Импорты: \(parsed.reduce(0) { $0 + $1.importedFunctions }); экспорт JNI: \(parsed.reduce(0) { $0 + $1.jniExports }); кандидаты ссылок на строки: \(parsed.reduce(0) { $0 + $1.xrefCandidates }).",
-                      "Импорт, релокация и адресная ссылка не доказывают вызов или поток данных. JNI через RegisterNatives, косвенные вызовы и таблицы без секций не разрешаются."]
+                      "Импорт, релокация и адресная ссылка не доказывают вызов или поток данных. Таблицы JNI и прямые BL — кандидаты; динамический класс Java и реальное исполнение не установлены."]
         for item in libraries {
             if let error = item.error { result.append(item.path + ": " + error); continue }
             result.append(item.path + ": dynsym \(item.dynamicSymbols), JNI \(item.jniExports), профильные импорты \(item.imports.count), ссылки \(item.xrefScanned ? String(item.xrefCandidates) : "не проверены")" + (item.xrefTruncated ? " (лимит)" : ""))
+            result.append(contentsOf:item.links?.lines ?? [])
             for name in item.jniExamples.prefix(8) { result.append("  JNI: " + name) }
             for feature in item.xrefFeatures ?? [] {
                 result.append("  " + feature.key + ": " + String(feature.references.count) + " кандидатов ADRP/ADD" + (feature.truncated ? " (лимит)" : ""))
@@ -87,7 +89,7 @@ enum UniversalNativeELF {
     static func inspect(_ data: Data, path: String, xrefKeys: [String], scanXrefs: Bool) throws -> UniversalNativeAudit.Library {
         guard data.count >= 64, data.count <= maxBytes else { throw invalid }
         let loads = try GISNativeScanner.segments(data)
-        let parsed = try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> (Int,Int,Int,[String],[UniversalNativeAudit.Import]) in
+        let parsed = try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> (Int,Int,Int,[String],[UniversalNativeAudit.Import],UniversalNativeJNI.RelativeIndex,Set<UInt64>) in
             func u16(_ i: Int) -> UInt16 { UInt16(littleEndian:bytes.loadUnaligned(fromByteOffset:i,as:UInt16.self)) }
             func u32(_ i: Int) -> UInt32 { UInt32(littleEndian:bytes.loadUnaligned(fromByteOffset:i,as:UInt32.self)) }
             func u64(_ i: Int) -> UInt64 { UInt64(littleEndian:bytes.loadUnaligned(fromByteOffset:i,as:UInt64.self)) }
@@ -120,6 +122,7 @@ enum UniversalNativeELF {
             guard strings.type == 3, mapped(strings), n > 0, n <= 500_000,
                   bytes[strings.offset] == 0 else { throw invalid }
             var nameBudget = 32 * 1024 * 1024
+            var jniTargets = Set<UInt64>()
             var imports: [Int:Symbol] = [:], allImports = 0, jniCount = 0, jniExamples: [String] = []
             for i in 0..<n {
                 let at = symbols.offset+i*24
@@ -152,10 +155,12 @@ enum UniversalNativeELF {
                           va-section.address < UInt64(section.size),
                           loads.contains(where:{ $0.flags&1 != 0 && va >= $0.va && va-$0.va < UInt64($0.length) }) else { continue }
                     jniCount += 1
+                    jniTargets.insert(va)
                     if jniExamples.count < 64 { jniExamples.append(name) }
                 }
             }
             var counts: [Int:Int] = [:], slots: [Int:[UInt64]] = [:], relocationBudget = 1_000_000
+            var relative = UniversalNativeJNI.RelativeIndex()
             // AArch64 GLOB_DAT (1025) / JUMP_SLOT (1026). These are linker
             // references, not callsites. RELR and Android packed relocations
             // are not decoded by this pass.
@@ -166,8 +171,13 @@ enum UniversalNativeELF {
                 for j in 0..<(section.size/24) {
                     let at = section.offset+j*24, info = u64(at+8), symbol = Int(info>>32), kind = UInt32(truncatingIfNeeded:info)
                     guard symbol < n else { throw invalid }
-                    guard kind == 1025 || kind == 1026, imports[symbol] != nil else { continue }
                     let va = u64(at)
+                    if kind == 1027, symbol == 0 {
+                        let addend = u64(at+16)
+                        if va <= UInt64(Int64.max), addend <= UInt64(Int64.max) { relative.insert(va,target:addend) }
+                        else { relative.invalidate(va) }
+                    } else { relative.invalidate(va) }
+                    guard kind == 1025 || kind == 1026, imports[symbol] != nil else { continue }
                     guard loads.contains(where:{ s in
                         s.flags&2 != 0 && va >= s.va && va-s.va <= UInt64(s.length) && UInt64(s.length)-(va-s.va) >= 8
                     }) else { continue }
@@ -179,7 +189,7 @@ enum UniversalNativeELF {
                 UniversalNativeAudit.Import(name:item.name,category:item.category,symbolOffset:item.offset,
                     relocationSlots:slots[item.index] ?? [],relocationCount:counts[item.index] ?? 0)
             }
-            return (n,allImports,jniCount,jniExamples,result)
+            return (n,allImports,jniCount,jniExamples,result,relative,jniTargets)
         }
         var references = 0, scanned = false, truncated = false
         var xrefFeatures: [GISNativeAudit.Feature]?
@@ -191,13 +201,14 @@ enum UniversalNativeELF {
             xrefFeatures = features.filter { !$0.references.isEmpty || $0.truncated }
             scanned = true
         }
+        let links = UniversalNativeJNI.inspect(data,loads:loads,relative:parsed.5,exports:parsed.6,scanCode:scanXrefs && data.count <= maxXrefBytes)
         return .init(path:path,dynamicSymbols:parsed.0,importedFunctions:parsed.1,jniExports:parsed.2,
             jniExamples:parsed.3,imports:parsed.4,xrefCandidates:references,xrefFeatures:xrefFeatures,xrefScanned:scanned,
-            xrefTruncated:truncated,error:nil)
+            xrefTruncated:truncated,links:links,error:nil)
     }
 
     static func failure(_ path: String,_ error: Error) -> UniversalNativeAudit.Library {
         .init(path:path,dynamicSymbols:0,importedFunctions:0,jniExports:0,jniExamples:[],imports:[],
-              xrefCandidates:0,xrefFeatures:nil,xrefScanned:false,xrefTruncated:false,error:error.localizedDescription)
+              xrefCandidates:0,xrefFeatures:nil,xrefScanned:false,xrefTruncated:false,links:nil,error:error.localizedDescription)
     }
 }
