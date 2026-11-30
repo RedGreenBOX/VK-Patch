@@ -266,7 +266,8 @@ public enum Engine {
         walk(root)
         return (hits.isEmpty ? source : doc.xmlString, hits)
     }
-    public static func inspect(root: URL, selected: Set<Patch>, analysisOnly: Bool, strict: Bool = true) throws -> Report {
+    public static func inspect(root: URL, selected: Set<Patch>, analysisOnly: Bool, strict: Bool = true, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
+        progress?(0, 0, "Проверка каталога правил и манифеста…")
         try RuleCatalog.validate()
         let root = root.resolvingSymlinksInPath().standardizedFileURL
         let manifestURL = root.appendingPathComponent("AndroidManifest.xml")
@@ -303,6 +304,8 @@ public enum Engine {
                 pending.append((root.appendingPathComponent("AndroidManifest.xml"), updated))
             }
         }
+        progress?(0, hits.count, "Сканирование Smali и XML…")
+        var lastUpdate = ProcessInfo.processInfo.systemUptime
         let scanPlan = ScanPlan(selected: selected, structuralOnly: false)
         let strictPlan = ScanPlan(selected: selected, structuralOnly: true)
         let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
@@ -316,6 +319,13 @@ public enum Engine {
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true, let source = try? String(contentsOf: url, encoding: .utf8) else { skipped += 1; continue }
             scanned += 1
+            if progress != nil, scanned % 64 == 0 {
+                let now = ProcessInfo.processInfo.systemUptime
+                if now - lastUpdate >= 0.25 {
+                    lastUpdate = now
+                    progress?(scanned, hits.count, "Проверка: \(path)")
+                }
+            }
             let (changed, found) = smali ? transformSmali(source, selected: selected, file: path, availableClasses: availableClasses, structuralOnly: false, plan: scanPlan) : transformLayout(source, selected: selected, file: path)
             candidates += found.filter { $0.ruleID == nil }
             if strict {
@@ -332,10 +342,17 @@ public enum Engine {
                 if !analysisOnly, !found.isEmpty { pending.append((url, changed)) }
             }
         }
+        progress?(scanned, hits.count, "Проверка полноты и конфликтов правил…")
         let selection = Patch.allCases.filter { selected.contains($0) }
         let report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: element.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: element.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates), strict: strict)
         if !analysisOnly, report.canApply {
-            for (url, replacement) in pending { try replacement.write(to: url, atomically: true, encoding: .utf8) }
+            progress?(scanned, hits.count, "Запись \(pending.count) изменённых файлов…")
+            for (index, item) in pending.enumerated() {
+                try item.1.write(to: item.0, atomically: true, encoding: .utf8)
+                if (index + 1) % 16 == 0 || index + 1 == pending.count {
+                    progress?(scanned, hits.count, "Записано: \(index + 1)/\(pending.count)")
+                }
+            }
         }
         return report
     }

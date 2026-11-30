@@ -18,6 +18,42 @@ import PatchCore
     @Published var report: Report?
     @Published var output: URL?
     @Published var failed = false
+    @Published var activity = ""
+    @Published var log = ""
+    @Published var scanned: Int?
+    @Published var matches: Int?
+    @Published var startedAt: Date?
+    @Published var lastMessageAt: Date?
+    @Published var endedAt: Date?
+
+    private func appendLog(_ text: String) {
+        log += text.hasSuffix("\n") ? text : text + "\n"
+        if log.count > 50_000 { log = String(log.suffix(50_000)) }
+    }
+
+    private func accept(_ event: Event) {
+        lastMessageAt = Date()
+        switch event.kind {
+        case .stage:
+            step = max(step, event.step); total = event.total
+            status = event.message; activity = ""; appendLog(event.message)
+        case .activity:
+            activity = event.message
+            if let n = event.scanned { scanned = n }
+            if let n = event.matches { matches = n }
+            if event.scanned == nil { appendLog(event.message) }
+        case .output:
+            appendLog(event.message)
+            if let line = event.message.split(separator: "\n").last { activity = String(line) }
+        }
+    }
+    func exportLog() {
+        let panel = NSSavePanel(); panel.nameFieldStringValue = "vkpatch-log.txt"
+        panel.allowedContentTypes = [.plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try log.write(to: url, atomically: true, encoding: .utf8) }
+        catch { failed = true; status = error.localizedDescription }
+    }
     init() {
         Task {
             let result = await Task.detached(priority: .utility) { Pipeline.cleanupStaleWorkspaces() }.value
@@ -40,19 +76,25 @@ import PatchCore
         }
         let settings = tools, patches = selected, target = destination
         busy = true; failed = false; step = 0; total = analysis ? 2 : 7; report = nil; output = nil; status = "Запуск…"
+        activity = ""; log = ""; scanned = nil; matches = nil
+        startedAt = Date(); lastMessageAt = Date(); endedAt = nil
+        let (events, continuation) = AsyncStream<Event>.makeStream()
+        let consumer = Task { for await event in events { accept(event) } }
         Task {
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
-                    try Pipeline.run(input: input, output: target, selected: patches, tools: settings) { event in
-                        Task { @MainActor [weak self] in guard let self, self.busy else { return }; if event.step >= self.step { self.step = event.step; self.total = event.total; self.status = event.message } }
+                    defer { continuation.finish() }
+                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings) { event in
+                        continuation.yield(event)
                     }
                 }.value
+                await consumer.value
                 report = result
                 if analysis { step = 2; status = "Анализ завершён. APK не изменён." }
                 else if !result.canApply { step = 2; status = "Совместимость не подтверждена для всех выбранных правил. APK не создан; проверьте отчёт." }
                 else { step = 7; output = target; status = "APK собран, подписан и проверен." }
-            } catch { failed = true; status = error.localizedDescription }
-            busy = false
+            } catch { await consumer.value; failed = true; status = error.localizedDescription; appendLog(status) }
+            endedAt = Date(); busy = false
         }
     }
     func exportReport() {
@@ -66,6 +108,7 @@ import PatchCore
 struct ContentView: View {
     @StateObject private var model = Model()
     @State private var showTools = false
+    @State private var showLog = true
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack { VStack(alignment: .leading) { Text("VK Patch Studio").font(.largeTitle.bold()); Text("Локальный модификатор Android APK").foregroundStyle(.secondary) }; Spacer(); Button("Инструменты") { showTools.toggle() }.disabled(model.busy) }
@@ -76,11 +119,47 @@ struct ContentView: View {
                         Toggle(isOn: Binding(get: { model.selected.contains(patch) }, set: { enabled in if enabled { model.selected.insert(patch) } else { model.selected.remove(patch) } })) { VStack(alignment: .leading, spacing: 2) { Text(patch.title); Text(patch.detail).font(.caption).foregroundStyle(.secondary) } }.toggleStyle(.checkbox)
                     }
                     HStack { Button("Выбрать все") { model.selected = Set(Patch.allCases) }; Button("Снять все") { model.selected.removeAll() }; Spacer(); Text("Выбрано: \(model.selected.count) из \(Patch.allCases.count)").foregroundStyle(.secondary) }
-                }.padding(8) }.frame(maxHeight: 340).disabled(model.busy)
+                }.padding(8) }.frame(maxHeight: model.busy ? 150 : 260).disabled(model.busy)
             }
             HStack { Button("Только анализ") { model.start(analysis: true) }; Button("Модифицировать APK…") { model.start(analysis: false) }.buttonStyle(.borderedProminent); Spacer(); if model.busy { ProgressView().controlSize(.small) } }.disabled(model.busy || model.input == nil || model.selected.isEmpty)
             if model.total > 0 { ProgressView(value: Double(model.step), total: Double(model.total)); Text("Всего: \(model.total) · Сделано: \(model.step) · Осталось: \(max(0, model.total-model.step))").font(.caption).foregroundStyle(.secondary) }
             Text(model.status).foregroundColor(model.failed ? .red : .primary).textSelection(.enabled).lineLimit(5)
+            if let start = model.startedAt {
+                GroupBox("Выполнение") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        TimelineView(.periodic(from: start, by: 1)) { context in
+                            let end = model.endedAt ?? context.date
+                            let seconds = max(0, Int(end.timeIntervalSince(start)))
+                            let silent = max(0, Int(end.timeIntervalSince(model.lastMessageAt ?? start)))
+                            HStack {
+                                Text("Прошло: \(seconds / 60) мин \(seconds % 60) с").monospacedDigit()
+                                Spacer()
+                                if model.busy { Text("Последнее сообщение: \(silent) с назад").monospacedDigit() }
+                            }.font(.caption).foregroundStyle(.secondary)
+                        }
+                        if !model.activity.isEmpty { Text(model.activity).lineLimit(2).truncationMode(.middle).textSelection(.enabled) }
+                        if let scanned = model.scanned { Text("Проверено файлов: \(scanned) · Совпадений: \(model.matches ?? 0)").font(.caption).monospacedDigit() }
+                        HStack {
+                            Toggle("Журнал", isOn: $showLog)
+                            Spacer()
+                            Button("Сохранить журнал…") { model.exportLog() }.disabled(model.log.isEmpty)
+                        }
+                        if showLog {
+                            ScrollViewReader { proxy in
+                                ScrollView {
+                                    VStack(alignment: .leading) {
+                                        Text(model.log.isEmpty ? "Ожидание вывода инструмента…" : model.log)
+                                            .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Color.clear.frame(height: 1).id("end")
+                                    }
+                                }.frame(height: 100)
+                                    .onChange(of: model.log) { _ in proxy.scrollTo("end", anchor: .bottom) }
+                            }
+                        }
+                    }.padding(4)
+                }
+            }
             GroupBox("Отчёт") {
                 ScrollView { VStack(alignment: .leading, spacing: 6) {
                     if let report = model.report {

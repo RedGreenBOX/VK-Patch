@@ -706,3 +706,23 @@ extension PatchCoreTests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: live.root.path))
     }
 }
+
+extension PatchCoreTests {
+    func testLiveOutputPreservesSplitUTF8AndFinalLine() {
+        var buffer = LiveOutputBuffer()
+        let bytes = Array("Привет\n".utf8)
+        XCTAssertNil(buffer.receive(Data(bytes.prefix(1))))
+        XCTAssertEqual(buffer.receive(Data(bytes.dropFirst(1))), "Привет\n")
+        XCTAssertEqual(buffer.receive(Data("progress\r".utf8)), "progress\n")
+        XCTAssertNil(buffer.receive(Data("last".utf8)))
+        XCTAssertEqual(buffer.receive(Data(), final: true), "last")
+    }
+    func testCommandStreamsAndReturnsFinalOutput() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: log) }
+        var received = ""
+        let result = try Pipeline.command("/bin/sh", ["-c", "printf 'first\\n'; sleep 0.3; printf 'last'"], log: log) { received += $0 }
+        XCTAssertEqual(result, "first\nlast")
+        XCTAssertEqual(received, result)
+    }
+}

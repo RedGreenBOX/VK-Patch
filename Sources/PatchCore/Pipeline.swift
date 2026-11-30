@@ -25,24 +25,62 @@ public struct Tools: Sendable {
     }
 }
 public struct Event: Sendable {
+    public enum Kind: Sendable { case stage, activity, output }
     public let step: Int
     public let total: Int
     public let message: String
+    public let kind: Kind
+    public let scanned: Int?
+    public let matches: Int?
+    public init(step: Int, total: Int, message: String, kind: Kind = .stage, scanned: Int? = nil, matches: Int? = nil) {
+        self.step = step; self.total = total; self.message = message; self.kind = kind
+        self.scanned = scanned; self.matches = matches
+    }
+}
+struct LiveOutputBuffer {
+    private var pending = Data()
+    mutating func receive(_ data: Data, final: Bool = false) -> String? {
+        pending.append(data)
+        let count: Int
+        if final || pending.count > 65_536 { count = pending.count }
+        else if let last = pending.lastIndex(where: { $0 == 10 || $0 == 13 }) {
+            count = pending.distance(from: pending.startIndex, to: last) + 1
+        } else { return nil }
+        guard count > 0 else { return nil }
+        let text = String(decoding: pending.prefix(count), as: UTF8.self)
+        pending.removeFirst(count)
+        return text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    }
 }
 public enum Pipeline {
     public static func cleanupStaleWorkspaces() -> CleanupResult { Workspace.sweep() }
-    static func command(_ path: String, _ args: [String], log: URL, temporaryDirectory: URL? = nil) throws -> String {
+    static func command(_ path: String, _ args: [String], log: URL, temporaryDirectory: URL? = nil, onOutput: (String) -> Void = { _ in }) throws -> String {
         let fm = FileManager.default
         guard !path.isEmpty, path.hasPrefix("/"), fm.isExecutableFile(atPath: path) else { throw PatchError("Не найден исполняемый инструмент: \(path.isEmpty ? "пустой путь" : path)") }
         _ = fm.createFile(atPath: log.path, contents: nil)
         let handle = try FileHandle(forWritingTo: log)
+        defer { try? handle.close() }
+        let reader = try FileHandle(forReadingFrom: log)
+        defer { try? reader.close() }
         let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = args
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = (env["PATH"] ?? "") + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         if let temporaryDirectory { env["TMPDIR"] = temporaryDirectory.path }
         process.environment = env; process.standardOutput = handle; process.standardError = handle; process.standardInput = FileHandle.nullDevice
-        defer { try? handle.close() }
-        try process.run(); process.waitUntilExit(); try handle.synchronize()
+        var buffer = LiveOutputBuffer()
+        func drain() -> Bool {
+            guard let data = try? reader.read(upToCount: 65_536), !data.isEmpty else { return false }
+            if let text = buffer.receive(data), !text.isEmpty { onOutput(text) }
+            return true
+        }
+        try process.run()
+        while process.isRunning {
+            if !drain() { Thread.sleep(forTimeInterval: 0.15) }
+        }
+        process.waitUntilExit()
+        try handle.synchronize()
+        while drain() {}
+        if let text = buffer.receive(Data(), final: true), !text.isEmpty { onOutput(text) }
         let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
         guard process.terminationStatus == 0, process.terminationReason == .exit else { throw PatchError("\(URL(fileURLWithPath: path).lastPathComponent): код \(process.terminationStatus)\n\(text.suffix(5000))") }
         return text
@@ -51,28 +89,48 @@ public enum Pipeline {
         let fm = FileManager.default, analysis = output == nil, total = analysis ? 2 : 7
         guard input.pathExtension.lowercased() == "apk", !selected.isEmpty else { throw PatchError("Выберите APK и хотя бы одну модификацию.") }
         if let output { guard input.resolvingSymlinksInPath().standardizedFileURL != output.resolvingSymlinksInPath().standardizedFileURL, output.pathExtension.lowercased() == "apk", !fm.fileExists(atPath: output.path) else { throw PatchError("Выходной APK должен иметь новое имя и не существовать.") } }
+        var completed = 0
+        func activity(_ message: String, scanned: Int? = nil, matches: Int? = nil) {
+            progress(Event(step: completed, total: total, message: message, kind: .activity, scanned: scanned, matches: matches))
+        }
+        activity("Проверка оставшихся рабочих каталогов…")
         let cleanup = Workspace.sweep()
-        progress(Event(step: 0, total: total, message: "Автоочистка: удалено старых каталогов \(cleanup.removed), ошибок \(cleanup.failed)."))
+        activity("Автоочистка: удалено старых каталогов \(cleanup.removed), ошибок \(cleanup.failed).")
         let workspace = try Workspace()
         let root = workspace.root
         defer {
+            activity("Очистка временных файлов и кэша…")
             let ok = workspace.cleanup()
-            // Cleanup is independent of the operation result.
-            if !ok { progress(Event(step: 0, total: total, message: "Не удалось очистить рабочий каталог; повторная очистка при следующем запуске.")) }
+            activity(ok ? "Временные файлы и кэш удалены." : "Не удалось очистить рабочий каталог; повторная очистка при следующем запуске.")
         }
         let framework = root.appendingPathComponent("framework")
         let temp = root.appendingPathComponent("tmp")
         for dir in [framework, temp] {
             try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         }
-        func run(_ path: String, _ args: [String], _ step: Int) throws -> String { try command(path, args, log: root.appendingPathComponent("step-\(step).log"), temporaryDirectory: temp) }
-        func event(_ step: Int, _ message: String) { progress(Event(step: step, total: total, message: message)) }
+        func run(_ path: String, _ args: [String], _ step: Int) throws -> String {
+            let tool = URL(fileURLWithPath: path).lastPathComponent
+            activity("Запуск: \(tool)")
+            let start = ProcessInfo.processInfo.systemUptime
+            let result = try command(path, args, log: root.appendingPathComponent("step-\(step).log"), temporaryDirectory: temp) { text in
+                progress(Event(step: completed, total: total, message: text, kind: .output))
+            }
+            activity("Завершён: \(tool) · \(Int(ProcessInfo.processInfo.systemUptime - start)) с")
+            return result
+        }
+        func event(_ step: Int, _ message: String) {
+            completed = step
+            progress(Event(step: step, total: total, message: message))
+        }
         let decoded = root.appendingPathComponent("decoded")
         event(0, "Декомпиляция APK…")
         _ = try run(tools.apktool, ["d", "-p", framework.path, "-o", decoded.path, input.path], 1)
         event(1, "Поиск \(selected.count) категорий правил…")
-        let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis)
-        event(2, "Совпадений: \(report.hits.count). Без совпадений: \(report.missing.count).")
+        let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis) { scanned, matches, message in
+            activity(message, scanned: scanned, matches: matches)
+        }
+        event(2, analysis ? "Анализ завершён: \(report.hits.count) совпадений." :
+            report.canApply ? "Пересборка APK · \(report.hits.count) совпадений…" : "Совместимость не подтверждена.")
         guard let output, report.canApply else { return report }
         let unsigned = root.appendingPathComponent("unsigned.apk"), aligned = root.appendingPathComponent("aligned.apk"), signed = root.appendingPathComponent("signed.apk")
         _ = try run(tools.apktool, ["b", "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
@@ -95,6 +153,7 @@ public enum Pipeline {
         _ = try run(tools.apksigner, ["verify", "--verbose", signed.path], 7)
         _ = try run(tools.zipalign, ["-c", "-P", "16", "4", signed.path], 8)
         // Publish only after verification. Move a staged file within the destination directory.
+        activity("Сохранение проверенного APK…")
         let staged = output.deletingLastPathComponent().appendingPathComponent(".vkpatch-" + UUID().uuidString + ".apk")
         defer { try? fm.removeItem(at: staged) }
         try fm.copyItem(at: signed, to: staged); try fm.moveItem(at: staged, to: output)

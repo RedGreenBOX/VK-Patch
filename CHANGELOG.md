@@ -1,3 +1,8 @@
+# 0.16.0 — live execution status
+- Stream command output and scan counters; elapsed/last-message timers and exportable bounded log.
+- Report automatic cleanup in the activity log.
+- Add two regression tests.
+
 # 0.16.0 — automatic cleanup
 - Isolate per-run framework and temporary caches; clean on success/failure, sweep old unlocked private workspaces.
 - Add cleanup regression test.
