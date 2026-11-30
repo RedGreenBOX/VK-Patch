@@ -67,7 +67,34 @@ enum YandexBrowser1928364978Profile {
               action: .guardedNoReport(false, [spotter + "->nativeStart()V"]))
     ]
 
-    static let rules = metricaRules + configRules + pushRules + wakeupRules
+    private static let silentPushRules: [PrivacyProfile.Rule] = [
+        // AliceRemindersRefresher is one of two direct implementations of
+        // the browser silent-push observer in the supplied APK. Do not block
+        // the receiver or the other observer (force_fetch_config).
+        .init(patch: .yandexAliceSilentPush, owner: "Ljb1;",
+              signature: "a(Ljava/lang/String;Ljava/lang/String;)V",
+              action: .guardedNoReport(false, [
+                "Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;",
+                "Landroid/net/Uri;->getQueryParameter(Ljava/lang/String;)Ljava/lang/String;",
+                "Lf9f0;->s(Landroid/content/Context;Ljava/lang/String;)V"]))
+    ]
+
+    private static let appsFlyerOwner = "Lcom/appsflyer/internal/AFa1tSDK;"
+    private static let appsFlyerRules: [PrivacyProfile.Rule] = [
+        // The three-argument overload forwards with a null listener.
+        // Leave the four-argument overload intact; its listener may be
+        // necessary for caller completion. Do not fake the network state.
+        .init(patch: .yandexAppsFlyerEvents, owner: appsFlyerOwner,
+              signature: "logEvent(Landroid/content/Context;Ljava/lang/String;Ljava/util/Map;)V",
+              action: .guardedNoReport(false, [appsFlyerOwner + "->logEvent(Landroid/content/Context;Ljava/lang/String;Ljava/util/Map;Lcom/appsflyer/share/attribution/AppsFlyerRequestListener;)V"])),
+        .init(patch: .yandexAppsFlyerEvents, owner: appsFlyerOwner,
+              signature: "logSession(Landroid/content/Context;)V",
+              action: .guardedNoReport(false, [
+                "Lcom/appsflyer/internal/AFi1zSDK;-><init>()V",
+                "Lcom/appsflyer/internal/AFg1wSDK;->d(Lcom/appsflyer/internal/AFh1eSDK;)V"]))
+    ]
+
+    static let rules = metricaRules + configRules + pushRules + wakeupRules + silentPushRules + appsFlyerRules
 
     static func optOutBody(registers: String, code: [String], locals: Int, target: String) -> [String]? {
         let reg = registers.trimmingCharacters(in: .whitespacesAndNewlines)

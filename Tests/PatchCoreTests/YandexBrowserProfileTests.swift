@@ -5,13 +5,15 @@ final class YandexBrowserProfileTests: XCTestCase {
     func testIsolationAndCatalog() throws {
         let profile = ApplicationProfile.yandexBrowser
         XCTAssertEqual(profile.rawValue, "com.yandex.browser")
-        XCTAssertEqual(Set(profile.patches), [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .manifestPrivacy])
+        XCTAssertEqual(Set(profile.patches), [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .yandexAliceSilentPush, .yandexAppsFlyerEvents, .manifestPrivacy])
         XCTAssertFalse(profile.recommended.contains(.yandexAliceWakeup))
         for other in ApplicationProfile.allCases where other != profile {
             XCTAssertFalse(other.patches.contains(.yandexMetrica))
             XCTAssertFalse(other.patches.contains(.yandexAliceWakeup))
         }
-        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 22)
+        XCTAssertFalse(profile.recommended.contains(.yandexAliceSilentPush))
+        XCTAssertFalse(profile.recommended.contains(.yandexAppsFlyerEvents))
+        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 25)
         try RuleCatalog.validate()
     }
 
@@ -37,6 +39,28 @@ final class YandexBrowserProfileTests: XCTestCase {
         let changed = source.replacingOccurrences(of: "nativeEnable()", with: "nativeOther()")
         XCTAssertEqual(Engine.transformSmali(changed, selected: [.yandexAliceWakeup], file: "fixture", structuralOnly: true).0, changed)
         XCTAssertEqual(Engine.transformSmali(source, selected: [.yandexMetrica], file: "fixture", structuralOnly: true).0, source)
+    }
+
+    func testSilentPushObserverRequiresSchedulingMarker() throws {
+        let source = """
+        .class public Ljb1;
+        .super Ljava/lang/Object;
+        .method public a(Ljava/lang/String;Ljava/lang/String;)V
+            .locals 1
+            invoke-static {p2}, Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
+            move-result-object v0
+            invoke-virtual {v0, p1}, Landroid/net/Uri;->getQueryParameter(Ljava/lang/String;)Ljava/lang/String;
+            move-result-object p2
+            invoke-static {v0, p2}, Lf9f0;->s(Landroid/content/Context;Ljava/lang/String;)V
+            return-void
+        .end method
+        """
+        let (output, hits) = Engine.transformSmali(source, selected: [.yandexAliceSilentPush], file: "fixture", structuralOnly: true)
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertFalse(output.contains("Lf9f0;->s("))
+        let different = source.replacingOccurrences(of: "Lf9f0;->s(", with: "Lf9f0;->other(")
+        XCTAssertEqual(Engine.transformSmali(different, selected: [.yandexAliceSilentPush], file: "fixture", structuralOnly: true).0, different)
+        XCTAssertEqual(Engine.transformSmali(source, selected: [.yandexPushAnalytics], file: "fixture", structuralOnly: true).0, source)
     }
 
     func testMetricaOptOutPreservesDispatch() throws {
