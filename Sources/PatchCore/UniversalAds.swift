@@ -381,6 +381,7 @@ enum UniversalAds {
         // conservative overapproximation. Original Smali references protect
         // methods even when a caller was itself rewritten.
         if !methodCandidates.isEmpty {
+            methodAudit.binaryReview = UniversalTelemetryBinaryReview.scan(root:root,archive:archive,candidates:methodCandidates)
             methodAudit.blocked = methodIndex.blocked || methodIndex.scanned != total ||
                 !UniversalTelemetryMethods.eligibleArchive(archive) || !apply
             let manifestText = String(decoding:manifest,as:UTF8.self)

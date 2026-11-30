@@ -1,3 +1,8 @@
+# 0.99.0
+
+- Add bounded binary method-name review for already inert telemetry methods: ASCII, UTF-16LE and candidate JNI suffixes, with coverage and examples.
+- Preserve strict deletion restrictions; no native, resource or network check modifications. Regression fixtures added, CI deferred.
+
 # 0.98.0
 
 - Review and conditionally remove private static telemetry methods that became inert after selected exact SDK event suppression, only with a complete restricted dependency inventory.

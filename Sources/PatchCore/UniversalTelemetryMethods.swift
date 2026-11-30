@@ -6,11 +6,12 @@ public struct UniversalTelemetryMethodAudit: Codable, Sendable {
     public var removed = 0
     public var blocked = false
     public var examples: [String] = []
+    public var binaryReview: UniversalTelemetryBinaryAudit? = nil
     public var lines: [String] {
         ["Пустые приватные методы телеметрии: кандидатов \(candidates), со ссылками \(referenced), удалено \(removed).",
          blocked ? "Удаление ограничено: неполное покрытие, динамические ссылки или дополнительные файлы APK." :
             "Удаление только после отключения точного события SDK, при отсутствии одноимённых ссылок во всём исходном Smali."] +
-        examples.prefix(24).map { "  " + $0 }
+        examples.prefix(24).map { "  " + $0 } + (binaryReview?.lines ?? [])
     }
 }
 
