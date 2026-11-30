@@ -36,7 +36,7 @@ public enum PrivacyCategory: String, Codable, CaseIterable, Sendable {
 }
 
 public enum PrivacyEvidenceKind: String, Codable, CaseIterable, Sendable {
-    case permission, manifest, sdk, api, literal, heuristic, nativeLiteral, archiveName
+    case permission, manifest, sdk, api, literal, heuristic, nativeLiteral, archiveName, registerFlow
     public var title: String {
         switch self {
         case .permission: return "Разрешение"
@@ -47,6 +47,7 @@ public enum PrivacyEvidenceKind: String, Codable, CaseIterable, Sendable {
         case .heuristic: return "Эвристика имени"
         case .nativeLiteral: return "Строка нативной библиотеки"
         case .archiveName: return "Имя файла APK"
+        case .registerFlow: return "Локальная цепочка регистров"
         }
     }
 }

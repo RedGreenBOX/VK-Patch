@@ -1,3 +1,9 @@
+# 0.68.0
+
+- Add diagnostic register provenance tracking with 16 exact sources, 5 modeled transformations and 10 exact sinks. Track object/wide moves, range invokes and parameter-register aliases; invalidate on unsupported instructions and branches.
+- Emit distinct register-flow evidence with source/sink locations through existing UI and JSON. Add regression tests for obfuscated method names, overwrite, aliases and barriers.
+- No interprocedural/heap/native taint analysis or automatic flow-based patching. Runtime collection not proven.
+
 # 0.67.2
 
 - Fix duplicated empty journal overlay, narrow toolbar layout, text wrapping and native document resizing.

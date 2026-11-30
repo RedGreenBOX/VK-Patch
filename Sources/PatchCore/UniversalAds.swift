@@ -107,6 +107,7 @@ enum UniversalAds {
             return s.hasPrefix(".method") && s.contains(UniversalModificationRules.helperPrefix)
         }
         var methodEvidence = UniversalPrivacy.MethodEvidence()
+        var registerFlow = UniversalRegisterFlow.Method()
         var names = Set<String>(), findings: [UniversalAdReport.Finding] = []
         var patchable = 0, review = 0
         var available: [UniversalModification:Int] = [:]
@@ -125,7 +126,7 @@ enum UniversalAds {
             if line.hasPrefix(".method ") || line.hasPrefix(".method\t") {
                 guard !inMethod else { throw invalid }
                 inMethod = true
-                if privacy != nil { methodEvidence.begin(line, line:i+1) }
+                if privacy != nil { methodEvidence.begin(line, line:i+1); registerFlow.begin(line) }
             }
             if line == ".end method" {
                 guard inMethod else { throw invalid }
@@ -146,13 +147,18 @@ enum UniversalAds {
                   let op = Range(match.range(at: 1), in: line),
                   let regs = Range(match.range(at: 2), in: line),
                   let dest = Range(match.range(at: 3), in: line),
-                  let methodRange = Range(match.range(at: 4), in: line) else { continue }
+                  let methodRange = Range(match.range(at: 4), in: line) else {
+                if inMethod && privacy != nil { registerFlow.other(line) }
+                continue
+            }
             let target = String(line[dest]), opcode = String(line[op]), method = String(line[methodRange]).lowercased()
             if privacy != nil {
                 let vpn = target == "Landroid/net/NetworkCapabilities;->hasTransport(I)Z" && i > 0 &&
                     UniversalPrivacy.nearbyVPNConstant(previous:lines[i-1],registers:String(line[regs]),opcode:opcode)
                 privacy?.record(UniversalPrivacy.callSignals(target,vpnConstant:vpn),file:file,line:i+1,target:target)
                 methodEvidence.observe(target)
+                let chains = registerFlow.invoke(target:target,opcode:opcode,registers:String(line[regs]),line:i+1)
+                if !chains.isEmpty { privacy?.record(chains,file:file,line:i+1,target:target) }
             }
             let knownSDK = sdk(target)
             if let knownSDK { names.insert(knownSDK) }
