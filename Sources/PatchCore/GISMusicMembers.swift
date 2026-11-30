@@ -18,7 +18,7 @@ public struct GISMusicMemberAudit: Codable, Sendable {
             "Звук · объявлено \(declaredFields) полей, \(declaredMethods) методов, из них \(constructors) конструкторов и \(staticInitializers) статических инициализаторов",
             "Приватные поля \(privateFields), обычные приватные методы \(privateMethods); проверено \(scannedClasses) классов",
             "Без прямой ссылки по имени: \(privateFieldsWithoutMemberReference) полей, \(privateMethodsWithoutMemberReference) методов",
-            "В выбранных изолированных группах: \(isolatedFieldCandidates.count) полей и \(isolatedMethodCandidates.count) методов для проверки. Удаление членов не разрешено."
+            "В выбранных изолированных группах: \(isolatedFieldCandidates.count) полей и \(isolatedMethodCandidates.count) методов для проверки. Кандидаты требуют отдельной проверки."
         ]
     }
 }
@@ -81,15 +81,17 @@ enum GISMusicMembers {
     /// Ensure every retained declaration matches the original. Code offsets,
     /// indexes and instruction widths may legitimately change on assembly.
     static func verify(original: GISMusicPruning.Snapshot, actual: GISMusicPruning.Snapshot,
-                       removed: Set<String>, changed: Set<String> = []) throws {
+                       removed: Set<String>, changed: Set<String> = [],
+                       removedFields: Set<String> = [], removedMethods: Set<String> = []) throws {
         func retained(_ key: String) -> Bool {
             guard let arrow = key.range(of: "->") else { return !removed.contains(key) }
             return !removed.contains(String(key[..<arrow.lowerBound]))
         }
-        let fields = original.fields.filter { retained($0.key) }
+        let fields = original.fields.filter { retained($0.key) && !removedFields.contains($0.key) }
         let shapes = original.shapes.filter { retained($0.key) }
-        let methods = original.methods.filter { retained($0.key) }
+        let methods = original.methods.filter { retained($0.key) && !removedMethods.contains($0.key) }
         guard !original.shapes.isEmpty,
+              removedFields.isSubset(of: Set(original.fields.keys)), removedMethods.isSubset(of: Set(original.methods.keys)),
               actual.fields == fields, actual.shapes == shapes,
               Set(actual.methods.keys) == Set(methods.keys),
               changed.isSubset(of: Set(methods.keys)) else { throw invalid }

@@ -132,7 +132,8 @@ enum GISMusicDEX {
                         visitType: ((String) -> Void)? = nil,
                         visitMethod: ((String, GISMusicCompaction.Method) throws -> Void)? = nil,
                         visitField: ((String, GISMusicMembers.Field) throws -> Void)? = nil,
-                        visitShape: ((String, GISMusicMembers.Shape) throws -> Void)? = nil) throws -> GISMusicInventory.Dex {
+                        visitShape: ((String, GISMusicMembers.Shape) throws -> Void)? = nil,
+                        visitMemberID: ((String, Bool) throws -> Void)? = nil) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
             func u32(_ i: Int) -> Int { Int(UInt32(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt32.self))) }
@@ -242,6 +243,22 @@ enum GISMusicDEX {
                 while pos < limit && b[pos] != 0 { pos += 1 }
                 guard pos < limit, pos > start else { throw invalid }
                 return String(decoding: b[start..<pos], as: UTF8.self)
+            }
+            // IDs include both declarations and references in every DEX.
+            // Compare owner/name (overloads conservatively protected).
+            if let visitMemberID {
+                for i in 0..<fieldCount {
+                    let p = fieldOffset + 8*i, owner = u16(p)
+                    if GISMusicGroupPruning.allowed(types[owner]) {
+                        try visitMemberID(types[owner] + "->" + memberName(u32(p+4)), false)
+                    }
+                }
+                for i in 0..<methodCount {
+                    let p = methodOffset + 8*i, owner = u16(p)
+                    if GISMusicGroupPruning.allowed(types[owner]) {
+                        try visitMemberID(types[owner] + "->" + memberName(u32(p+4)), true)
+                    }
+                }
             }
             func declaredMethods(_ owner: Int, at start: Int,
                                  visit: ((String, GISMusicCompaction.Method) throws -> Void)?,

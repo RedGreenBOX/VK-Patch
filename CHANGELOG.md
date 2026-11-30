@@ -1,3 +1,9 @@
+# 0.64.1
+
+- Add a separate experimental private-member pruning mode within selected isolated SDK groups; cap at 64 simple fields/methods, preserve classes, constructors and all nonselected declarations.
+- Protect overloads, annotations, special flags and direct references; verify absent owner/name IDs in all rebuilt/signed DEX files.
+- Add regression tests and diagnostics; no actual APK/runtime verification.
+
 # 0.64.0
 
 - Add a read-only ADB smoke-test snapshot utility and manual original/candidate result comparison for MAX; distinguish incomplete, baseline failure, candidate failure and different environment/build.

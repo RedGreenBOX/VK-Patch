@@ -8,6 +8,7 @@ public struct GISMusicPruningResult: Codable, Sendable {
     public let groups: [[String]]?
     public let compaction: GISMusicCompactionResult?
     public let memberAudit: GISMusicMemberAudit?
+    public let memberRemoval: GISMusicMemberRemoval?
 }
 
 enum GISMusicPruning {
@@ -24,6 +25,8 @@ enum GISMusicPruning {
         var methods: [String: GISMusicCompaction.Method] = [:]
         var fields: [String: GISMusicMembers.Field] = [:]
         var shapes: [String: GISMusicMembers.Shape] = [:]
+        var fieldIDNames = Set<String>()
+        var methodIDNames = Set<String>()
     }
 
     static func snapshot(apk: URL, archive: APKArchive, collectMethods: Bool = false) throws -> Snapshot {
@@ -46,11 +49,16 @@ enum GISMusicPruning {
                 guard result.shapes.updateValue(shape, forKey: key) == nil,
                       result.shapes.count <= 10_000 else { throw invalid }
             } : nil
+            let idVisitor: ((String, Bool) throws -> Void)? = collectMethods ? { key, method in
+                if method { result.methodIDNames.insert(key) }
+                else { result.fieldIDNames.insert(key) }
+                guard result.methodIDNames.count + result.fieldIDNames.count <= 200_000 else { throw invalid }
+            } : nil
             _ = try GISMusicDEX.inspect(data, name: name, visitClass: {
                 if !result.classes.insert($0).inserted { duplicate = true }
             }, visitType: {
                 result.types.insert(String($0.drop(while: { $0 == "[" })))
-            }, visitMethod: visitor, visitField: fieldVisitor, visitShape: shapeVisitor)
+            }, visitMethod: visitor, visitField: fieldVisitor, visitShape: shapeVisitor, visitMemberID: idVisitor)
             guard !duplicate, result.classes.count <= 200_000 else { throw invalid }
         }
         return result
@@ -103,9 +111,10 @@ enum GISMusicPruning {
     }
 
     static func apply(root: URL, original: Snapshot, binary: GISMusicBinaryAudit,
-                      grouped: Bool = false, extraRoots: Set<String> = [], compactOnly: Bool = false,
+                      grouped: Bool = false, extraRoots: Set<String> = [], compactOnly: Bool = false, membersOnly: Bool = false,
                       progress: (Int) -> Void) throws -> GISMusicPruningResult {
-        guard !compactOnly || (grouped && !original.methods.isEmpty) else { throw invalid }
+        guard !compactOnly || (grouped && !original.methods.isEmpty && !membersOnly),
+              !membersOnly || (grouped && !original.shapes.isEmpty) else { throw invalid }
         guard binary.error == nil, binary.nativeScanned == binary.nativeExpected,
               binary.resourceScanned == binary.resourceExpected,
               binary.nativeEvidence.allSatisfy({ $0.jniSymbols.isEmpty }),
@@ -180,6 +189,30 @@ enum GISMusicPruning {
         }
         let memberAudit = original.shapes.isEmpty ? nil : GISMusicMembers.report(original: original,
             references: memberReferences, isolated: Set(removed), scanned: state.seen.count)
+        if membersOnly {
+            guard let audit = memberAudit else { throw invalid }
+            let fields = Set(audit.isolatedFieldCandidates).intersection(GISMusicMemberPruning.eligibleFields(original))
+            let methods = Set(audit.isolatedMethodCandidates).intersection(GISMusicMemberPruning.eligibleMethods(original))
+            var deletedFields: [String] = [], deletedMethods: [String] = []
+            var changedClasses = 0, saved: UInt64 = 0
+            for owner in removed {
+                let budget = GISMusicMemberPruning.maxMembers - deletedFields.count - deletedMethods.count
+                if budget == 0 { break }
+                guard let file = groupFiles[owner] else { throw invalid }
+                let source = try String(contentsOf: file, encoding: .utf8)
+                let (updated, f, m) = try GISMusicMemberPruning.transform(source, owner: owner,
+                    fields: fields, methods: methods, budget: budget)
+                if !f.isEmpty || !m.isEmpty {
+                    guard updated.utf8.count < source.utf8.count else { throw invalid }
+                    try updated.write(to: file, atomically: true, encoding: .utf8)
+                    deletedFields += f; deletedMethods += m; changedClasses += 1
+                    saved += UInt64(source.utf8.count - updated.utf8.count)
+                }
+            }
+            return .init(considered: scope.count, removed: [], retained: scope.sorted(), smaliBytesRemoved: 0,
+                groups: groups, compaction: nil, memberAudit: audit,
+                memberRemoval: .init(fields: deletedFields, methods: deletedMethods, changedClasses: changedClasses, smaliBytesSaved: saved))
+        }
         if compactOnly {
             var changed: [String] = [], classes = 0, bytes: UInt64 = 0
             // Prepare each replacement in the private workspace. A failure
@@ -197,7 +230,7 @@ enum GISMusicPruning {
                 }
             }
             return .init(considered: scope.count, removed: [], retained: scope.sorted(), smaliBytesRemoved: 0,
-                groups: groups, compaction: .init(methods: changed, changedClasses: classes, smaliBytesSaved: bytes), memberAudit: memberAudit)
+                groups: groups, compaction: .init(methods: changed, changedClasses: classes, smaliBytesSaved: bytes), memberAudit: memberAudit, memberRemoval: nil)
         }
         var removedBytes: UInt64 = 0
         // All preflight scans complete before the first deletion. Workspace is
@@ -214,6 +247,6 @@ enum GISMusicPruning {
             removedBytes += UInt64(size)
         }
         return .init(considered: scope.count, removed: removed,
-                     retained: scope.subtracting(removed).sorted(), smaliBytesRemoved: removedBytes, groups: groups, compaction: nil, memberAudit: memberAudit)
+                     retained: scope.subtracting(removed).sorted(), smaliBytesRemoved: removedBytes, groups: groups, compaction: nil, memberAudit: memberAudit, memberRemoval: nil)
     }
 }
