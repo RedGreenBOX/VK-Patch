@@ -51,6 +51,8 @@ final class UniversalNativeELFTests: XCTestCase {
         XCTAssertEqual(report.jniExamples,["Java_a_b"])
         XCTAssertTrue(report.xrefScanned)
         XCTAssertEqual(report.xrefCandidates,1)
+        XCTAssertEqual(report.xrefFeatures?.first?.key,"AudioRecord")
+        XCTAssertEqual(report.xrefFeatures?.first?.references.first?.adrpOffset,0x210)
     }
     func testMalformedSectionsAndSymbolOffsets() throws {
         var data = fixture()

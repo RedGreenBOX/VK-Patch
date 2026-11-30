@@ -16,6 +16,7 @@ public struct UniversalNativeAudit: Codable, Sendable {
         public let jniExamples: [String]
         public let imports: [Import]
         public let xrefCandidates: Int
+        public let xrefFeatures: [GISNativeAudit.Feature]?
         public let xrefScanned: Bool
         public let xrefTruncated: Bool
         public let error: String?
@@ -32,6 +33,9 @@ public struct UniversalNativeAudit: Codable, Sendable {
             if let error = item.error { result.append(item.path + ": " + error); continue }
             result.append(item.path + ": dynsym \(item.dynamicSymbols), JNI \(item.jniExports), профильные импорты \(item.imports.count), ссылки \(item.xrefScanned ? String(item.xrefCandidates) : "не проверены")" + (item.xrefTruncated ? " (лимит)" : ""))
             for name in item.jniExamples.prefix(8) { result.append("  JNI: " + name) }
+            for feature in item.xrefFeatures ?? [] {
+                result.append("  " + feature.key + ": " + String(feature.references.count) + " кандидатов ADRP/ADD" + (feature.truncated ? " (лимит)" : ""))
+            }
         }
         for path in skipped.prefix(32) { result.append("  ELF пропущен: " + path) }
         return result
@@ -51,18 +55,18 @@ enum UniversalNativeELF {
     static let functions: [String:PrivacyCategory] = [
         "AAudio_createStreamBuilder":.microphone, "AAudioStreamBuilder_setDirection":.microphone,
         "AAudioStream_read":.microphone, "AAudioStream_requestStart":.microphone,
-        "slCreateEngine":.microphone, "SL_IID_RECORD":.microphone,
+        "SL_IID_RECORD":.microphone,
         "ACameraManager_openCamera":.camera, "ACameraManager_getCameraIdList":.camera,
         "ASensorManager_getSensorList":.sensors, "ASensorManager_getDefaultSensor":.sensors,
         "ASensorEventQueue_enableSensor":.sensors, "ASensorEventQueue_getEvents":.sensors,
-        "AInputQueue_getEvent":.statistics, "__system_property_get":.identifiers,
+        "__system_property_get":.identifiers,
         "__system_property_read_callback":.identifiers, "getifaddrs":.vpn, "if_nametoindex":.vpn,
         "if_indextoname":.vpn, "getnameinfo":.networkTransfer, "getaddrinfo":.networkTransfer,
         "connect":.networkTransfer, "send":.networkTransfer, "sendto":.networkTransfer,
         "sendmsg":.networkTransfer, "SSL_write":.networkTransfer, "SSL_write_ex":.networkTransfer,
         "curl_easy_perform":.networkTransfer, "curl_multi_perform":.networkTransfer,
         "AAssetManager_open":.filesMedia, "opendir":.filesMedia, "readdir":.filesMedia,
-        "open":.filesMedia, "openat":.filesMedia, "dlopen":.telemetry, "dlsym":.telemetry
+        "open":.filesMedia, "openat":.filesMedia
     ]
     private struct Section {
         let type: UInt32
@@ -178,20 +182,22 @@ enum UniversalNativeELF {
             return (n,allImports,jniCount,jniExamples,result)
         }
         var references = 0, scanned = false, truncated = false
+        var xrefFeatures: [GISNativeAudit.Feature]?
         if scanXrefs, data.count <= maxXrefBytes, !xrefKeys.isEmpty,
            GISNativeScanner.sectionRanges(data,loads:loads) != nil {
             let features = try GISNativeScanner.scan(data,keys:xrefKeys)
             references = features.reduce(0) { $0+$1.references.count }
             truncated = features.contains { $0.truncated }
+            xrefFeatures = features.filter { !$0.references.isEmpty || $0.truncated }
             scanned = true
         }
         return .init(path:path,dynamicSymbols:parsed.0,importedFunctions:parsed.1,jniExports:parsed.2,
-            jniExamples:parsed.3,imports:parsed.4,xrefCandidates:references,xrefScanned:scanned,
+            jniExamples:parsed.3,imports:parsed.4,xrefCandidates:references,xrefFeatures:xrefFeatures,xrefScanned:scanned,
             xrefTruncated:truncated,error:nil)
     }
 
     static func failure(_ path: String,_ error: Error) -> UniversalNativeAudit.Library {
         .init(path:path,dynamicSymbols:0,importedFunctions:0,jniExports:0,jniExamples:[],imports:[],
-              xrefCandidates:0,xrefScanned:false,xrefTruncated:false,error:error.localizedDescription)
+              xrefCandidates:0,xrefFeatures:nil,xrefScanned:false,xrefTruncated:false,error:error.localizedDescription)
     }
 }

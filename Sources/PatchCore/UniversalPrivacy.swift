@@ -36,7 +36,7 @@ public enum PrivacyCategory: String, Codable, CaseIterable, Sendable {
 }
 
 public enum PrivacyEvidenceKind: String, Codable, CaseIterable, Sendable {
-    case permission, manifest, sdk, api, literal, heuristic, nativeLiteral, archiveName, registerFlow, interproceduralFlow, controlFlow, storageFlow, nativeImport, nativeRelocation
+    case permission, manifest, sdk, api, literal, heuristic, nativeLiteral, archiveName, registerFlow, interproceduralFlow, controlFlow, storageFlow, nativeImport, nativeRelocation, nativeReference
     public var title: String {
         switch self {
         case .permission: return "Разрешение"
@@ -53,6 +53,7 @@ public enum PrivacyEvidenceKind: String, Codable, CaseIterable, Sendable {
         case .storageFlow: return "Локальная цепочка через хранилище"
         case .nativeImport: return "Импорт ELF"
         case .nativeRelocation: return "Динамическая релокация ELF"
+        case .nativeReference: return "Кандидат адресной ссылки ARM64"
         }
     }
 }
@@ -524,6 +525,15 @@ enum UniversalPrivacy {
                         do {
                             let item = try UniversalNativeELF.inspect(data,path:path,xrefKeys:markers.map { $0.0 },scanXrefs:xrefs)
                             elf.libraries.append(item)
+                            for feature in item.xrefFeatures ?? [] {
+                                guard let category = markers.first(where: { $0.0 == feature.key })?.1 else { continue }
+                                for reference in feature.references {
+                                    let offsets = "ADRP file+0x" + String(reference.adrpOffset,radix:16) + ", ADD file+0x" + String(reference.addOffset,radix:16)
+                                    record([.init(category:category,kind:.nativeReference,
+                                        explanation:offsets + ". Кандидат по шаблону инструкций; промежуточные изменения регистров и исполнение не доказаны.")],
+                                        file:path,line:0,target:feature.key)
+                                }
+                            }
                             for imp in item.imports {
                                 record([.init(category:imp.category,kind:.nativeImport,
                                     explanation:"Динамический символ ELF; назначение и фактический вызов не установлены.")],
