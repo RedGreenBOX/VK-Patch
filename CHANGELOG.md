@@ -1,3 +1,7 @@
+# 0.16.0
+- Stage aapt2 in a private writable temporary directory for APK rebuilds, preserving the signed bundle.
+- Extend smoke test with staging and original binary integrity checks.
+
 # 0.15.0
 - Index selected patch targets once per scan; skip unrelated classes and methods before body parsing.
 - Reuse strict transformation when no heuristic hits exist; preserve original text for untouched files.
