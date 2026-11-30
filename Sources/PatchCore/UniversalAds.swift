@@ -108,6 +108,7 @@ enum UniversalAds {
             let s = line.trimmingCharacters(in: .whitespacesAndNewlines)
             return s.hasPrefix(".method") && s.contains(UniversalModificationRules.helperPrefix)
         }
+        let networkSites = UniversalNetworkTelemetrySites.collect(source)
         var methodEvidence = UniversalPrivacy.MethodEvidence()
         var registerFlow = UniversalRegisterFlow.Method()
         var names = Set<String>(), findings: [UniversalAdReport.Finding] = []
@@ -167,7 +168,12 @@ enum UniversalAds {
             let knownSDK = sdk(target)
             if let knownSDK { names.insert(knownSDK) }
             guard owner != nil, !sdkInternal else { continue }
-            let rule = UniversalModificationRules.rule(target)
+            var rule = UniversalModificationRules.rule(target)
+            if let original = rule, original.forcedBoolean == nil,
+               networkSites.contains(i+1), target.hasSuffix(")V"),
+               [.analytics,.attribution,.crashes,.telemetry].contains(original.category) {
+                rule = .init(category:.networkTelemetry,sdk:original.sdk,opcode:original.opcode,registers:original.registers)
+            }
             let helper = rule.flatMap { UniversalModificationRules.helper(target, rule:$0) }
             let recognized = rule.map {
                 validRegisters(String(line[regs]), opcode: opcode, expected: $0.registers, baseOpcode: $0.opcode) &&

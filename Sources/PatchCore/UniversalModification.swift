@@ -1,7 +1,7 @@
 import Foundation
 
 public enum UniversalModification: String, Codable, CaseIterable, Sendable {
-    case banners, analytics, attribution, crashes, telemetry, locationSharing, sdkLocation, sdkCollection, sdkIdentifiers, sdkNetworkData, sdkStartupCollection
+    case banners, analytics, attribution, crashes, telemetry, locationSharing, sdkLocation, sdkCollection, sdkIdentifiers, sdkNetworkData, networkTelemetry, sdkStartupCollection
     public var title: String {
         switch self {
         case .banners: return "Загрузка баннеров"
@@ -14,6 +14,7 @@ public enum UniversalModification: String, Codable, CaseIterable, Sendable {
         case .sdkCollection: return "Автоматический сбор и отправка аналитики"
         case .sdkIdentifiers: return "Сбор рекламных и аппаратных идентификаторов SDK"
         case .sdkNetworkData: return "Сбор данных оператора связи SDK"
+        case .networkTelemetry: return "Передача сетевых параметров в SDK телеметрии"
         case .sdkStartupCollection: return "Сбор Firebase при запуске (манифест)"
         }
     }
@@ -29,6 +30,7 @@ public enum UniversalModification: String, Codable, CaseIterable, Sendable {
         case .sdkCollection: return "Firebase Analytics/Performance и AppMetrica: существующие переключатели сбора/отправки переводятся в false. Без найденного вызова изменения не выполняются."
         case .sdkIdentifiers: return "AppsFlyer: штатные переключатели Android ID, IMEI, OAID и рекламных ID. Не подменяет системные значения."
         case .sdkNetworkData: return "AppsFlyer: штатное отключение сбора имени мобильного и SIM-оператора."
+        case .networkTelemetry: return "Отдельные известные события SDK с локально прослеженным сетевым аргументом. Эти вызовы учитываются отдельно от общих категорий аналитики и диагностики. Не меняет сетевые проверки, маршрутизацию или авторизацию."
         case .sdkStartupCollection: return "Штатные флаги Firebase Analytics, Performance и Crashlytics при наличии классов SDK. Провайдеры, разрешения и общая инициализация остаются."
         }
     }
@@ -44,6 +46,7 @@ public enum UniversalModification: String, Codable, CaseIterable, Sendable {
         case .sdkCollection: return .analytics
         case .sdkIdentifiers: return .identifiers
         case .sdkNetworkData: return .telemetry
+        case .networkTelemetry: return .telemetry
         case .sdkStartupCollection: return .analytics
         }
     }

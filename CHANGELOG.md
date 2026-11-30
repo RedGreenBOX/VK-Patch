@@ -1,3 +1,8 @@
+# 0.94.0
+
+- Add an optional, disjoint network telemetry modification category for existing exact void SDK calls with a locally traced network argument.
+- Preserve ordinary requests, network detection logic and SDK internals; reject branching/exception methods for contextual classification, keep verification barrier semantics. Add regression fixtures. CI deferred.
+
 # 0.93.0
 
 - Extend preset MAX rebuild and independent max-verify to bounded whole-DEX class, field and method declaration preservation, including class flags, superclass, ordered interfaces, static flags and unexpected void stubs.
