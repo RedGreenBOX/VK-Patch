@@ -1,3 +1,9 @@
+# 0.55.1
+
+- Restore a persistent two-pane workspace after file selection, with a reduced-motion-aware welcome transition, stable summary/footer geometry, and a mounted journal with an idle overlay.
+- Keep manual journal expansion and the existing glass styling; do not switch layouts when processing starts or ends.
+- Clarify catalog vs dynamically discovered rule counts in the log; document a successful user-supplied 2GIS APK build without claiming Android runtime validation.
+
 # 0.55.0
 
 - Add MAX (ru.oneme.app) profile and structural privacy controls verified against supplied 6936 DEX/manifest and compared with older WhiteMAX 6856.

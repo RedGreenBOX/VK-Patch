@@ -275,7 +275,7 @@ public enum Pipeline {
                 approvedSHA: dynamicNativeSHA, temporary: root.appendingPathComponent("native-expected.so"))
             activity("2ГИС: рассчитан экспериментальный план. Совпадение сигнатур не подтверждает работу Android.")
         }
-        event(1, "Поиск в Smali: \(selected.count) категорий · \(RuleCatalog.entries.filter { selected.contains($0.patch) }.count) правил…")
+        event(1, "Поиск в Smali: \(selected.count) категорий · \(RuleCatalog.entries.filter { selected.contains($0.patch) }.count) правил каталога; динамические точки подсчитываются при сканировании…")
         var report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources, allowSplitBase: allowSplitBase) { scanned, matches, message in
             activity(message, scanned: scanned, matches: matches)
         }

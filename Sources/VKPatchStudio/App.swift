@@ -294,55 +294,122 @@ struct ContentView: View {
     @State private var focusJournal = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var ready: Bool { model.profile != nil && !model.selected.isEmpty && !model.busy && !model.checkingTools }
-    private var showJournal: Bool { model.startedAt != nil && !model.operationJournal.lines.isEmpty }
+    private var hasInput: Bool { model.input != nil }
+    private var workspaceAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.26) }
 
     var body: some View {
         VStack(spacing: 0) {
             header.padding(.horizontal, 16).padding(.vertical, 9)
             Divider()
-            if showJournal {
-                GeometryReader { geometry in
-                    VStack(spacing: 10) {
-                        if focusJournal { contextBar } else { source }
-                        if let report = model.report, !model.busy { result(report) }
-                        HStack(alignment: .top, spacing: 12) {
-                            if !focusJournal, model.profile != nil {
-                                ScrollView { presets }
-                                    .frame(width: geometry.size.width < 850 ? 218 : 256)
-                                    .accessibilityLabel("Модификации")
-                            }
-                            journal.layoutPriority(1)
-                        }
-                        .frame(maxHeight: .infinity)
-                    }.padding(12)
+            // The window, header and footer never change identity. After
+            // selection the workspace stays mounted through every log event.
+            ZStack {
+                if hasInput {
+                    workspace
+                        .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 8)))
+                } else {
+                    welcome
+                        .transition(reduceMotion ? .identity : .opacity)
                 }
-            } else if model.input == nil {
-                VStack(spacing: 18) {
-                    source
-                }
-                .frame(maxWidth: 520)
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        source
-                        if model.profile != nil { presets }
-                    }.frame(maxWidth: 580)
-                    .padding(24)
-                    .frame(maxWidth: .infinity)
-                }
-                .frame(maxHeight: .infinity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .animation(workspaceAnimation, value: hasInput)
             Divider()
             footer.fixedSize(horizontal: false, vertical: true)
         }
         .background { StudioBackdrop() }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: focusJournal)
         .onChange(of: model.input) { _ in focusJournal = false }
         .sheet(isPresented: $showTools) { StudioSettingsView(model: model, isSheet: true) }
         .sheet(isPresented: $showPatches) { patchesSheet }
         .sheet(isPresented: $showReport) { reportSheet }
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 18) {
+            sourceCard(isWelcome: true)
+            HStack(spacing: 18) {
+                Label("Локальная обработка", systemImage: "lock.shield")
+                Label("Проверка целостности", systemImage: "checkmark.seal")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: 520)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var workspace: some View {
+        GeometryReader { geometry in
+            VStack(spacing: 10) {
+                ZStack {
+                    if focusJournal {
+                        contextBar.transition(.opacity)
+                    } else {
+                        sourceCard(isWelcome: false).transition(.opacity)
+                    }
+                }
+                .frame(height: 68)
+                .animation(workspaceAnimation, value: focusJournal)
+
+                // Reserve the same row for idle, running and completed states.
+                // The journal never jumps down when the report becomes ready.
+                workspaceSummary
+                    .frame(height: 80)
+
+                HStack(alignment: .top, spacing: focusJournal ? 0 : 12) {
+                    if !focusJournal {
+                        ScrollView {
+                            if model.profile != nil {
+                                presets
+                            } else {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("Модификации").font(.headline)
+                                    if model.busy { ProgressView().controlSize(.small) }
+                                    Text(model.failed ? "Откройте поддерживаемый APK или APKS." : "Распознаём приложение и доступные правила.")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12).modifier(GlassPanel())
+                            }
+                        }
+                        .frame(width: min(310, max(240, geometry.size.width * 0.31)))
+                        .accessibilityLabel("Модификации")
+                        .transition(.opacity)
+                    }
+                    journal.layoutPriority(1)
+                }
+                .frame(maxHeight: .infinity)
+                .animation(workspaceAnimation, value: focusJournal)
+            }
+            .padding(12)
+        }
+    }
+
+    private var workspaceSummary: some View {
+        ZStack {
+            if let report = model.report, !model.busy {
+                result(report)
+            } else {
+                HStack(spacing: 12) {
+                    StudioGlyph(symbol: model.failed ? "exclamationmark.triangle.fill" : model.busy ? "gearshape.2" : "checkmark.shield",
+                                color: model.failed ? .orange : StudioPalette.blue, size: 31)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(model.failed ? "Требуется внимание" : model.startedAt != nil && model.busy ? "Выполняется обработка" : model.profile != nil ? "Готово к обработке" : "Подготовка APK")
+                            .font(.subheadline.weight(.semibold))
+                        Text(model.status)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.tail).help(model.status)
+                    }
+                    Spacer(minLength: 4)
+                    if model.busy { ProgressView().controlSize(.small) }
+                }
+                .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .modifier(GlassPanel())
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var contextBar: some View {
@@ -366,7 +433,7 @@ struct ContentView: View {
             }
             Spacer()
             LiveIndicator(active: model.busy)
-            if showJournal {
+            if hasInput {
                 Button { focusJournal.toggle() } label: {
                     Label(focusJournal ? "Показать панель" : "Развернуть журнал",
                           systemImage: focusJournal ? "sidebar.left" : "arrow.up.left.and.arrow.down.right")
@@ -397,9 +464,9 @@ struct ContentView: View {
         }
     }
 
-    private var source: some View {
+    private func sourceCard(isWelcome: Bool) -> some View {
         Group {
-            if model.input == nil {
+            if isWelcome {
                 VStack(spacing: 12) {
                     StudioGlyph(symbol: "doc.zipper", size: 60)
                     Text("Выберите или перетащите APK или APKS").font(.title2.weight(.semibold))
@@ -553,8 +620,22 @@ struct ContentView: View {
                     Text("Время").font(.caption2).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            StudioJournalView(lines: model.operationJournal.lines, active: model.busy && model.startedAt != nil && model.endedAt == nil, follow: $model.preferences.followJournal,
-                              animate: model.preferences.animateJournal, showTimestamps: model.preferences.journalTimestamps)
+            ZStack {
+                // Keep the native log view mounted; the placeholder is only
+                // an overlay, not a second journal with reset scroll state.
+                StudioJournalView(lines: model.operationJournal.lines, active: model.busy && model.startedAt != nil && model.endedAt == nil, follow: $model.preferences.followJournal,
+                                  animate: model.preferences.animateJournal, showTimestamps: model.preferences.journalTimestamps)
+                if model.operationJournal.lines.isEmpty {
+                    VStack(spacing: 9) {
+                        Image(systemName: "text.alignleft").font(.system(size: 28, weight: .light))
+                            .foregroundStyle(StudioPalette.blue)
+                        Text("Журнал готов").font(.subheadline.weight(.semibold))
+                        Text("Здесь появятся этапы анализа и сборки APK.")
+                            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                    .padding(16).allowsHitTesting(false)
+                }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
             .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.secondary.opacity(0.14)))
@@ -574,14 +655,14 @@ struct ContentView: View {
             StudioGlyph(symbol: model.output == nil ? "doc.text.magnifyingglass" : "checkmark.circle.fill",
                         color: model.output == nil ? StudioPalette.blue : .green, size: 31)
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.output == nil ? "Итог анализа" : "APK готов").font(.subheadline.weight(.semibold))
+                Text(model.output == nil ? "Итог анализа" : "APK готов").font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text(report.analysisSummary)
-                    .font(.caption).monospacedDigit()
+                    .font(.caption).monospacedDigit().lineLimit(1).help(report.analysisSummary)
                 Text("Файлов: \(report.scannedFiles) · Пропущено: \(report.skippedFiles) · Кандидатов: \(report.candidates.count)")
-                    .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                    .font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 if let audit = report.gisNativeAudit {
                     Text(audit.error == nil ? "ARM64: \(audit.found)/\(audit.features.count) ключей · \(audit.referenced) со ссылками" : "ARM64: диагностика не завершена")
-                        .font(.caption2).foregroundStyle(.secondary)
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
@@ -592,7 +673,7 @@ struct ContentView: View {
                 Button("Только совместимые") { model.start(analysis: false, compatibleOnly: true) }.disabled(!ready)
             }
             Button("Подробности") { showReport = true }
-        }.padding(10).modifier(GlassPanel())
+        }.padding(10).frame(maxWidth: .infinity, maxHeight: .infinity).modifier(GlassPanel())
     }
 
     private var progressColor: Color {
@@ -609,10 +690,8 @@ struct ContentView: View {
                     Text(model.status).font(.subheadline.weight(.medium))
                         .foregroundStyle(model.failed ? Color.red : Color.primary)
                         .lineLimit(1).truncationMode(.tail).textSelection(.enabled).help(model.status)
-                    if model.total == 0 && !model.busy {
-                        Text(model.preferences.destination == .besideSource ? "Готовый APK сохраняется рядом с исходным, без перезаписи." : "Перед сборкой будет предложено выбрать место сохранения.")
-                            .font(.caption2).foregroundStyle(.secondary)
-                    }
+                    Text(model.preferences.destination == .besideSource ? "Сохранение рядом с исходным, без перезаписи." : "Перед сборкой можно выбрать место сохранения.")
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 Button { model.start(analysis: true) } label: {
@@ -628,29 +707,29 @@ struct ContentView: View {
                     model.start(analysis: false, compatibleOnly: true)
                 } label: {
                     Label(model.busy ? "Обработка…" : "Модифицировать APK", systemImage: "wand.and.stars")
+                        .frame(width: 165)
                         .padding(.horizontal, 7).padding(.vertical, 4)
                 }.buttonStyle(StudioPrimaryStyle()).disabled(!ready)
             }
-            if model.total > 0 {
-                let done = min(max(model.step, 0), model.total)
-                HStack {
-                    Text("Выполнено \(done) из \(model.total)").font(.caption.weight(.semibold))
-                    Text("·  Осталось \(model.total - done)").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(done * 100 / model.total)%").font(.subheadline.weight(.semibold)).foregroundStyle(progressColor)
-                }.monospacedDigit()
-                StageTrack(done: done, total: model.total, active: model.busy, tint: progressColor)
-                HStack(spacing: 8) {
-                    if model.busy && done < model.total { Text("Этап \(done + 1) из \(model.total)") }
-                    Text(model.activity.isEmpty ? model.status : model.activity).lineLimit(1).truncationMode(.middle)
-                        .help(model.activity.isEmpty ? model.status : model.activity)
-                    Spacer(minLength: 0)
-                }.font(.caption2).foregroundStyle(.secondary).monospacedDigit()
-            } else if model.busy {
-                ProgressView().progressViewStyle(.linear)
-            } else {
-                StageTrack(done: 0, total: 8, active: false, tint: .secondary)
-            }
+            // Identical progress layout in all phases, including idle.
+            let done = min(max(model.step, 0), model.total)
+            let total = model.total
+            HStack {
+                Text(total > 0 ? "Выполнено \(done) из \(total)" : "Ожидание запуска").font(.caption.weight(.semibold))
+                if total > 0 {
+                    Text("·  Осталось \(total - done)").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(total > 0 ? "\(done * 100 / total)%" : "—")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(total > 0 ? progressColor : Color.secondary)
+            }.monospacedDigit().frame(height: 17)
+            StageTrack(done: done, total: total > 0 ? total : 8, active: model.busy && total > 0, tint: total > 0 ? progressColor : .secondary)
+            HStack(spacing: 8) {
+                if model.busy && done < total { Text("Этап \(done + 1) из \(total)") }
+                Text(model.activity.isEmpty ? model.status : model.activity).lineLimit(1).truncationMode(.middle)
+                    .help(model.activity.isEmpty ? model.status : model.activity)
+                Spacer(minLength: 0)
+            }.font(.caption2).foregroundStyle(.secondary).monospacedDigit().frame(height: 14)
         }.padding(.horizontal, 16).padding(.vertical, 9)
             .background(.regularMaterial)
     }
