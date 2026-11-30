@@ -1,3 +1,9 @@
+# 0.69.2
+
+- Replace the header app glyph with a typographic VK Patch Studio wordmark.
+- Unify source, status, modifications and journal in one borderless frosted SwiftUI surface; flatten preset rows and remove redundant progress/status frames.
+- Add static blurred ambient light, native ultra-thin material and subtle dividers, with Reduce Transparency support and existing reduced-motion transitions.
+
 # 0.69.1
 
 - Add a native Swift ADB smoke-test implementation and separate SwiftUI Android diagnostics sheet, with device selection, observation duration, progress and redacted JSON export.

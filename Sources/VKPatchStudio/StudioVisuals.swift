@@ -9,21 +9,91 @@ enum StudioPalette {
     static let gradient = LinearGradient(colors: [blue, violet], startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
-/// Static ambient light; no continuously animated whole-window blur.
+/// Static ambient blur. Never blur text or animate the full backdrop.
 struct StudioBackdrop: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var opaque
     var body: some View {
         ZStack {
             Color(nsColor: .windowBackgroundColor)
-            Circle()
-                .fill(StudioPalette.blue.opacity(scheme == .dark ? 0.24 : 0.17))
-                .frame(width: 440, height: 440).blur(radius: 100)
-                .offset(x: -270, y: -250)
-            Circle()
-                .fill(StudioPalette.violet.opacity(scheme == .dark ? 0.18 : 0.13))
-                .frame(width: 360, height: 360).blur(radius: 100)
-                .offset(x: 290, y: 170)
+            if !opaque {
+                GeometryReader { geo in
+                    let w = geo.size.width, h = geo.size.height
+                    ZStack {
+                        Ellipse()
+                            .fill(StudioPalette.blue.opacity(scheme == .dark ? 0.34 : 0.23))
+                            .frame(width: w * 0.72, height: h * 0.88)
+                            .blur(radius: 110)
+                            .position(x: w * 0.12, y: h * 0.12)
+                        Ellipse()
+                            .fill(StudioPalette.violet.opacity(scheme == .dark ? 0.25 : 0.17))
+                            .frame(width: w * 0.76, height: h * 0.82)
+                            .blur(radius: 120)
+                            .position(x: w * 0.88, y: h * 0.75)
+                        Ellipse()
+                            .fill(StudioPalette.cyan.opacity(scheme == .dark ? 0.12 : 0.10))
+                            .frame(width: w * 0.45, height: h * 0.55)
+                            .blur(radius: 100)
+                            .position(x: w * 0.80, y: h * 0.08)
+                    }
+                }
+            }
         }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// Typographic brand, no separate app glyph or pill in the header.
+struct StudioWordmark: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text("VK")
+                .font(.system(size: 25, weight: .black))
+                .tracking(-1.6)
+                .foregroundStyle(LinearGradient(
+                    colors: scheme == .dark ? [Color(red: 0.51, green: 0.75, blue: 1), Color(red: 0.68, green: 0.62, blue: 1)] : [StudioPalette.blue, StudioPalette.violet],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+            Text("Patch")
+                .font(.system(size: 25, weight: .semibold))
+                .tracking(-1.2)
+                .foregroundStyle(.primary)
+            Text("STUDIO")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .tracking(2.1)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 3)
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("VK Patch Studio")
+    }
+}
+
+/// One borderless frosted surface for source, status, patches and journal.
+struct StudioWorkspaceSurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        content
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+                if opaque { shape.fill(Color(nsColor: .controlBackgroundColor)) }
+                else { shape.fill(.ultraThinMaterial) }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .shadow(color: .black.opacity(scheme == .dark ? 0.18 : 0.07), radius: 16, y: 5)
+    }
+}
+
+/// Quiet internal hierarchy without card outlines.
+struct StudioSeparator: View {
+    var vertical = false
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.09))
+            .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
+            .accessibilityHidden(true)
     }
 }
 
@@ -123,8 +193,7 @@ struct LiveIndicator: View {
             Circle().fill(active ? Color.green : Color.secondary.opacity(0.55)).frame(width: 7, height: 7)
             Text(active ? "В работе" : "Ожидание").font(.caption2.weight(.medium))
         }.foregroundStyle(.secondary)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(.thinMaterial, in: Capsule())
+            .padding(.horizontal, 4).padding(.vertical, 4)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: active)
     }
 }

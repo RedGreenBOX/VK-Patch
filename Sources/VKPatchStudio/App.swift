@@ -324,6 +324,7 @@ struct ContentView: View {
     @State private var dropTarget = false
     @State private var focusJournal = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var ready: Bool { !model.busy && !model.checkingTools && (model.universalAdMode ? model.canUseUniversalAds : model.profile != nil && !model.selected.isEmpty) }
     private var readyToModify: Bool { ready && (!model.universalAdMode || model.approvedAdSHA != nil) }
     private var hasInput: Bool { model.input != nil }
@@ -333,8 +334,7 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header.padding(.horizontal, 16).padding(.vertical, 9)
-            Divider()
+            header.padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 10)
             // The window, header and footer never change identity. After
             // selection the workspace stays mounted through every log event.
             ZStack {
@@ -355,7 +355,8 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
             .animation(workspaceAnimation, value: hasInput)
-            Divider()
+            StudioSeparator()
+                .padding(.horizontal, 22)
             footer.fixedSize(horizontal: false, vertical: true)
         }
         .background { StudioBackdrop() }
@@ -382,7 +383,7 @@ struct ContentView: View {
 
     private var workspace: some View {
         GeometryReader { geometry in
-            VStack(spacing: 10) {
+            VStack(spacing: 0) {
                 ZStack {
                     if focusJournal {
                         contextBar.transition(.opacity)
@@ -390,15 +391,21 @@ struct ContentView: View {
                         sourceCard(isWelcome: false).transition(.opacity)
                     }
                 }
-                .frame(height: 68)
+                .frame(height: 62)
+                .padding(.horizontal, 6)
                 .animation(workspaceAnimation, value: focusJournal)
+                StudioSeparator()
+                    .padding(.horizontal, 16)
 
                 // Reserve the same row for idle, running and completed states.
                 // The journal never jumps down when the report becomes ready.
                 workspaceSummary
-                    .frame(height: 80)
+                    .frame(height: 78)
+                    .padding(.horizontal, 6)
+                StudioSeparator()
+                    .padding(.horizontal, 16)
 
-                HStack(alignment: .top, spacing: focusJournal ? 0 : 12) {
+                HStack(alignment: .top, spacing: 0) {
                     if !focusJournal {
                         ScrollView {
                             ZStack(alignment: .top) {
@@ -415,22 +422,27 @@ struct ContentView: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(12).modifier(GlassPanel())
+                                .padding(12)
                                 .transition(.opacity)
                             }
                             }
                             .animation(workspaceAnimation, value: panelState)
                         }
-                        .frame(width: min(310, max(240, geometry.size.width * 0.31)))
+                        .frame(width: min(310, max(240, (geometry.size.width - 32) * 0.32)))
                         .accessibilityLabel("Модификации")
                         .transition(.opacity)
+                        StudioSeparator(vertical: true)
+                            .padding(.vertical, 14)
+                            .transition(.opacity)
                     }
                     journal.layoutPriority(1)
                 }
                 .frame(maxHeight: .infinity)
                 .animation(workspaceAnimation, value: focusJournal)
             }
-            .padding(12)
+            .modifier(StudioWorkspaceSurface())
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
         }
     }
 
@@ -440,8 +452,11 @@ struct ContentView: View {
                 result(report).transition(.opacity)
             } else {
                 HStack(spacing: 12) {
-                    StudioGlyph(symbol: model.failed ? "exclamationmark.triangle.fill" : model.busy ? "gearshape.2" : "checkmark.shield",
-                                color: model.failed ? .orange : StudioPalette.blue, size: 31)
+                    Image(systemName: model.failed ? "exclamationmark.triangle.fill" : model.busy ? "gearshape.2" : "checkmark.shield")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(model.failed ? Color.orange : StudioPalette.blue)
+                        .frame(width: 30)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 5) {
                         Text(model.failed ? "Требуется внимание" : model.startedAt != nil && model.busy ? "Выполняется обработка" : model.profile != nil ? "Готово к обработке" : "Подготовка APK")
                             .font(.subheadline.weight(.semibold))
@@ -453,7 +468,6 @@ struct ContentView: View {
                     if model.busy { ProgressView().controlSize(.small) }
                 }
                 .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity)
-                .modifier(GlassPanel())
                 .transition(.opacity)
             }
         }
@@ -471,15 +485,15 @@ struct ContentView: View {
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
             Spacer(minLength: 4)
-        }.padding(9).modifier(GlassPanel())
+        }.padding(9)
     }
 
     private var header: some View {
         HStack(spacing: 12) {
-            StudioGlyph(symbol: "checkmark.shield.fill", size: 34)
             VStack(alignment: .leading, spacing: 3) {
-                Text("VK Patch Studio").font(.headline)
-                Text("ВКонтакте, VK Видео, 2ГИС и MAX · " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev")).font(.caption2).foregroundStyle(.secondary)
+                StudioWordmark()
+                Text("Локальная модификация Android · " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev"))
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             LiveIndicator(active: model.busy)
@@ -548,8 +562,15 @@ struct ContentView: View {
                 }
             }
         }
-        .padding(12).modifier(GlassPanel())
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(dropTarget ? Color.accentColor : Color.clear, lineWidth: 2))
+        .padding(12)
+        .background {
+            if isWelcome {
+                let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+                if reduceTransparency { shape.fill(Color(nsColor: .controlBackgroundColor)) }
+                else { shape.fill(.ultraThinMaterial) }
+            }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(dropTarget ? Color.accentColor : Color.clear, lineWidth: 2))
         .dropDestination(for: URL.self) { urls, _ in
             guard !model.busy, !model.checkingTools, urls.count == 1, let url = urls.first, url.isFileURL,
                   ["apk", "apks"].contains(url.pathExtension.lowercased()) else { return false }
@@ -605,7 +626,7 @@ struct ContentView: View {
             }
             Text("Экспериментально. Возможны пустые места и ожидание callback. Не изменяет rewarded, покупки или проверки подписи. Нативная и серверная реклама не гарантируется.")
                 .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(12).modifier(GlassPanel())
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
     }
 
     private var presets: some View {
@@ -702,13 +723,17 @@ struct ContentView: View {
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-        }.padding(12).modifier(GlassPanel())
+        }.padding(12)
     }
 
     private func preset(_ title: String, icon: String, detail: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                StudioGlyph(symbol: icon, color: active ? StudioPalette.blue : StudioPalette.violet, size: 28)
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(active ? StudioPalette.blue : Color.secondary)
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.subheadline.weight(.semibold))
                     Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
@@ -716,8 +741,7 @@ struct ContentView: View {
                 Spacer(minLength: 0)
                 if active { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor).font(.caption) }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(7)
-                .background(active ? Color.accentColor.opacity(0.08) : Color.secondary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(active ? StudioPalette.blue.opacity(0.72) : Color.secondary.opacity(0.13), lineWidth: active ? 1.5 : 1))
+                .background(active ? StudioPalette.blue.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
         }.buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
@@ -749,11 +773,10 @@ struct ContentView: View {
             StudioJournalView(lines: model.operationJournal.lines, active: model.busy && model.startedAt != nil && model.endedAt == nil, follow: $model.preferences.followJournal,
                               animate: model.preferences.animateJournal, showTimestamps: model.preferences.journalTimestamps)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
-            .clipShape(RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.secondary.opacity(0.14)))
+            .background(Color(nsColor: .textBackgroundColor).opacity(reduceTransparency ? 1 : 0.38))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .layoutPriority(10)
-        }.padding(10).frame(maxHeight: .infinity).modifier(GlassPanel())
+        }.padding(10).frame(maxHeight: .infinity)
     }
 
     private func metric(_ label: String, _ value: String) -> some View {
@@ -765,8 +788,11 @@ struct ContentView: View {
 
     private func result(_ report: Report) -> some View {
         HStack(spacing: 12) {
-            StudioGlyph(symbol: model.output == nil ? "doc.text.magnifyingglass" : "checkmark.circle.fill",
-                        color: model.output == nil ? StudioPalette.blue : .green, size: 31)
+            Image(systemName: model.output == nil ? "doc.text.magnifyingglass" : "checkmark.circle.fill")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(model.output == nil ? StudioPalette.blue : Color.green)
+                .frame(width: 30)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(model.output == nil ? "Итог анализа" : "APK готов").font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text(report.analysisSummary)
@@ -786,7 +812,7 @@ struct ContentView: View {
                 Button("Только совместимые") { model.start(analysis: false, compatibleOnly: true) }.disabled(!ready)
             }
             Button("Подробности") { showReport = true }
-        }.padding(10).frame(maxWidth: .infinity, maxHeight: .infinity).modifier(GlassPanel())
+        }.padding(10).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var progressColor: Color {
@@ -800,8 +826,8 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(model.status).font(.subheadline.weight(.medium))
-                        .foregroundStyle(model.failed ? Color.red : Color.primary)
+                    Text(hasInput ? "Сборка APK" : model.status).font(.subheadline.weight(.medium))
+                        .foregroundStyle(!hasInput && model.failed ? Color.red : Color.primary)
                         .lineLimit(1).truncationMode(.tail).textSelection(.enabled).help(model.status)
                     Text(model.preferences.destination == .besideSource ? "Сохранение рядом с исходным, без перезаписи." : "Перед сборкой можно выбрать место сохранения.")
                         .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -843,8 +869,7 @@ struct ContentView: View {
                     .help(model.activity.isEmpty ? model.status : model.activity)
                 Spacer(minLength: 0)
             }.font(.caption2).foregroundStyle(.secondary).monospacedDigit().frame(height: 14)
-        }.padding(.horizontal, 16).padding(.vertical, 9)
-            .background(.regularMaterial)
+        }.padding(.horizontal, 22).padding(.vertical, 12)
     }
 
     @ViewBuilder private var elapsedView: some View {
