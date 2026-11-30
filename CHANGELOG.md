@@ -1,3 +1,8 @@
+# 0.90.0
+
+- Extend exact opt-in SDK call catalog with 15 documented void signatures for Mixpanel, AppMetrica, Firebase Performance/Crashlytics and Sentry.
+- Preserve category isolation, SDK-internal exclusion, helper verification and caller registers; cache helper indices. Add regression fixtures. CI deferred.
+
 # 0.89.0
 
 - Compare normalized DEX exception regions and typed/catch-all handler targets for the four audited MAX partial bodies; reject malformed tables and missing known body evidence.

@@ -93,6 +93,45 @@ final class UniversalAdsTests: XCTestCase {
         let iface = fixture.replacingOccurrences(of:".class public ",with:".class public interface abstract ")
         XCTAssertEqual(try UniversalAds.inspect(iface,file:"Main.smali",apply:true,categories:[.sdkLocation,.sdkIdentifiers]).output,iface)
     }
+    func testExtendedAnalyticsAndDiagnosticCatalog() throws {
+        let fixture = """
+        .class public Lexample/Main;
+        .super Ljava/lang/Object;
+        .method public f()V
+            .locals 5
+            invoke-virtual {v0, v1, v2}, Lcom/mixpanel/android/mpmetrics/MixpanelAPI;->track(Ljava/lang/String;Lorg/json/JSONObject;)V
+            invoke-static/range {v0 .. v2}, Lio/appmetrica/analytics/AppMetrica;->reportError(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)V
+            invoke-virtual {v0, v1}, Lcom/google/firebase/perf/FirebasePerformance;->setPerformanceCollectionEnabled(Z)V
+            invoke-virtual {v0, v1, v2}, Lcom/google/firebase/crashlytics/FirebaseCrashlytics;->setCustomKey(Ljava/lang/String;I)V
+            invoke-static {v0, v1}, Lio/sentry/Sentry;->setExtra(Ljava/lang/String;Ljava/lang/String;)V
+            invoke-virtual {v0, v1}, Lcom/mixpanel/android/mpmetrics/MixpanelAPI;->identify(Ljava/lang/String;)V
+            invoke-virtual {v0, v1}, Lexample/Login;->setUserId(Ljava/lang/String;)V
+            invoke-virtual {v0, v1}, Lcom/mixpanel/android/mpmetrics/MixpanelAPI;->track(Ljava/lang/String;)Ljava/lang/Object;
+            move-result-object v2
+            invoke-static {v0, v1}, Lcom/mixpanel/android/mpmetrics/MixpanelAPI;->track(Ljava/lang/String;)V
+            return-void
+        .end method
+        """
+        let all = Set(UniversalModification.allCases)
+        let preview = try UniversalAds.inspect(fixture,file:"Main.smali",apply:false,categories:all)
+        XCTAssertEqual(preview.patchable,5)
+        XCTAssertEqual(preview.available[.analytics],1)
+        XCTAssertEqual(preview.available[.crashes],1)
+        XCTAssertEqual(preview.available[.telemetry],2)
+        XCTAssertEqual(preview.available[.sdkCollection],1)
+        let selected = try UniversalAds.inspect(fixture,file:"Main.smali",apply:true,categories:[.telemetry,.sdkCollection])
+        XCTAssertEqual(selected.patchable,3)
+        XCTAssertEqual(selected.output.components(separatedBy:"nop # VKPatch: telemetry disabled").count-1,2)
+        XCTAssertTrue(selected.output.contains("const/4 v0, 0x0\n    invoke-virtual {p0, v0}, Lcom/google/firebase/perf/FirebasePerformance;->setPerformanceCollectionEnabled(Z)V"))
+        XCTAssertTrue(selected.output.contains("MixpanelAPI;->track(Ljava/lang/String;Lorg/json/JSONObject;)V"))
+        XCTAssertTrue(selected.output.contains("AppMetrica;->reportError"))
+        XCTAssertTrue(selected.output.contains("Lexample/Login;->setUserId"))
+        XCTAssertTrue(selected.output.contains("MixpanelAPI;->identify"))
+        XCTAssertTrue(selected.output.contains("move-result-object v2"))
+        XCTAssertEqual(try UniversalAds.inspect(selected.verificationSource,file:"Main.smali",apply:false,categories:[.telemetry,.sdkCollection]).patchable,0)
+        let sdk = fixture.replacingOccurrences(of:"Lexample/Main;",with:"Lcom/mixpanel/android/mpmetrics/Internal;")
+        XCTAssertEqual(try UniversalAds.inspect(sdk,file:"Internal.smali",apply:true,categories:all).output,sdk)
+    }
     func testRejectsWrongOpcodeAndRegisterCountAndSDKInternals() throws {
         XCTAssertFalse(UniversalAds.validRegisters("v0", opcode: "invoke-virtual", expected: 2))
         XCTAssertFalse(UniversalAds.validRegisters("v0 .. p1", opcode: "invoke-virtual/range", expected: 2))

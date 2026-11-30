@@ -19,13 +19,13 @@ public enum UniversalModification: String, Codable, CaseIterable, Sendable {
     public var detail: String {
         switch self {
         case .banners: return "Точные вызовы загрузки баннеров; рекламный контейнер может остаться."
-        case .analytics: return "Firebase Analytics и AppMetrica: отдельные события и пользовательские свойства."
+        case .analytics: return "Firebase Analytics, AppMetrica и Mixpanel: отдельные события и пользовательские свойства."
         case .attribution: return "AppsFlyer и Adjust: точные вызовы регистрации событий."
-        case .crashes: return "Crashlytics: запись исключений и диагностических сообщений; автоматический сбор SDK может остаться."
-        case .telemetry: return "Sentry: добавление диагностических breadcrumbs; не отключает весь SDK."
+        case .crashes: return "Crashlytics и AppMetrica: явная запись исключений и сообщений; автоматический сбор SDK может остаться."
+        case .telemetry: return "Sentry и Crashlytics: диагностические breadcrumbs, теги, дополнительные поля и идентификатор отчёта. Не отключает весь SDK."
         case .locationSharing: return "AppMetrica/Yandex Metrica: явная передача Location в SDK; системная геолокация и собственная отправка приложения не изменяются."
         case .sdkLocation: return "AppMetrica: передаёт false в существующий setLocationTracking. Не меняет системные разрешения."
-        case .sdkCollection: return "Firebase и AppMetrica: существующие переключатели сбора/отправки переводятся в false. Без найденного вызова изменения не выполняются."
+        case .sdkCollection: return "Firebase Analytics/Performance и AppMetrica: существующие переключатели сбора/отправки переводятся в false. Без найденного вызова изменения не выполняются."
         case .sdkIdentifiers: return "AppsFlyer: штатные переключатели Android ID, IMEI, OAID и рекламных ID. Не подменяет системные значения."
         case .sdkNetworkData: return "AppsFlyer: штатное отключение сбора имени мобильного и SIM-оператора."
         }
@@ -63,6 +63,21 @@ enum UniversalModificationRules {
         var forcedBoolean: Bool? = nil
     }
     static let additional: [String: Rule] = [
+        "Lcom/mixpanel/android/mpmetrics/MixpanelAPI;->track(Ljava/lang/String;)V": .init(category:.analytics,sdk:"Mixpanel",opcode:"invoke-virtual",registers:2),
+        "Lcom/mixpanel/android/mpmetrics/MixpanelAPI;->track(Ljava/lang/String;Lorg/json/JSONObject;)V": .init(category:.analytics,sdk:"Mixpanel",opcode:"invoke-virtual",registers:3),
+        "Lio/appmetrica/analytics/AppMetrica;->reportError(Ljava/lang/String;Ljava/lang/Throwable;)V": .init(category:.crashes,sdk:"AppMetrica",opcode:"invoke-static",registers:2),
+        "Lio/appmetrica/analytics/AppMetrica;->reportError(Ljava/lang/String;Ljava/lang/String;)V": .init(category:.crashes,sdk:"AppMetrica",opcode:"invoke-static",registers:2),
+        "Lio/appmetrica/analytics/AppMetrica;->reportError(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)V": .init(category:.crashes,sdk:"AppMetrica",opcode:"invoke-static",registers:3),
+        "Lcom/google/firebase/perf/FirebasePerformance;->setPerformanceCollectionEnabled(Z)V": .init(category:.sdkCollection,sdk:"Firebase Performance",opcode:"invoke-virtual",registers:2,forcedBoolean:false),
+        "Lcom/google/firebase/crashlytics/FirebaseCrashlytics;->setUserId(Ljava/lang/String;)V": .init(category:.telemetry,sdk:"Crashlytics",opcode:"invoke-virtual",registers:2),
+        "Lcom/google/firebase/crashlytics/FirebaseCrashlytics;->setCustomKey(Ljava/lang/String;Ljava/lang/String;)V": .init(category:.telemetry,sdk:"Crashlytics",opcode:"invoke-virtual",registers:3),
+        "Lcom/google/firebase/crashlytics/FirebaseCrashlytics;->setCustomKey(Ljava/lang/String;Z)V": .init(category:.telemetry,sdk:"Crashlytics",opcode:"invoke-virtual",registers:3),
+        "Lcom/google/firebase/crashlytics/FirebaseCrashlytics;->setCustomKey(Ljava/lang/String;F)V": .init(category:.telemetry,sdk:"Crashlytics",opcode:"invoke-virtual",registers:3),
+        "Lcom/google/firebase/crashlytics/FirebaseCrashlytics;->setCustomKey(Ljava/lang/String;I)V": .init(category:.telemetry,sdk:"Crashlytics",opcode:"invoke-virtual",registers:3),
+        "Lio/sentry/Sentry;->addBreadcrumb(Ljava/lang/String;Ljava/lang/String;)V": .init(category:.telemetry,sdk:"Sentry",opcode:"invoke-static",registers:2),
+        "Lio/sentry/Sentry;->addBreadcrumb(Lio/sentry/Breadcrumb;Lio/sentry/Hint;)V": .init(category:.telemetry,sdk:"Sentry",opcode:"invoke-static",registers:2),
+        "Lio/sentry/Sentry;->setExtra(Ljava/lang/String;Ljava/lang/String;)V": .init(category:.telemetry,sdk:"Sentry",opcode:"invoke-static",registers:2),
+        "Lio/sentry/Sentry;->setTag(Ljava/lang/String;Ljava/lang/String;)V": .init(category:.telemetry,sdk:"Sentry",opcode:"invoke-static",registers:2),
         "Lcom/google/firebase/analytics/FirebaseAnalytics;->logEvent(Ljava/lang/String;Landroid/os/Bundle;)V": .init(category:.analytics,sdk:"Firebase Analytics",opcode:"invoke-virtual",registers:3),
         "Lcom/google/firebase/analytics/FirebaseAnalytics;->setUserId(Ljava/lang/String;)V": .init(category:.analytics,sdk:"Firebase Analytics",opcode:"invoke-virtual",registers:2),
         "Lcom/google/firebase/analytics/FirebaseAnalytics;->setUserProperty(Ljava/lang/String;Ljava/lang/String;)V": .init(category:.analytics,sdk:"Firebase Analytics",opcode:"invoke-virtual",registers:3),
@@ -100,6 +115,7 @@ enum UniversalModificationRules {
     // invoke, including the receiver for virtual calls. The caller's live
     // registers are never overwritten, even if the SDK setter throws.
     static let helperPrefix = "vkpatch$privacy$"
+    private static let helperIndices = Dictionary(uniqueKeysWithValues: additional.keys.sorted().enumerated().map { ($0.element,$0.offset) })
     struct Helper {
         let signature: String
         let body: String
@@ -107,7 +123,7 @@ enum UniversalModificationRules {
     static func helper(_ target: String, rule: Rule) -> Helper? {
         guard let value = rule.forcedBoolean, target.hasSuffix("(Z)V"),
               let split = target.range(of: ";->"),
-              let index = additional.keys.sorted().firstIndex(of: target) else { return nil }
+              let index = helperIndices[target] else { return nil }
         let receiver = String(target[..<split.lowerBound]) + ";"
         let virtual = rule.opcode == "invoke-virtual"
         guard (virtual && rule.registers == 2) ||
