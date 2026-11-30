@@ -28,6 +28,8 @@ import PatchCore
     @Published var gisSaluteFlag = false
     @Published var gisBrandedBanners = false
     @Published var gisZvukFlags = false
+    @Published var gisCommercialMarkers = false
+    @Published var gisNavigationAds = false
     var profile: ApplicationProfile? { identity?.profile }
     var availablePatches: [Patch] { profile?.patches ?? [] }
     @Published var preferences = StudioPreferences.load() {
@@ -126,7 +128,7 @@ import PatchCore
     }
     func load(_ url: URL) {
         guard !busy, !checkingTools else { return }
-        gisARM64Only = false; gisAdStories = false; gisSaluteFlag = false; gisBrandedBanners = false; gisZvukFlags = false
+        gisARM64Only = false; gisAdStories = false; gisSaluteFlag = false; gisBrandedBanners = false; gisZvukFlags = false; gisCommercialMarkers = false; gisNavigationAds = false
         input = url; identity = nil; selected = []; report = nil; output = nil
         step = 0; total = 0; failed = false; activity = ""; operationJournal = OperationJournal()
         scanned = nil; matches = nil; startedAt = nil; endedAt = nil; lastMessageAt = nil
@@ -169,9 +171,16 @@ import PatchCore
         }
         let settings = tools, patches = selected, target = destination
         let arm64Only = profile == .gis && identity?.knownBuild == true && gisARM64Only && !analysis
-        let nativeOptions: GISNativeOptions = arm64Only
-            ? GISNativeOptions(rawValue: (gisAdStories ? 1 : 0) | (gisSaluteFlag ? 2 : 0) | (gisBrandedBanners ? 4 : 0) | (gisZvukFlags ? 8 : 0))
-            : []
+        var requestedNative: GISNativeOptions = []
+        if arm64Only {
+            if gisAdStories { requestedNative.insert(.adStories) }
+            if gisSaluteFlag { requestedNative.insert(.saluteFlag) }
+            if gisBrandedBanners { requestedNative.insert(.brandedBanners) }
+            if gisZvukFlags { requestedNative.insert(.zvukFlags) }
+            if gisCommercialMarkers { requestedNative.insert(.commercialMarkers) }
+            if gisNavigationAds { requestedNative.insert(.navigationAds) }
+        }
+        let nativeOptions = requestedNative
         let workers: Int? = preferences.workers == 0 ? nil : preferences.workers
         let revealResult = preferences.revealResult
         busy = true; failed = false; step = 0; total = Pipeline.totalStages(analysis: analysis); report = nil; output = nil; status = "Запуск…"
@@ -382,11 +391,13 @@ struct ContentView: View {
                 if model.gisARM64Only {
                     Divider()
                     Text("Нативные патчи · экспериментально").font(.caption.weight(.semibold))
-                    Toggle("Отключить рекламные истории", isOn: $model.gisAdStories).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                    Toggle("Отключить рекламные и FMCG-истории", isOn: $model.gisAdStories).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                     Toggle("Отключить флаг Салюта", isOn: $model.gisSaluteFlag).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                     Toggle("Отключить баннеры организаций и поиска", isOn: $model.gisBrandedBanners).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                    Toggle("Скрыть коммерческое оформление меток карты", isOn: $model.gisCommercialMarkers).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                    Toggle("Отключить брендированную рекламу в навигации", isOn: $model.gisNavigationAds).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                     Toggle("Отключить флаги «Звук»", isOn: $model.gisZvukFlags).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
-                    Text("Только точная библиотека 282010641. Четыре независимые экспериментальные опции. Не удаляют всю рекламу, интерфейс или музыкальный SDK. Не применяются при анализе.")
+                    Text("Только точная библиотека 282010641. Шесть независимых экспериментальных опций. Не удаляют всю рекламу, интерфейс или музыкальный SDK. Не применяются при анализе.")
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }

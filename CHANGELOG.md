@@ -1,3 +1,9 @@
+# 0.41.0
+
+- 2GIS ARM64: separate opt-in commercial marker and branded navigation ad gates; extend ad stories to FMCG card stories.
+- Pin 63 output SHA-256/CRC variants; 11 exact instruction edits, original archive and instruction guards unchanged.
+- Add independent UI controls and native plan regression tests. No Android runtime validation or SDK removal.
+
 # 0.40.0
 - Add independent exact-build ARM64 branded-banner/search-banner refusal and Zvuk configuration flag patches.
 - Pin all 15 nonempty native combinations to independently computed original-byte SHA-256/CRC results.
