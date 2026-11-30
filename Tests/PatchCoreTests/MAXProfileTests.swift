@@ -8,11 +8,58 @@ import FoundationXML
 final class MAXProfileTests: XCTestCase {
     func testProfileDoesNotExposeUnrelatedPatches() throws {
         XCTAssertEqual(ApplicationProfile(rawValue: "ru.oneme.app"), .maxMessenger)
-        XCTAssertEqual(Set(ApplicationProfile.maxMessenger.patches), [.videoMyTracker, .maxTrackerStartup, .maxTracer, .maxOneLog, .manifestPrivacy])
+        XCTAssertEqual(Set(ApplicationProfile.maxMessenger.patches), [.videoMyTracker, .maxTrackerStartup, .maxTracer, .maxOneLog, .maxTrackerConfig, .maxDailyAnalytics, .manifestPrivacy])
         XCTAssertEqual(ApplicationProfile.maxMessenger.recommended, [.videoMyTracker])
         XCTAssertFalse(ApplicationProfile.vk.patches.contains(.maxTracer))
         XCTAssertFalse(ApplicationProfile.video.patches.contains(.maxTrackerStartup))
         try RuleCatalog.validate()
+    }
+
+    func testTrackerDefaultsAndFiveSetters() throws {
+        let owner = MAX6936Profile.settingsOwner
+        let config = MAX6936Profile.configOwner
+        let original = ["invoke-direct {p0}, Ljava/lang/Object;-><init>()V"] + MAX6936Profile.defaultsWindow + ["return-void"]
+        let rule = try XCTUnwrap(MAX6936Profile.configRules.first)
+        let updated = try XCTUnwrap(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 3", code: original))
+        XCTAssertEqual(updated.map { $0.trimmingCharacters(in: .whitespaces) },
+            ["invoke-direct {p0}, Ljava/lang/Object;-><init>()V", "const/4 v1, 0x0"] + Array(MAX6936Profile.defaultsWindow.dropFirst()) + ["return-void"])
+        XCTAssertNil(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 3", code: updated))
+        XCTAssertNil(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 4", code: original))
+        var wrong = original; wrong[4] = "iput v1, p0, Lssk;->f:I"
+        XCTAssertNil(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 3", code: wrong))
+        var hits: [Hit] = []
+        func transform(_ cls: String, _ signature: String, _ locals: Int, _ body: [String]) -> [Hit] {
+            let code = ".class public " + cls + "\n.super Ljava/lang/Object;\n.method public " + signature +
+                "\n    .locals " + String(locals) + "\n" + body.joined(separator: "\n") + "\n.end method\n"
+            return Engine.transformSmali(code, selected: [.maxTrackerConfig], file: "fixture", structuralOnly: true).1
+        }
+        hits += transform(owner, "<init>()V", 3, original)
+        for (name, field) in MAX6936Profile.autoFields {
+            let signature = name + "(Z)" + config
+            let code = ["iget-object v0, p0, " + config + "->a:" + owner,
+                        "iput-boolean p1, v0, " + owner + "->" + field + ":Z", "return-object p0"]
+            let setter = try XCTUnwrap(MAX6936Profile.configRules.first { $0.signature == signature })
+            XCTAssertEqual(MAX6936Profile.privacyBody(rule: setter, registers: ".registers 3", code: code),
+                [code[0], "    const/4 p1, 0x0", code[1], code[2]])
+            XCTAssertNil(MAX6936Profile.privacyBody(rule: setter, registers: ".locals 1", code: [code[0], code[2]]))
+            hits += transform(config, signature, 1, code)
+        }
+        XCTAssertEqual(hits.count, 6)
+        XCTAssertTrue(CompatibilityCatalog.assess(selected: [.maxTrackerConfig], hits: hits, candidates: [], profile: .maxMessenger)[0].ready)
+        XCTAssertFalse(CompatibilityCatalog.assess(selected: [.maxTrackerConfig], hits: Array(hits.dropLast()), candidates: [], profile: .maxMessenger)[0].ready)
+    }
+
+    func testDailyPermissionEventKeepsWorkerReturn() throws {
+        let rule = try XCTUnwrap(MAX6936Profile.dailyRules.first)
+        let body = ["const-string v6, \"permissions\""] + MAX6936Profile.dailyWindow + ["new-instance v0, Lska;", "invoke-direct {v0}, Lska;-><init>()V", "return-object v0"]
+        let output = try XCTUnwrap(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 12", code: body))
+        var expected = body; expected[4] = "    nop"
+        XCTAssertEqual(output, expected)
+        XCTAssertNil(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 12", code: output))
+        XCTAssertNil(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 12", code: body + [MAX6936Profile.dailyCall]))
+        var wrong = body; wrong[3] = "const-string v7, \"other\""
+        XCTAssertNil(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 12", code: wrong))
+        XCTAssertFalse(ApplicationProfile.maxMessenger.recommended.contains(.maxDailyAnalytics))
     }
 
     func testOneLogRequiresAllThreeGuardedEntries() throws {

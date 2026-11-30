@@ -14,7 +14,7 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
     private static let videoOnly: Set<Patch> = [
         .videoSportAds, .videoBannerRequests, .videoMyTracker, .videoMyTrackerConfig, .videoVKTracker, .videoNetworkAds, .videoAdStats, .videoUsageStats
     ]
-    private static let maxOnly: Set<Patch> = [.maxTrackerStartup, .maxTracer, .maxOneLog]
+    private static let maxOnly: Set<Patch> = [.maxTrackerStartup, .maxTracer, .maxOneLog, .maxTrackerConfig, .maxDailyAnalytics]
     public var patches: [Patch] {
         switch self {
         case .vk: return Patch.allCases.filter { !Self.videoOnly.contains($0) && !Self.gisOnly.contains($0) && !Self.maxOnly.contains($0) }

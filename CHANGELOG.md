@@ -1,3 +1,9 @@
+# 0.57.0
+
+- Add two separate opt-in MAX categories: five MyTracker auto-collection flags at initialization and setter boundaries; suppress only the DailyAnalyticsWorker permission_status analytics dispatch.
+- Preserve real permissions, other settings, worker execution and result, and unrelated methods; add structural regression tests.
+- Preserve 0.56.1 2GIS grouped pruning. Android verification pending.
+
 # 0.56.1
 
 - Add separately opted-in group pruning for the exact audited 2GIS APK. Protect external/native/resource/metadata roots and classes with dynamic-risk indicators; retain their transitive dependencies.

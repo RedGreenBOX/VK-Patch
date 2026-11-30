@@ -29,7 +29,92 @@ enum MAX6936Profile {
               action: .guardedNoReport(false, ["Lzo4;->h()Lc2n;", "Lc2n;->a(Lpid;)V"]))
     ]
 
-    static let rules: [PrivacyProfile.Rule] = oneLogRules + [
+    static let configOwner = "Lcom/my/tracker/MyTrackerConfig;"
+    static let settingsOwner = "Lssk;"
+    static let autoFields: [(String, String)] = [
+        ("setTrackingLaunchEnabled", "e"),
+        ("setTrackingEnvironmentEnabled", "g"),
+        ("setAutotrackingPurchaseEnabled", "h"),
+        ("setTrackingPreinstallEnabled", "i"),
+        ("setTrackingPreinstallThirdPartyEnabled", "j")
+    ]
+    static let defaultsWindow = [
+        "const/4 v1, 0x1",
+        "iput-boolean v1, p0, Lssk;->e:Z",
+        "const/4 v2, 0x0",
+        "iput v2, p0, Lssk;->f:I",
+        "iput-boolean v1, p0, Lssk;->g:Z",
+        "iput-boolean v1, p0, Lssk;->h:Z",
+        "iput-boolean v1, p0, Lssk;->i:Z",
+        "iput-boolean v1, p0, Lssk;->j:Z",
+        "iput-boolean v2, p0, Lssk;->k:Z",
+        "const/16 v1, 0x1e"
+    ]
+    static let dailyCall = "invoke-static {v1, v5, v7, v4, v6}, Ldra;->i(Ldra;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;I)V"
+    static let dailyWindow = [
+        "const-string v5, \"PERMISSION\"",
+        "const/16 v6, 0x8",
+        "const-string v7, \"permission_status\"",
+        dailyCall
+    ]
+    static let configRules: [PrivacyProfile.Rule] = [
+        .init(patch: .maxTrackerConfig, owner: settingsOwner, signature: "<init>()V", action: .maxTrackerDefaults)
+    ] + autoFields.map { name, field in
+        .init(patch: .maxTrackerConfig, owner: configOwner, signature: name + "(Z)" + configOwner, action: .maxTrackerSetter(field))
+    }
+    static let dailyRules: [PrivacyProfile.Rule] = [
+        .init(patch: .maxDailyAnalytics, owner: "Lone/me/android/DailyAnalyticsWorker;",
+              signature: "e()Ltka;", action: .maxDailyPermissionEvent)
+    ]
+
+    // Only modify the exact data-producing instruction, retaining the rest
+    // of the method, labels, debug metadata and original register layout.
+    static func privacyBody(rule: PrivacyProfile.Rule, registers: String, code: [String]) -> [String]? {
+        let reg = registers.trimmingCharacters(in: .whitespacesAndNewlines)
+        let indices = code.indices.filter { !VK62209Profile.instructions([code[$0]]).isEmpty }
+        let lines = indices.map { code[$0].trimmingCharacters(in: .whitespacesAndNewlines) }
+        var result = code
+        switch rule.action {
+        case .maxTrackerDefaults:
+            guard rule.owner == settingsOwner, rule.signature == "<init>()V",
+                  [".locals 3", ".registers 4"].contains(reg),
+                  lines.first == "invoke-direct {p0}, Ljava/lang/Object;-><init>()V",
+                  lines.last == "return-void",
+                  !lines.contains(where: { $0.hasPrefix(":") || $0.hasPrefix("if-") || $0.hasPrefix("goto") || $0.hasPrefix(".catch") }),
+                  lines.filter({ $0.hasPrefix("return") }).count == 1 else { return nil }
+            let starts = lines.indices.filter { i in
+                i + defaultsWindow.count <= lines.count &&
+                    Array(lines[i..<(i + defaultsWindow.count)]) == defaultsWindow
+            }
+            guard starts.count == 1, let start = starts.first,
+                  autoFields.allSatisfy({ _, field in
+                      lines.filter { $0.hasPrefix("iput-boolean ") && $0.hasSuffix(settingsOwner + "->" + field + ":Z") }.count == 1
+                  }) else { return nil }
+            result[indices[start]] = "    const/4 v1, 0x0"
+        case let .maxTrackerSetter(field):
+            guard rule.owner == configOwner, [".locals 1", ".registers 3"].contains(reg),
+                  autoFields.contains(where: { $0.1 == field && rule.signature == $0.0 + "(Z)" + configOwner }),
+                  lines == ["iget-object v0, p0, " + configOwner + "->a:" + settingsOwner,
+                            "iput-boolean p1, v0, " + settingsOwner + "->" + field + ":Z", "return-object p0"] else { return nil }
+            result.insert("    const/4 p1, 0x0", at: indices[1])
+        case .maxDailyPermissionEvent:
+            guard rule.owner == "Lone/me/android/DailyAnalyticsWorker;", rule.signature == "e()Ltka;",
+                  [".locals 12", ".registers 13"].contains(reg),
+                  lines.contains(where: { $0.hasSuffix(", \"permissions\"") }),
+                  lines.contains(where: { $0.hasPrefix("return-object ") }),
+                  lines.filter({ $0.hasSuffix("Ldra;->i(Ldra;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;I)V") }).count == 1 else { return nil }
+            let starts = lines.indices.filter { i in
+                i + dailyWindow.count <= lines.count &&
+                    Array(lines[i..<(i + dailyWindow.count)]) == dailyWindow
+            }
+            guard starts.count == 1, let start = starts.first else { return nil }
+            result[indices[start+3]] = "    nop"
+        default: return nil
+        }
+        return result
+    }
+
+    static let rules: [PrivacyProfile.Rule] = oneLogRules + configRules + dailyRules + [
         .init(patch: .maxTrackerStartup, owner: tracker,
               signature: "initTracker(Ljava/lang/String;Landroid/app/Application;)V",
               action: .guardedNoReport(true, [
