@@ -209,7 +209,13 @@ extension APKVectorDrawable {
             CGColor(red:CGFloat((c>>16)&255)/255,green:CGFloat((c>>8)&255)/255,
                     blue:CGFloat(c&255)/255,alpha:CGFloat((c>>24)&255)/255*alpha)
         }
+        var sampledGradients = 0
         func drawGradient(_ value: APKComplexColor.Gradient,alpha: CGFloat,ctx: CGContext) -> Bool {
+            if value.kind == .sweep || value.tile != .clamp {
+                guard sampledGradients < 32 else { return false }
+                sampledGradients += 1
+                return APKSampledGradient.draw(value,alpha:alpha,context:ctx)
+            }
             let colors = value.stops.map { cg($0.color,alpha:alpha) }
             let locations = value.stops.map { CGFloat($0.offset) }
             guard let gradient = CGGradient(colorsSpace:CGColorSpaceCreateDeviceRGB(),
@@ -222,6 +228,7 @@ extension APKVectorDrawable {
             case .radial:
                 ctx.drawRadialGradient(gradient,startCenter:start,startRadius:0,
                                        endCenter:start,endRadius:CGFloat(value.radius),options:options)
+            case .sweep: return false
             }
             return true
         }

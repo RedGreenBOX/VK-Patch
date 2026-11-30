@@ -1,3 +1,9 @@
+# 0.87.0
+
+- Add sweep gradients and repeat/mirror tiles via bounded device-space sampling, retaining native clamp rendering.
+- Cache successful APK/APKS icon previews by full source SHA-256 and renderer epoch; validate reads, write atomically, evict by age/size, avoid duplicate split rendering. No negative cache.
+- Add sampling/cache regression fixtures. CI deferred; runtime theme resolution remains unsupported.
+
 # 0.86.0
 
 - Expand read-only VPN/network privacy inventory from the RKNHardering check catalog: API families, exact property/path markers, NOT_VPN argument candidate and native string subset.

@@ -7,13 +7,15 @@ public struct APKPresentation: Sendable {
     public let hasSupportedNativeLibrary: Bool
 
     public static func preparePackageSet(_ input: URL, tools: Tools) throws -> (APKIdentity, APKPresentation?) {
-        try APKPackageSet.withExtracted(input) { package in
+        let cacheKey = APKIconCache.key(input)
+        return try APKPackageSet.withExtracted(input) { package in
             let identity = package.presentationIdentity
-            let preview = try? APKPresentation(input: package.base.url, identity: identity, tools: tools)
+            if let cached = APKIconCache.load(cacheKey) { return (identity,APKPresentation(packagedIcons:cached)) }
             let sources = ([package.base] + package.configurations).map {
                 APKIconLookup.Source(url: $0.url, archive: $0.inventory)
             }
             let native = APKIconLookup.icons(sources: sources)
+            let preview = native.isEmpty ? (try? APKPresentation(input:package.base.url,identity:identity,tools:tools)) : nil
             var icons: [Data] = []
             for item in native + (preview?.icons ?? []) where APKIconLookup.validRaster(item) && !icons.contains(item) {
                 icons.append(item)
@@ -32,6 +34,7 @@ public struct APKPresentation: Sendable {
                     if !icons.isEmpty { break }
                 }
             }
+            APKIconCache.store(icons,key:cacheKey)
             return (identity, APKPresentation(packagedIcons: icons))
         }
     }
@@ -56,6 +59,8 @@ public struct APKPresentation: Sendable {
             (try? archive.arm64Removal()) != nil
         hasSupportedNativeLibrary = canRemoveARM32 && knownLibrary
 
+        let cacheKey = APKIconCache.key(input)
+        if let cached = APKIconCache.load(cacheKey) { icons = cached; return }
         let rasterExtensions: Set<String> = ["png", "webp", "jpg", "jpeg"]
         func isRaster(_ path: String) -> Bool {
             rasterExtensions.contains(URL(fileURLWithPath: path).pathExtension.lowercased())
@@ -63,6 +68,7 @@ public struct APKPresentation: Sendable {
         let native = APKIconLookup.icons(sources: [.init(url: input, archive: archive)])
         if !native.isEmpty {
             icons = native
+            APKIconCache.store(native,key:cacheKey)
             return
         }
         var candidates: [String] = []
@@ -99,6 +105,7 @@ public struct APKPresentation: Sendable {
             if images.count == 4 { break }
         }
         icons = images
+        APKIconCache.store(images,key:cacheKey)
     }
 
     private static func launcherPaths(_ archive: APKArchive) -> [String] {
