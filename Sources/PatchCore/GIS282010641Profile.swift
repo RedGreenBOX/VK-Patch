@@ -7,7 +7,8 @@ enum GIS282010641Profile {
     static let my = "Lru/dublgis/statistic/providers/MyTrackerProvider;"
     static let cs = "Lru/dublgis/statistic/providers/ClickstreamProvider;"
     static let options = "Lru/dublgis/qsdk/V4options;->contains(Landroid/content/Context;Ljava/lang/String;)Z"
-    static let rules: [PrivacyProfile.Rule] = [
+    static let rules: [PrivacyProfile.Rule] = baseRules + huaweiRules
+    private static let baseRules: [PrivacyProfile.Rule] = [
         .init(patch: .gisAppsFlyer, owner: apps, signature: "isDisabled(Landroid/content/Context;)Z",
               action: .gisReturn(true, [options], ["--gatest"], "true")),
         .init(patch: .gisAppsFlyer, owner: apps, signature: "getAppsFlyerUID(Landroid/content/Context;)Ljava/lang/String;",
@@ -41,6 +42,39 @@ enum GIS282010641Profile {
               action: .guardedNoReport(false, ["La40;->getName()Ljava/lang/String;", "La40;->getParams()Ljava/util/Map;",
                                                "Lkotlin/jvm/functions/Function1;->invoke(Ljava/lang/Object;)Ljava/lang/Object;"]))
     ]
+
+    private static let huaweiRules: [PrivacyProfile.Rule] = {
+        let hatool = "Lcom/huawei/hms/hatool/HmsHiAnalyticsUtils;"
+        let delegate = "Lcom/huawei/hms/hatool/a;"
+        let support = "Lcom/huawei/hms/support/hianalytics/HiAnalyticsUtils;"
+        let cp = "Lcom/huawei/hms/stats/HiAnalyticsOfCpUtils;"
+        let switcher = "Lcom/huawei/hms/utils/AnalyticsSwitchHolder;->getAndRefreshAnalyticsState(Landroid/content/Context;)I"
+        var result: [PrivacyProfile.Rule] = []
+        for (signature, target) in [
+            ("onEvent(ILjava/lang/String;Ljava/util/LinkedHashMap;)V", "a(ILjava/lang/String;Ljava/util/LinkedHashMap;)V"),
+            ("onEvent(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V", "a(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
+            ("onReport()V", "c()V"),
+            ("onStreamEvent(ILjava/lang/String;Ljava/util/LinkedHashMap;)V", "b(ILjava/lang/String;Ljava/util/LinkedHashMap;)V")
+        ] {
+            result.append(.init(patch: .gisHuaweiAnalytics, owner: hatool, signature: signature,
+                                action: .guardedNoReport(true, [delegate + "->" + target])))
+        }
+        let args = "Landroid/content/Context;Ljava/lang/String;Ljava/util/Map;"
+        for (name, stream, typed) in [("onEvent", false, false), ("onNewEvent", false, false), ("onNewEvent", false, true), ("onReport", true, false), ("onReport", true, true)] {
+            let method = stream ? "onStreamEvent" : "onEvent"
+            result.append(.init(patch: .gisHuaweiAnalytics, owner: support,
+                signature: name + "(" + args + (typed ? "I" : "") + ")V",
+                action: .guardedNoReport(false, [switcher,
+                    hatool + "->" + method + "(ILjava/lang/String;Ljava/util/LinkedHashMap;)V",
+                    cp + "->" + method + "(Landroid/content/Context;ILjava/lang/String;Ljava/util/LinkedHashMap;)V"])))
+        }
+        result.append(.init(patch: .gisHuaweiAnalytics, owner: support,
+            signature: "onEvent2(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+            action: .guardedNoReport(false, [switcher,
+                hatool + "->onEvent(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+                cp + "->onEvent(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"])))
+        return result
+    }()
 
     static func replacement(rule: PrivacyProfile.Rule, instructions: [String], calls: [String],
                             literals: [String], result: String) -> [String]? {

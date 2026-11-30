@@ -106,11 +106,33 @@ struct APKArchive {
               entries["classes.dex"].map({ $0.size > 0 }) == true else { throw PatchError("APK не содержит полноценный манифест и classes.dex.") }
         return APKArchive(entries: entries, archiveSize: length)
     }
-    func verifyRebuilt(_ rebuilt: APKArchive, preserveResources: Bool, allowManifestChange: Bool = false) throws {
+    /// Only the two known ARM ABIs, with identical sets of library names.
+    /// No generic removal of libraries or assets by name.
+    func arm64Removal() throws -> Set<String> {
+        let libraries = entries.keys.filter { $0.hasPrefix("lib/") }
+        let arm = "lib/armeabi-v7a/", arm64 = "lib/arm64-v8a/"
+        let remove = Set(libraries.filter { $0.hasPrefix(arm) })
+        let keep = Set(libraries.filter { $0.hasPrefix(arm64) })
+        guard !remove.isEmpty, libraries.count == remove.count + keep.count,
+              remove.allSatisfy({ $0.hasSuffix(".so") && !$0.dropFirst(arm.count).contains("/") }),
+              keep.allSatisfy({ $0.hasSuffix(".so") && !$0.dropFirst(arm64.count).contains("/") }),
+              Set(remove.map { String($0.dropFirst(arm.count)) }) == Set(keep.map { String($0.dropFirst(arm64.count)) }) else {
+            throw PatchError("ARM64: наборы библиотек ABI отличаются или содержат неизвестные файлы. Уменьшение APK отменено.")
+        }
+        return remove
+    }
+
+    func verifyRebuilt(_ rebuilt: APKArchive, preserveResources: Bool, allowManifestChange: Bool = false, removedARM32: Set<String> = []) throws {
+        if !removedARM32.isEmpty {
+            guard removedARM32 == (try arm64Removal()), removedARM32.isDisjoint(with: rebuilt.entries.keys) else {
+                throw PatchError("ARM64: итоговый набор ABI не соответствует плану.")
+            }
+        }
         guard dex == rebuilt.dex, dex.allSatisfy({ rebuilt.entries[$0].map { $0.size > 0 } == true }) else {
             throw PatchError("После пересборки изменился набор DEX-файлов.")
         }
         for (name, entry) in entries where !Self.isDex(name) && !Self.isSignature(name) {
+            if removedARM32.contains(name) { continue }
             if allowManifestChange && name == "AndroidManifest.xml" { continue }
             if !preserveResources && (name == "AndroidManifest.xml" || name == "resources.arsc" || name.hasPrefix("res/")) { continue }
             guard let actual = rebuilt.entries[name], actual.size == entry.size, actual.crc == entry.crc else {

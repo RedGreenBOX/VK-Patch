@@ -1,3 +1,8 @@
+# 0.35.0
+- Add ten guarded Huawei analytics dispatch rules for 2GIS.
+- Optional ARM64-only output for known 2GIS build; require identical ABI library sets and verify exact removals before publication.
+- Add regression tests for ABI inventory and Huawei delegate matching.
+
 # 0.34.0
 - Add experimental 2GIS 282010641 application profile with six independent categories and eleven guarded DEX rules.
 - Reuse optional manifest privacy policies; preserve VK/VK Video catalogs.

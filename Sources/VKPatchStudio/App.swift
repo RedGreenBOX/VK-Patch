@@ -23,6 +23,7 @@ import PatchCore
     @Published var input: URL?
     @Published var identity: APKIdentity?
     @Published var selected = Set<Patch>()
+    @Published var gisARM64Only = false
     var profile: ApplicationProfile? { identity?.profile }
     var availablePatches: [Patch] { profile?.patches ?? [] }
     @Published var preferences = StudioPreferences.load() {
@@ -162,6 +163,7 @@ import PatchCore
             }
         }
         let settings = tools, patches = selected, target = destination
+        let arm64Only = profile == .gis && identity?.knownBuild == true && gisARM64Only && !analysis
         let workers: Int? = preferences.workers == 0 ? nil : preferences.workers
         let revealResult = preferences.revealResult
         busy = true; failed = false; step = 0; total = Pipeline.totalStages(analysis: analysis); report = nil; output = nil; status = "Запуск…"
@@ -174,7 +176,7 @@ import PatchCore
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     defer { continuation.finish() }
-                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers) { event in
+                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only) { event in
                         continuation.yield(event)
                     }
                 }.value
@@ -362,6 +364,14 @@ struct ContentView: View {
                     showPatches = true
                 }
             }.disabled(model.busy || model.checkingTools)
+            if model.profile == .gis && model.identity?.knownBuild == true {
+                Divider()
+                Toggle("Только ARM64", isOn: $model.gisARM64Only)
+                    .toggleStyle(.switch).font(.caption)
+                    .disabled(model.busy || model.checkingTools)
+                Text("Экспериментально: исключить ARM32. Только для 64-битных устройств. Исходный APK сохранится.")
+                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }.padding(12).modifier(GlassPanel())
     }
 

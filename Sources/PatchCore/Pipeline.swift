@@ -105,7 +105,7 @@ public enum Pipeline {
         }
         return text
     }
-    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         let inventory = try APKArchive.read(input)
@@ -113,6 +113,13 @@ public enum Pipeline {
         progress(Event(step: 0, total: total, message: "Структура APK: \(inventory.entries.count) файлов · \(inventory.dex.count) DEX · \(inventory.expandedSize / 1_048_576) МиБ распакованных данных.", kind: .activity))
         guard !identity.isSplit else { throw PatchError("Нужен самостоятельный APK, а не split APK.") }
         guard let profile = identity.profile else { throw PatchError("Неподдерживаемое приложение: \(identity.package).") }
+        let removedARM32: Set<String>
+        if arm64Only && !analysis {
+            guard profile == .gis, identity.knownBuild else {
+                throw PatchError("ARM64-оптимизация доступна только для проверенной сборки 2ГИС 282010641.")
+            }
+            removedARM32 = try inventory.arm64Removal()
+        } else { removedARM32 = [] }
         let selected = autoSelect ? Set(profile.patches) : requested
         guard !selected.isEmpty, selected.isSubset(of: Set(profile.patches)) else {
             throw PatchError("Выберите подходящие модификации для \(profile.title).")
@@ -204,12 +211,28 @@ public enum Pipeline {
             report.canPublish ? "Пересборка APK · \(report.appliedPatches?.count ?? 0) из \(report.selected.count) категорий…" : "Совместимость не подтверждена. APK не создан.")
         guard let output, report.canPublish else { return report }
         let unsigned = root.appendingPathComponent("unsigned.apk"), aligned = root.appendingPathComponent("aligned.apk"), signed = root.appendingPathComponent("signed.apk")
+        if !removedARM32.isEmpty {
+            let directory = decoded.appendingPathComponent("lib/armeabi-v7a", isDirectory: true)
+            let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values.isDirectory == true, values.isSymbolicLink != true else { throw PatchError("ARM64: неверный каталог библиотек.") }
+            let actual = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard Set(actual.map { "lib/armeabi-v7a/" + $0.lastPathComponent }) == removedARM32 else {
+                throw PatchError("ARM64: набор декомпилированных библиотек отличается от исходного.")
+            }
+            for url in actual {
+                let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                guard info.isRegularFile == true, info.isSymbolicLink != true else { throw PatchError("ARM64: небезопасный файл библиотеки.") }
+            }
+            try fm.removeItem(at: directory)
+            let bytes = removedARM32.reduce(UInt64(0)) { $0 + (inventory.entries[$1]?.size ?? 0) }
+            activity("ARM64: исключено \(removedARM32.count) библиотек ARM32 · \(bytes / 1_048_576) МиБ распакованных данных. ARM64 сохранён.")
+        }
         let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
         let rawCommand = tools.bundledJavaCheck() != nil ? "--raw-build" : "b"
         _ = try run(tools.apktool, [rawCommand, "--jobs", String(jobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
         guard try APKInspector.readManifest(unsigned) == expectedManifest else { throw PatchError("Пересборка изменила бинарный манифест.") }
         activity("Проверка сохранности файлов и DEX после пересборки…")
-        try inventory.verifyRebuilt(APKArchive.read(unsigned), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true)
+        try inventory.verifyRebuilt(APKArchive.read(unsigned), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true, removedARM32: removedARM32)
         let rebuiltIdentity = try APKInspector.identify(unsigned)
         guard rebuiltIdentity == identity else { throw PatchError("После пересборки изменились пакет, версия или split-статус APK.") }
         event(3, "Пересборка завершена. Выравнивание…")
@@ -232,7 +255,7 @@ public enum Pipeline {
         _ = try run(tools.zipalign, ["-c", "-P", "16", "4", signed.path], 8)
         activity("Проверка CRC всех записей готового APK…")
         _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
-        try inventory.verifyRebuilt(APKArchive.read(signed), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true)
+        try inventory.verifyRebuilt(APKArchive.read(signed), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true, removedARM32: removedARM32)
         guard try APKInspector.readManifest(signed) == expectedManifest, try APKInspector.identify(signed) == identity else { throw PatchError("Проверка итогового манифеста не пройдена.") }
         activity("Сохранность содержимого подтверждена. APK подписан локальным ключом; обновление оригинала с другой подписью невозможно.")
         // Publish only after verification. Move a staged file within the destination directory.
@@ -240,6 +263,10 @@ public enum Pipeline {
         let staged = output.deletingLastPathComponent().appendingPathComponent(".vkpatch-" + UUID().uuidString + ".apk")
         defer { try? fm.removeItem(at: staged) }
         try fm.copyItem(at: signed, to: staged); try fm.moveItem(at: staged, to: output)
+        if !removedARM32.isEmpty {
+            let size = ((try? fm.attributesOfItem(atPath: output.path))?[.size] as? NSNumber)?.uint64Value ?? 0
+            activity("Размер ARM64 APK: \(size / 1_048_576) МиБ; исходный: \(inventory.archiveSize / 1_048_576) МиБ.")
+        }
         event(7, "Готово: \(output.lastPathComponent)")
         return report
     }

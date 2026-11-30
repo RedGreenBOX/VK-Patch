@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -44,6 +44,7 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .gisAdvertisingID: return "2ГИС: рекламный идентификатор"
     case .gisTracer: return "2ГИС: диагностика Tracer"
     case .gisAIAnalytics: return "2ГИС: аналитика ИИ-ассистента"
+    case .gisHuaweiAnalytics: return "2ГИС: Huawei Analytics"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -83,6 +84,7 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .gisAdvertisingID: return "Возвращает штатное отсутствие GAID/OAID из обёрток GMS/HMS."
     case .gisTracer: return "Включает штатный флаг отключения Tracer; нативные библиотеки не удаляются."
     case .gisAIAnalytics: return "Отключает передачу аналитических событий ИИ-ассистента в нативный обработчик; не удаляет сам ассистент."
+    case .gisHuaweiAnalytics: return "Блокирует десять входов событий и отправки статистики Huawei HMS; не отключает HMS Core и карты."
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {
