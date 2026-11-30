@@ -1,3 +1,8 @@
+# 0.10.0
+- Audit 93 native libraries; add six guarded managed telemetry entry-point rules.
+- Preserve shared dispatch, native library binaries and network functions.
+- Add three regression tests. Android runtime and CI results pending.
+
 # 0.9.0
 - Add 27 guarded internal AppMetrica reporter methods and 3 contact-sync UI statistics producers.
 - Tighten guarded invocation matching; add four regression tests.

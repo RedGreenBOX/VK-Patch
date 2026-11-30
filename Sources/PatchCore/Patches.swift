@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -23,6 +23,9 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .localMusicLimit: return "Локальное ограничение фоновой музыки"
     case .reporterTelemetry: return "Внутренние отчётчики AppMetrica"
     case .contactStats: return "Статистика интерфейса синхронизации контактов"
+    case .nativeDiagnostics: return "Нативная диагностика WebRTC"
+    case .measurementTelemetry: return "События Google Measurement"
+    case .vkEventTracking: return "Внутренние события VkMainTracker"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -41,6 +44,9 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .localMusicLimit: return "Использует существующую ветку выключенного audio_background_limit; экспериментально"
     case .reporterTelemetry: return "События, ошибки, отчёты модулей и WebView через внутренние реализации SDK"
     case .contactStats: return "Три точки создания статистических событий синхронизации контактов, без изменения самой синхронизации"
+    case .nativeDiagnostics: return "Блокирует Java-входы запуска Metrics и Breakpad; не изменяет библиотеки звонков"
+    case .measurementTelemetry: return "Блокирует три известных входа событий и рекламных показов AppMeasurement"
+    case .vkEventTracking: return "Блокирует вход явного объекта Event в VkMainTracker; не меняет регистрацию трекеров"
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {

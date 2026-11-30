@@ -423,3 +423,34 @@ extension PatchCoreTests {
         XCTAssertEqual(Engine.transformSmali(input, selected: [.contactStats], file: "x").0, input)
     }
 }
+
+extension PatchCoreTests {
+    func testNativeTelemetryCatalog() {
+        XCTAssertEqual(CompatibilityCatalog.expected(.nativeDiagnostics).count, 2)
+        XCTAssertEqual(CompatibilityCatalog.expected(.measurementTelemetry).count, 3)
+        XCTAssertEqual(CompatibilityCatalog.expected(.vkEventTracking).count, 1)
+    }
+    func testNativeTelemetryExactWrappers() {
+        for rule in NativeTelemetryProfile.rules {
+            guard case let .guardedNoReport(isStatic, markers) = rule.action else { XCTFail("unexpected rule"); continue }
+            let body = (["    .locals 0"] + markers.map { "    invoke-\(isStatic ? "static" : "virtual") {}, " + $0 } + ["    return-void"]).joined(separator: "\n")
+            var input = smali(rule.owner, rule.signature, body: body)
+            if isStatic { input = input.replacingOccurrences(of: ".method public ", with: ".method public static ") }
+            let (out, hits) = Engine.transformSmali(input, selected: [rule.patch], file: "fixture")
+            XCTAssertEqual(hits.map(\.ruleID), [rule.id], rule.id)
+            XCTAssertEqual(Engine.transformSmali(out, selected: [rule.patch], file: "fixture").1.count, 0)
+            XCTAssertEqual(Engine.transformSmali(input, selected: [.music], file: "fixture").0, input)
+            for marker in markers {
+                let changed = input.replacingOccurrences(of: marker, with: "Lexample/Other;->a()V")
+                XCTAssertEqual(Engine.transformSmali(changed, selected: [rule.patch], file: "fixture").0, changed)
+            }
+        }
+    }
+    func testNativeStatsAndSharedDispatchAreUntouched() {
+        let entries = [(NativeTelemetryProfile.metrics, "nativeEnable()V"), (NativeTelemetryProfile.metrics, "getAndReset()Lorg/webrtc/Metrics;"), (NativeTelemetryProfile.tracker, "m(Lxsna/egz;)V"), (NativeTelemetryProfile.tracker, "u()V")]
+        for (owner, signature) in entries {
+            let input = smali(owner, signature)
+            XCTAssertEqual(Engine.transformSmali(input, selected: [.nativeDiagnostics, .measurementTelemetry, .vkEventTracking], file: "x").0, input)
+        }
+    }
+}

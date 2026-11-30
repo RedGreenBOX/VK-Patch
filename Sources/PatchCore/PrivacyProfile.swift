@@ -73,6 +73,7 @@ enum PrivacyProfile {
         let audioLagInit = "<init>(IIJLcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$EventType;Lcom/vk/stat/scheme/CommonAudioStat$AudioListeningPlayEventSubtypes;Lcom/vk/stat/scheme/CommonStat$TypeTrackCodeItem;Lcom/vk/stat/scheme/CommonCoreNetworkStat$NetworkType;ZLcom/vk/stat/scheme/CommonAudioStat$AudioListeningNavInfo;Lcom/vk/stat/scheme/CommonCoreNetworkStat$NetworkEffectiveType;Ljava/lang/String;Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$LoadSource;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$Shuffle;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$StreamingType;Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$StreamingSource;Ljava/lang/String;)V"
         r.append(Rule(patch: .vpnPayload, owner: audioLag, signature: audioLagInit, action: .vpnPrimitiveWrite("p9", 25)))
         r.append(contentsOf: InternalTelemetryProfile.rules)
+        r.append(contentsOf: NativeTelemetryProfile.rules)
         return r
     }()
     static let byID = Dictionary(uniqueKeysWithValues: rules.map { ($0.id, $0) })
