@@ -34,6 +34,7 @@ enum CompatibilityCatalog {
             let groups = Dictionary(grouping: (rules[patch] ?? []).compactMap(\.ruleID), by: { $0 })
             var expected = expected(patch)
             if profile == .video { expected.remove(VKFeatureRules.clipsTabID) }
+            if profile == .maxMessenger && patch == .videoMyTracker { expected = MAX6936Profile.eventIDs }
             if let policy = PrivacyCallSites.policyIDs[patch] {
                 let sites = groups.keys.filter { $0.hasPrefix(policy + ":") }
                 if !sites.isEmpty { expected = Set(sites) }

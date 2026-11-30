@@ -1,3 +1,9 @@
+# 0.55.0
+
+- Add MAX (ru.oneme.app) profile and structural privacy controls verified against supplied 6936 DEX/manifest and compared with older WhiteMAX 6856.
+- Share three MyTracker event/flush rules with VK Video using exact alternate dispatch markers; optional separate startup and two Tracer diagnostic metadata rules.
+- Preserve auth, TLS, signature checks, messaging and push; no third-party binaries copied. Android runtime validation pending.
+
 # 0.54.0
 
 - Add experimental, opt-in physical pruning of up to nine audited empty SDK interfaces, bound to the exact original APK digest and full isolation options.

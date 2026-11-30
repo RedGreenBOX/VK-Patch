@@ -48,6 +48,11 @@ enum ManifestPrivacy {
                 let package = root.attribute(forName: "package")?.stringValue ?? ""
                 return attr($0, "name").map { FeatureManifest.canonical($0, package: package) } == rule.component
             }
+            if let exactValue = rule.exactValue {
+                guard components.allSatisfy({ attr($0, "value") == exactValue &&
+                    $0.attribute(forLocalName: "resource", uri: uri) == nil &&
+                    $0.attributes?.count == 2 && ($0.children ?? []).allSatisfy { $0.kind == .text && ($0.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }) else { return (nil, []) }
+            }
             for component in components { component.detach(); changed = true }
             hits.append(rule.hit)
         }

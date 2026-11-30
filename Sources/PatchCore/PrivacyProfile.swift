@@ -89,6 +89,7 @@ enum PrivacyProfile {
         r.append(contentsOf: VKVideo57043Profile.rules)
         r.append(contentsOf: VKVideoNetworkProfile.rules)
         r.append(contentsOf: GIS282010641Profile.rules)
+        r.append(contentsOf: MAX6936Profile.rules)
         return r
     }()
     // Duplicate declarations must fail preflight, not crash the Swift process.
@@ -191,6 +192,7 @@ enum PrivacyProfile {
                       guard line.hasPrefix("invoke-"), let range = line.range(of: "}, ") else { return false }
                       let reference = String(line[range.upperBound...])
                       if marker.hasSuffix("(") ? reference.hasPrefix(marker) : reference == marker { return true }
+                      if rule.patch == .videoMyTracker && MAX6936Profile.eventAlternatives[rule.id]?[marker] == reference { return true }
                       return rule.patch == .measurementTelemetry &&
                           cls == NativeTelemetryProfile.measurement &&
                           VKVideo57043Profile.measurementAlternatives[marker] == reference

@@ -362,7 +362,7 @@ struct ContentView: View {
             StudioGlyph(symbol: "checkmark.shield.fill", size: 34)
             VStack(alignment: .leading, spacing: 3) {
                 Text("VK Patch Studio").font(.headline)
-                Text("ВКонтакте, VK Видео и 2ГИС · " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev")).font(.caption2).foregroundStyle(.secondary)
+                Text("ВКонтакте, VK Видео, 2ГИС и MAX · " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev")).font(.caption2).foregroundStyle(.secondary)
             }
             Spacer()
             LiveIndicator(active: model.busy)
@@ -403,7 +403,7 @@ struct ContentView: View {
                 VStack(spacing: 12) {
                     StudioGlyph(symbol: "doc.zipper", size: 60)
                     Text("Выберите или перетащите APK или APKS").font(.title2.weight(.semibold))
-                    Text("ВКонтакте, VK Видео и 2ГИС").font(.callout).foregroundStyle(.secondary)
+                    Text("ВКонтакте, VK Видео, 2ГИС и MAX").font(.callout).foregroundStyle(.secondary)
                     Button("Открыть файл…") { model.choose() }
                         .buttonStyle(StudioPrimaryStyle()).disabled(model.busy || model.checkingTools)
                 }

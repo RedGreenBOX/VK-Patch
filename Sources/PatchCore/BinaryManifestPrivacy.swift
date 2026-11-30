@@ -137,10 +137,18 @@ enum BinaryManifestPrivacy {
                         let key = try text(named.value)
                         if permission && ManifestPrivacy.removedPermissions.contains(key) {
                             targeted = (i,stack.count+1,nil,false)
-                        } else if component && featureRules.contains(where: {
+                        } else if component, let rule = featureRules.first(where: {
                             $0.element == node && $0.component == FeatureManifest.canonical(key, package: identity.package)
                         }) {
-                            componentStart = i
+                            if let exactValue = rule.exactValue {
+                                guard !foreign, Set(attrs.keys) == ["name", "value"],
+                                      let value = attrs["value"], value.type == 3,
+                                      try text(value.value) == exactValue,
+                                      named.raw == none || named.raw == named.value,
+                                      value.raw == none || value.raw == value.value else { throw invalid }
+                                // Only the exact leaf metadata, never an arbitrary subtree.
+                                targeted = (i,stack.count+1,nil,false)
+                            } else { componentStart = i }
                         } else if metadata, let desired = ManifestPrivacy.values[key] {
                             guard !foreign, found.insert(key).inserted, Set(attrs.keys).isSubset(of: ["name","value","resource"]) else { throw invalid }
                             let value = attrs["value"]

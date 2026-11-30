@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips, installedApps, deviceData
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips, installedApps, deviceData, maxTrackerStartup, maxTracer
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -32,12 +32,14 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .sakDatabasePrivacy: return "Очередь статистики SAK и statEvents"
     case .videoSportAds: return "VK Видео: реклама спортивных трансляций"
     case .videoBannerRequests: return "VK Видео: загрузка нижнего баннера"
-    case .videoMyTracker: return "VK Видео: события MyTracker"
+    case .videoMyTracker: return "MyTracker: события и отправка"
     case .videoMyTrackerConfig: return "VK Видео: автоматический сбор MyTracker"
     case .videoVKTracker: return "VK Видео: внутренние трекеры событий"
     case .videoNetworkAds: return "VK Видео: сетевой запрос рекламы"
     case .videoAdStats: return "VK Видео: статистика рекламы"
     case .videoUsageStats: return "VK Видео: время использования и статистика клипов"
+    case .maxTrackerStartup: return "MAX: запуск MyTracker"
+    case .maxTracer: return "MAX: диагностика Tracer"
     case .gisAppsFlyer: return "2ГИС: AppsFlyer"
     case .gisMyTracker: return "2ГИС: MyTracker"
     case .gisClickstream: return "2ГИС: Clickstream"
@@ -84,12 +86,14 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .sakDatabasePrivacy: return "Не записывает события в шесть известных таблиц аналитики и возвращает пустой набор при чтении; регистрация и транспорт не изменяются"
     case .videoSportAds: return "Очищает список рекламных наложений спортивных трансляций"
     case .videoBannerRequests: return "Вместо рекламного запроса вызывает штатную очистку состояния нижнего баннера"
-    case .videoMyTracker: return "Отключает 18 подтверждённых входов событий и принудительной отправки MyTracker"
+    case .videoMyTracker: return "Отключает подтверждённые входы событий и принудительной отправки MyTracker: 18 в VK Видео, 3 в MAX."
     case .videoMyTrackerConfig: return "Отключает пять внутренних флагов автосбора; инициализация SDK сохраняется"
     case .videoVKTracker: return "Блокирует два входа VkMainTracker и отправку событий MailMyTracker"
     case .videoNetworkAds: return "Возвращает штатный пустой рекламный ответ без HTTP-запроса"
     case .videoAdStats: return "Отключает video.trackAdEvent и отдельную статистику нижнего баннера"
     case .videoUsageStats: return "Отключает пять счётчиков времени MyTracker и статистику интерфейса выбора интересов клипов"
+    case .maxTrackerStartup: return "Экспериментально: не запускает MyTracker. Идентификаторы, ссылки и авторизация не подменяются. Может повлиять на интеграции."
+    case .maxTracer: return "Убирает две точные записи запуска crash/performance диагностики Tracer; не удаляет общий Tracer, Firebase или push."
     case .gisAppsFlyer: return "Использует штатную ветку отключения атрибуции, блокирует получение UID и явную отправку событий."
     case .gisMyTracker: return "Не запускает провайдер статистики, блокирует отправку событий и установку пользовательских свойств."
     case .gisClickstream: return "Отключает постановку обычных и технических событий в очередь Clickstream. Не меняет транспорт карт."
@@ -512,7 +516,7 @@ public enum Engine {
             if element.attribute(forName: "split") != nil || (try? doc.nodes(forXPath: "//uses-split").isEmpty) == false || (try? doc.nodes(forXPath: "//application").compactMap { ($0 as? XMLElement)?.attribute(forLocalName: "isSplitRequired", uri: android)?.stringValue }.contains("true")) == true { throw PatchError("Нужен самостоятельный universal APK, а не split APK.") }
             package = name; manifest = doc; actualIdentity = identity; rawManifest = nil
         }
-        guard let profile = ApplicationProfile(rawValue: package) else { throw PatchError("Поддерживаются ВКонтакте, VK Видео и 2ГИС.") }
+        guard let profile = ApplicationProfile(rawValue: package) else { throw PatchError("Поддерживаются ВКонтакте, VK Видео, 2ГИС и MAX.") }
         if let identity, identity.package != package || (identity.isSplit && !allowSplitBase) { throw PatchError("Пакет APK изменился между распознаванием и декомпиляцией.") }
         let selected = autoSelect ? Set(profile.patches) : requested
         guard selected.isSubset(of: Set(profile.patches)) else { throw PatchError("Выбранные модификации не относятся к \(profile.title).") }
