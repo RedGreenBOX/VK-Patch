@@ -6,7 +6,11 @@ BUILD_NUMBER="${GITHUB_RUN_NUMBER:-3}"
 [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]] || exit 1
 time swift build -c release --product VKPatchStudio
 BIN="$(swift build -c release --show-bin-path)/VKPatchStudio"
-APP="$PWD/dist/VK Patch Studio.app"
+# Optional private staging directory supplied by build-dmg.sh.
+# Standalone builds continue to produce dist/VK Patch Studio.app.
+OUTPUT_DIR="${1:-$PWD/dist}"
+mkdir -p "$OUTPUT_DIR"
+APP="$OUTPUT_DIR/VK Patch Studio.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp "$BIN" "$APP/Contents/MacOS/VKPatchStudio"
@@ -19,7 +23,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>VK Patch Studio</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.73.0</string>
+<key>CFBundleShortVersionString</key><string>0.73.1</string>
 <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>

@@ -949,302 +949,13 @@ struct ContentView: View {
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        if let ads = report.universalAds {
-                            ForEach(Array(ads.lines.enumerated()), id: \.offset) { _, line in
-                                Text(line).font(.caption2).textSelection(.enabled)
-                            }
-                            if let audit = ads.privacy {
-                                DisclosureGroup("Приватность: \(audit.categories.filter { $0.total > 0 }.count)/\(audit.categories.count) категорий") {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text("Нативные строки: \(audit.nativeScanned)/\(audit.nativeExpected) библиотек").font(.caption2)
-                                        if !audit.nativeSkipped.isEmpty {
-                                            DisclosureGroup("Не проверены: \(audit.nativeSkipped.count)") {
-                                                ForEach(audit.nativeSkipped, id: \.self) { path in Text(path).font(.caption2).textSelection(.enabled) }
-                                            }
-                                        }
-                                        ForEach(audit.categories) { category in
-                                            DisclosureGroup(category.category.title + " · " + String(category.total)) {
-                                                ForEach(category.counts) { count in
-                                                    Text("\(count.kind.title): \(count.count)").font(.caption2)
-                                                }
-                                                ForEach(category.examples) { evidence in
-                                                    VStack(alignment: .leading, spacing: 2) {
-                                                        Text(evidence.kind.title + " · " + evidence.explanation).font(.caption2)
-                                                        Text(evidence.file + ":" + String(evidence.line)).font(.caption2).foregroundStyle(.secondary)
-                                                        Text(evidence.target).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
-                                                    }.frame(maxWidth: .infinity, alignment: .leading)
-                                                }
-                                            }.font(.caption)
-                                        }
-                                    }.frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                            }
-                            ForEach(ads.findings) { finding in
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text((finding.modification?.title ?? "Требует проверки") + " · " + finding.sdk)
-                                        .font(.caption.weight(.medium))
-                                    Text(finding.file + ":" + String(finding.line)).font(.caption2).foregroundStyle(.secondary)
-                                    Text(finding.target).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                        if !report.signingLines.isEmpty {
-                            DisclosureGroup("Подпись APK и совместимость") {
-                                ForEach(Array(report.signingLines.enumerated()), id: \.offset) { _, line in
-                                    Text(line).font(.caption2).textSelection(.enabled)
-                                }
-                            }.font(.subheadline)
-                        }
-                        if let verification = report.maxDEXVerification {
-                            ForEach(Array(verification.lines.enumerated()), id: \.offset) { _, line in
-                                Text(line).font(.caption2).textSelection(.enabled)
-                            }
-                        }
-                        if let manifest = report.maxManifestVerification {
-                            ForEach(Array(manifest.lines.enumerated()), id: \.offset) { _, line in
-                                Text(line).font(.caption2).textSelection(.enabled)
-                            }
-                        }
-                        if let methods = report.maxMethodAudit {
-                            DisclosureGroup("MAX: объявления DEX") {
-                                ForEach(Array(methods.lines.enumerated()), id: \.offset) { _, line in
-                                    Text(line).font(.caption2).textSelection(.enabled)
-                                }
-                            }.font(.subheadline)
-                        }
-                        if let maxAudit = report.maxPrivacyAudit {
-                            DisclosureGroup("MAX: диагностика SDK") {
-                                ForEach(Array(maxAudit.lines.enumerated()), id: \.offset) { _, line in
-                                    Text(line).font(.caption2).textSelection(.enabled)
-                                }
-                            }.font(.subheadline)
-                        }
-                        if let music = report.gisMusicInventory {
-                            DisclosureGroup("SDK «Звук»: \(music.sdkClasses) классов · \(music.externalEdges) внешних связей") {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    ForEach(music.dex) { dex in
-                                        DisclosureGroup("\(dex.name): \(dex.sdkClasses)/\(dex.classCount)") {
-                                            Text("Классы интеграции: \(dex.integrationClasses) · внешние связи: \(dex.externalEdges)")
-                                                .font(.caption2)
-                                            if let refs = dex.memberReferences {
-                                                Text("SDK: \(refs.sdkMethodIDs) method_id · \(refs.sdkFieldIDs) field_id")
-                                                    .font(.caption2)
-                                                Text("Внешние сигнатуры: \(refs.externalMethodSignatures) методов · \(refs.externalFieldSignatures) полей")
-                                                    .font(.caption2)
-                                            }
-                                            ForEach(Array(dex.examples.enumerated()), id: \.offset) { _, edge in
-                                                Text(edge).font(.caption2).textSelection(.enabled)
-                                            }
-                                        }.font(.caption)
-                                    }
-                                    ForEach(Array(music.manifestComponents.enumerated()), id: \.offset) { _, component in
-                                        Text(component).font(.caption2).textSelection(.enabled)
-                                    }
-                                    if let error = music.error { Text(error).font(.caption2).foregroundStyle(Color.orange) }
-                                    Text("Неполный граф: JNI, рефлексия, вызовы и ресурсы могут содержать другие зависимости.")
-                                        .font(.caption2).foregroundStyle(Color.secondary)
-                                }
-                            }.font(.subheadline)
-                        }
-                        if let binary = report.gisMusicBinaryAudit {
-                            DisclosureGroup("SDK: JNI, нативные строки и ресурсы") {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    ForEach(Array(binary.lines.enumerated()), id: \.offset) { _, line in
-                                        Text(line).font(.caption2).textSelection(.enabled)
-                                    }
-                                    ForEach(binary.nativeEvidence + binary.resourceEvidence) { file in
-                                        DisclosureGroup(file.path) {
-                                            ForEach(file.sdkClasses + file.integrationClasses + file.jniSymbols, id: \.self) { name in
-                                                Text(name).font(.caption2).textSelection(.enabled)
-                                            }
-                                        }.font(.caption2)
-                                    }
-                                    DisclosureGroup("Имена ресурсов zvuk_: \(binary.resourceNames.count)") {
-                                        ForEach(binary.resourceNames, id: \.self) { name in
-                                            Text(name).font(.caption2).textSelection(.enabled)
-                                        }
-                                    }
-                                }
-                            }.font(.subheadline)
-                        }
-                        if let resources = report.gisResourceAudit {
-                            DisclosureGroup("Таблица ресурсов «Звук»: \(resources.sdkResources.count) ID") {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    ForEach(Array(resources.lines.enumerated()), id: \.offset) { _, line in
-                                        Text(line).font(.caption2).textSelection(.enabled)
-                                    }
-                                    ForEach(resources.kinds) { kind in
-                                        Text("\(kind.name): \(kind.count)").font(.caption2)
-                                    }
-                                    DisclosureGroup("Идентификаторы и файлы") {
-                                        ForEach(resources.sdkResources) { resource in
-                                            DisclosureGroup("0x" + String(resource.id, radix: 16) + " · " + resource.name) {
-                                                Text("\(resource.type) · вариантов \(resource.variants) · " + (resource.tableProtected ? "защищён таблицей" : "не подтверждён для удаления"))
-                                                    .font(.caption2)
-                                                ForEach(resource.files, id: \.self) { path in
-                                                    Text(path).font(.caption2).textSelection(.enabled)
-                                                }
-                                            }.font(.caption2)
-                                        }
-                                    }
-                                    Text("Требуется проверка ссылок из DEX, XML и нативного кода. Ресурсы сохраняются без изменений.")
-                                        .font(.caption2).foregroundStyle(Color.secondary)
-                                }
-                            }.font(.subheadline)
-                        }
-                        if let references = report.gisResourceReferences {
-                            DisclosureGroup("Ссылки на ресурсы SDK: \(references.protectedIDs.count) защищённых ID") {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    ForEach(Array(references.lines.enumerated()), id: \.offset) { _, line in
-                                        Text(line).font(.caption2).textSelection(.enabled)
-                                    }
-                                    DisclosureGroup("DEX и XML") {
-                                        ForEach(references.dex + references.xml) { file in
-                                            Text("\(file.path): \(file.ids.count) ID").font(.caption2)
-                                        }
-                                    }
-                                    DisclosureGroup("ID без обнаруженной ссылки") {
-                                        ForEach(references.remainingIDs, id: \.self) { id in
-                                            Text("0x" + String(id, radix: 16)).font(.caption2).textSelection(.enabled)
-                                        }
-                                    }
-                                }
-                            }.font(.subheadline)
-                        }
-                        if let graph = report.gisMusicGraph {
-                            DisclosureGroup("Граф SDK: \(graph.scannedClasses)/\(graph.expectedClasses) классов") {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    ForEach(Array(graph.lines.enumerated()), id: \.offset) { _, line in
-                                        Text(line).font(.caption2).textSelection(.enabled)
-                                    }
-                                    DisclosureGroup("Примеры внешних зависимостей") {
-                                        ForEach(Array(graph.examples.enumerated()), id: \.offset) { _, edge in
-                                            Text(edge).font(.caption2).textSelection(.enabled)
-                                        }
-                                    }
-                                    if !graph.candidateExamples.isEmpty {
-                                        DisclosureGroup("Кандидаты только для ручной проверки") {
-                                            ForEach(graph.candidateExamples, id: \.self) { name in
-                                                Text(name).font(.caption2).textSelection(.enabled)
-                                            }
-                                        }
-                                    }
-                                }
-                            }.font(.subheadline)
-                        }
-                        if let audit = report.gisNativeAudit {
-                            DisclosureGroup {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    if let sha = audit.sha256 {
-                                        Text("SHA-256: " + sha).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
-                                    }
-                                    if let error = audit.error {
-                                        Text(error).font(.caption).foregroundStyle(Color.orange)
-                                    } else {
-                                        Text(audit.knownLibrary ? "Известная библиотека: \(audit.matchedInstructions)/\(audit.expectedInstructions) инструкций" : (audit.dynamicEligible ? "Доступен экспериментальный динамический режим" : "Неизвестная библиотека: только диагностика"))
-                                            .font(.caption).foregroundStyle(audit.knownLibrary ? Color.green : Color.orange)
-                                        Text("Найдено: \(audit.found)/\(audit.features.count) ключей · Со ссылками: \(audit.referenced)")
-                                            .font(.caption).monospacedDigit()
-                                        if let signatures = audit.signatures {
-                                            DisclosureGroup("Сигнатуры: \(audit.uniqueSignatures)/\(signatures.count) однозначных") {
-                                                ForEach(signatures) { site in
-                                                    VStack(alignment: .leading, spacing: 2) {
-                                                        Text("Исходное смещение: 0x" + String(site.originalOffset, radix: 16))
-                                                            .font(.caption2).textSelection(.enabled)
-                                                        Text(site.offsets.isEmpty ? "Не найдено" : site.offsets.count > 1 ? "Неоднозначно (2 или более)" : "Один кандидат")
-                                                            .font(.caption2).foregroundStyle(site.unique ? Color.secondary : Color.orange)
-                                                        ForEach(site.offsets, id: \.self) { offset in
-                                                            Text("Кандидат: 0x" + String(offset, radix: 16))
-                                                                .font(.caption2).textSelection(.enabled)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if let matches = audit.relocationSignatures {
-                                            DisclosureGroup("Маскированные сигнатуры: \(audit.uniqueRelocations)/\(matches.count)") {
-                                                Text("Кандидаты с проверкой контекста перехода; не разрешают запись.").font(.caption2)
-                                                ForEach(matches) { site in
-                                                    VStack(alignment: .leading, spacing: 2) {
-                                                        Text("Исходное: 0x" + String(site.originalOffset, radix: 16)).font(.caption2)
-                                                        Text(site.searchLimited ? "Лимит поиска" : site.offsets.isEmpty ? "Не найдено" : site.unique ? "Один кандидат" : "Неоднозначно (2 или более)")
-                                                            .font(.caption2).foregroundStyle(site.unique ? Color.secondary : Color.orange)
-                                                        ForEach(site.offsets, id: \.self) { offset in
-                                                            Text("Кандидат: 0x" + String(offset, radix: 16)).font(.caption2).textSelection(.enabled)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if let proposal = audit.proposal {
-                                            DisclosureGroup("План-кандидат: \(proposal.resolved)/\(proposal.expected) · \(proposal.completeGroups)/\(proposal.groups.count) групп") {
-                                                Text("JSON-план только для диагностики. При сборке выполняется новый поиск по исходному SHA-256.").font(.caption2)
-                                                ForEach(proposal.groups) { group in
-                                                    DisclosureGroup("\(group.title) · \(group.changes.count)/\(group.expected)") {
-                                                        ForEach(group.changes) { change in
-                                                            Text("0x" + String(change.offset, radix: 16) + ": " + String(change.oldWord, radix: 16) + " → " + String(change.newWord, radix: 16))
-                                                                .font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
-                                                        }
-                                                        ForEach(group.unresolved, id: \.self) { offset in
-                                                            Text("Не подтверждено: 0x" + String(offset, radix: 16))
-                                                                .font(.caption2).foregroundStyle(Color.orange)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        ForEach(audit.features) { feature in
-                                            DisclosureGroup {
-                                                ForEach(feature.anchors, id: \.self) { offset in
-                                                    Text("Строка: 0x" + String(offset, radix: 16)).font(.caption2).textSelection(.enabled)
-                                                }
-                                                ForEach(Array(feature.references.enumerated()), id: \.offset) { _, reference in
-                                                    Text("ADRP 0x" + String(reference.adrpOffset, radix: 16) + " → ADD 0x" + String(reference.addOffset, radix: 16))
-                                                        .font(.caption2).textSelection(.enabled)
-                                                }
-                                                if feature.truncated { Text("Достигнут лимит диагностики").font(.caption2) }
-                                            } label: {
-                                                Text("\(feature.key) · \(feature.anchors.count)/\(feature.references.count)")
-                                                    .font(.caption2)
-                                            }
-                                        }
-                                    }
-                                    Text("Кандидаты не подтверждают работоспособность Android.").font(.caption2).foregroundStyle(Color.secondary)
-                                    DisclosureGroup("Файлы SDK: \(audit.sdkCandidates.count)" + (audit.sdkInventoryTruncated ? "+" : "")) {
-                                        Text("Поиск по именам; не доказательство отсутствия зависимостей.").font(.caption2)
-                                        ForEach(audit.sdkCandidates, id: \.self) { path in
-                                            Text(path).font(.caption2).textSelection(.enabled)
-                                        }
-                                    }
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                            } label: {
-                                Text("Нативная диагностика 2ГИС").font(.subheadline.weight(.semibold))
-                            }
-                        }
-                        ForEach(report.compatibility) { item in
-                            DisclosureGroup {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(item.status).font(.caption).foregroundStyle(.secondary)
-                                    ForEach(Array(report.candidates.filter { $0.patch == item.patch }.enumerated()), id: \.offset) { _, hit in
-                                        Text("Кандидат · \(hit.file): \(hit.target)")
-                                            .font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
-                                    }
-                                    ForEach(item.missingRules, id: \.self) { Text("Нет: \($0)").font(.caption2).textSelection(.enabled) }
-                                    ForEach(item.ambiguousRules, id: \.self) { Text("Дубликат: \($0)").font(.caption2).textSelection(.enabled) }
-                                    ForEach(item.unexpectedRules, id: \.self) { Text("Неожиданно: \($0)").font(.caption2).textSelection(.enabled) }
-                                    ForEach(Array(report.hits.filter { $0.patch == item.patch }.enumerated()), id: \.offset) { _, hit in
-                                        Text("\(hit.file): \(hit.target)").font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
-                                    }
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                            } label: {
-                                HStack {
-                                    Text(item.patch.title)
-                                    Spacer()
-                                    Text("\(item.matched)/\(item.expected)").monospacedDigit()
-                                        .foregroundStyle(item.ready ? Color.green : Color.orange)
-                                }.font(.subheadline)
-                            }
-                        }
+                        reportUniversal(report)
+                        reportSigningAndMAX(report)
+                        reportMusicInventory(report)
+                        reportMusicResources(report)
+                        reportMusicGraph(report)
+                        reportNative(report)
+                        reportCompatibility(report)
                     }.padding(4)
                 }.frame(height: 340)
             }
@@ -1254,6 +965,326 @@ struct ContentView: View {
                 Button("Закрыть") { showReport = false }.keyboardShortcut(.defaultAction)
             }
         }.padding(24).frame(width: 660)
+    }
+
+
+    // Separate opaque view types bound Swift's type-checking work while
+    // preserving disclosure identity and all diagnostic content.
+    @ViewBuilder private func reportUniversal(_ report: Report) -> some View {
+        if let ads = report.universalAds {
+            ForEach(Array(ads.lines.enumerated()), id: \.offset) { _, line in
+                Text(line).font(.caption2).textSelection(.enabled)
+            }
+            if let audit = ads.privacy {
+                DisclosureGroup("Приватность: \(audit.categories.filter { $0.total > 0 }.count)/\(audit.categories.count) категорий") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Нативные строки: \(audit.nativeScanned)/\(audit.nativeExpected) библиотек").font(.caption2)
+                        if !audit.nativeSkipped.isEmpty {
+                            DisclosureGroup("Не проверены: \(audit.nativeSkipped.count)") {
+                                ForEach(audit.nativeSkipped, id: \.self) { path in Text(path).font(.caption2).textSelection(.enabled) }
+                            }
+                        }
+                        ForEach(audit.categories) { category in
+                            DisclosureGroup(category.category.title + " · " + String(category.total)) {
+                                ForEach(category.counts) { count in
+                                    Text("\(count.kind.title): \(count.count)").font(.caption2)
+                                }
+                                ForEach(category.examples) { evidence in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(evidence.kind.title + " · " + evidence.explanation).font(.caption2)
+                                        Text(evidence.file + ":" + String(evidence.line)).font(.caption2).foregroundStyle(.secondary)
+                                        Text(evidence.target).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                                    }.frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }.font(.caption)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            ForEach(ads.findings) { finding in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text((finding.modification?.title ?? "Требует проверки") + " · " + finding.sdk)
+                        .font(.caption.weight(.medium))
+                    Text(finding.file + ":" + String(finding.line)).font(.caption2).foregroundStyle(.secondary)
+                    Text(finding.target).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    @ViewBuilder private func reportSigningAndMAX(_ report: Report) -> some View {
+        if !report.signingLines.isEmpty {
+            DisclosureGroup("Подпись APK и совместимость") {
+                ForEach(Array(report.signingLines.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.caption2).textSelection(.enabled)
+                }
+            }.font(.subheadline)
+        }
+        if let verification = report.maxDEXVerification {
+            ForEach(Array(verification.lines.enumerated()), id: \.offset) { _, line in
+                Text(line).font(.caption2).textSelection(.enabled)
+            }
+        }
+        if let manifest = report.maxManifestVerification {
+            ForEach(Array(manifest.lines.enumerated()), id: \.offset) { _, line in
+                Text(line).font(.caption2).textSelection(.enabled)
+            }
+        }
+        if let methods = report.maxMethodAudit {
+            DisclosureGroup("MAX: объявления DEX") {
+                ForEach(Array(methods.lines.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.caption2).textSelection(.enabled)
+                }
+            }.font(.subheadline)
+        }
+        if let maxAudit = report.maxPrivacyAudit {
+            DisclosureGroup("MAX: диагностика SDK") {
+                ForEach(Array(maxAudit.lines.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.caption2).textSelection(.enabled)
+                }
+            }.font(.subheadline)
+        }
+    }
+
+    @ViewBuilder private func reportMusicInventory(_ report: Report) -> some View {
+        if let music = report.gisMusicInventory {
+            DisclosureGroup("SDK «Звук»: \(music.sdkClasses) классов · \(music.externalEdges) внешних связей") {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(music.dex) { dex in
+                        DisclosureGroup("\(dex.name): \(dex.sdkClasses)/\(dex.classCount)") {
+                            Text("Классы интеграции: \(dex.integrationClasses) · внешние связи: \(dex.externalEdges)")
+                                .font(.caption2)
+                            if let refs = dex.memberReferences {
+                                Text("SDK: \(refs.sdkMethodIDs) method_id · \(refs.sdkFieldIDs) field_id")
+                                    .font(.caption2)
+                                Text("Внешние сигнатуры: \(refs.externalMethodSignatures) методов · \(refs.externalFieldSignatures) полей")
+                                    .font(.caption2)
+                            }
+                            ForEach(Array(dex.examples.enumerated()), id: \.offset) { _, edge in
+                                Text(edge).font(.caption2).textSelection(.enabled)
+                            }
+                        }.font(.caption)
+                    }
+                    ForEach(Array(music.manifestComponents.enumerated()), id: \.offset) { _, component in
+                        Text(component).font(.caption2).textSelection(.enabled)
+                    }
+                    if let error = music.error { Text(error).font(.caption2).foregroundStyle(Color.orange) }
+                    Text("Неполный граф: JNI, рефлексия, вызовы и ресурсы могут содержать другие зависимости.")
+                        .font(.caption2).foregroundStyle(Color.secondary)
+                }
+            }.font(.subheadline)
+        }
+        if let binary = report.gisMusicBinaryAudit {
+            DisclosureGroup("SDK: JNI, нативные строки и ресурсы") {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(binary.lines.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.caption2).textSelection(.enabled)
+                    }
+                    ForEach(binary.nativeEvidence + binary.resourceEvidence) { file in
+                        DisclosureGroup(file.path) {
+                            ForEach(file.sdkClasses + file.integrationClasses + file.jniSymbols, id: \.self) { name in
+                                Text(name).font(.caption2).textSelection(.enabled)
+                            }
+                        }.font(.caption2)
+                    }
+                    DisclosureGroup("Имена ресурсов zvuk_: \(binary.resourceNames.count)") {
+                        ForEach(binary.resourceNames, id: \.self) { name in
+                            Text(name).font(.caption2).textSelection(.enabled)
+                        }
+                    }
+                }
+            }.font(.subheadline)
+        }
+    }
+
+    @ViewBuilder private func reportMusicResources(_ report: Report) -> some View {
+        if let resources = report.gisResourceAudit {
+            DisclosureGroup("Таблица ресурсов «Звук»: \(resources.sdkResources.count) ID") {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(Array(resources.lines.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.caption2).textSelection(.enabled)
+                    }
+                    ForEach(resources.kinds) { kind in
+                        Text("\(kind.name): \(kind.count)").font(.caption2)
+                    }
+                    DisclosureGroup("Идентификаторы и файлы") {
+                        ForEach(resources.sdkResources) { resource in
+                            DisclosureGroup("0x" + String(resource.id, radix: 16) + " · " + resource.name) {
+                                Text("\(resource.type) · вариантов \(resource.variants) · " + (resource.tableProtected ? "защищён таблицей" : "не подтверждён для удаления"))
+                                    .font(.caption2)
+                                ForEach(resource.files, id: \.self) { path in
+                                    Text(path).font(.caption2).textSelection(.enabled)
+                                }
+                            }.font(.caption2)
+                        }
+                    }
+                    Text("Требуется проверка ссылок из DEX, XML и нативного кода. Ресурсы сохраняются без изменений.")
+                        .font(.caption2).foregroundStyle(Color.secondary)
+                }
+            }.font(.subheadline)
+        }
+        if let references = report.gisResourceReferences {
+            DisclosureGroup("Ссылки на ресурсы SDK: \(references.protectedIDs.count) защищённых ID") {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(Array(references.lines.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.caption2).textSelection(.enabled)
+                    }
+                    DisclosureGroup("DEX и XML") {
+                        ForEach(references.dex + references.xml) { file in
+                            Text("\(file.path): \(file.ids.count) ID").font(.caption2)
+                        }
+                    }
+                    DisclosureGroup("ID без обнаруженной ссылки") {
+                        ForEach(references.remainingIDs, id: \.self) { id in
+                            Text("0x" + String(id, radix: 16)).font(.caption2).textSelection(.enabled)
+                        }
+                    }
+                }
+            }.font(.subheadline)
+        }
+    }
+
+    @ViewBuilder private func reportMusicGraph(_ report: Report) -> some View {
+        if let graph = report.gisMusicGraph {
+            DisclosureGroup("Граф SDK: \(graph.scannedClasses)/\(graph.expectedClasses) классов") {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(graph.lines.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.caption2).textSelection(.enabled)
+                    }
+                    DisclosureGroup("Примеры внешних зависимостей") {
+                        ForEach(Array(graph.examples.enumerated()), id: \.offset) { _, edge in
+                            Text(edge).font(.caption2).textSelection(.enabled)
+                        }
+                    }
+                    if !graph.candidateExamples.isEmpty {
+                        DisclosureGroup("Кандидаты только для ручной проверки") {
+                            ForEach(graph.candidateExamples, id: \.self) { name in
+                                Text(name).font(.caption2).textSelection(.enabled)
+                            }
+                        }
+                    }
+                }
+            }.font(.subheadline)
+        }
+    }
+
+    @ViewBuilder private func reportNative(_ report: Report) -> some View {
+        if let audit = report.gisNativeAudit {
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 5) {
+                    if let sha = audit.sha256 {
+                        Text("SHA-256: " + sha).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                    }
+                    if let error = audit.error {
+                        Text(error).font(.caption).foregroundStyle(Color.orange)
+                    } else {
+                        Text(audit.knownLibrary ? "Известная библиотека: \(audit.matchedInstructions)/\(audit.expectedInstructions) инструкций" : (audit.dynamicEligible ? "Доступен экспериментальный динамический режим" : "Неизвестная библиотека: только диагностика"))
+                            .font(.caption).foregroundStyle(audit.knownLibrary ? Color.green : Color.orange)
+                        Text("Найдено: \(audit.found)/\(audit.features.count) ключей · Со ссылками: \(audit.referenced)")
+                            .font(.caption).monospacedDigit()
+                        if let signatures = audit.signatures {
+                            DisclosureGroup("Сигнатуры: \(audit.uniqueSignatures)/\(signatures.count) однозначных") {
+                                ForEach(signatures) { site in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Исходное смещение: 0x" + String(site.originalOffset, radix: 16))
+                                            .font(.caption2).textSelection(.enabled)
+                                        Text(site.offsets.isEmpty ? "Не найдено" : site.offsets.count > 1 ? "Неоднозначно (2 или более)" : "Один кандидат")
+                                            .font(.caption2).foregroundStyle(site.unique ? Color.secondary : Color.orange)
+                                        ForEach(site.offsets, id: \.self) { offset in
+                                            Text("Кандидат: 0x" + String(offset, radix: 16))
+                                                .font(.caption2).textSelection(.enabled)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if let matches = audit.relocationSignatures {
+                            DisclosureGroup("Маскированные сигнатуры: \(audit.uniqueRelocations)/\(matches.count)") {
+                                Text("Кандидаты с проверкой контекста перехода; не разрешают запись.").font(.caption2)
+                                ForEach(matches) { site in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Исходное: 0x" + String(site.originalOffset, radix: 16)).font(.caption2)
+                                        Text(site.searchLimited ? "Лимит поиска" : site.offsets.isEmpty ? "Не найдено" : site.unique ? "Один кандидат" : "Неоднозначно (2 или более)")
+                                            .font(.caption2).foregroundStyle(site.unique ? Color.secondary : Color.orange)
+                                        ForEach(site.offsets, id: \.self) { offset in
+                                            Text("Кандидат: 0x" + String(offset, radix: 16)).font(.caption2).textSelection(.enabled)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if let proposal = audit.proposal {
+                            DisclosureGroup("План-кандидат: \(proposal.resolved)/\(proposal.expected) · \(proposal.completeGroups)/\(proposal.groups.count) групп") {
+                                Text("JSON-план только для диагностики. При сборке выполняется новый поиск по исходному SHA-256.").font(.caption2)
+                                ForEach(proposal.groups) { group in
+                                    DisclosureGroup("\(group.title) · \(group.changes.count)/\(group.expected)") {
+                                        ForEach(group.changes) { change in
+                                            Text("0x" + String(change.offset, radix: 16) + ": " + String(change.oldWord, radix: 16) + " → " + String(change.newWord, radix: 16))
+                                                .font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                                        }
+                                        ForEach(group.unresolved, id: \.self) { offset in
+                                            Text("Не подтверждено: 0x" + String(offset, radix: 16))
+                                                .font(.caption2).foregroundStyle(Color.orange)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        ForEach(audit.features) { feature in
+                            DisclosureGroup {
+                                ForEach(feature.anchors, id: \.self) { offset in
+                                    Text("Строка: 0x" + String(offset, radix: 16)).font(.caption2).textSelection(.enabled)
+                                }
+                                ForEach(Array(feature.references.enumerated()), id: \.offset) { _, reference in
+                                    Text("ADRP 0x" + String(reference.adrpOffset, radix: 16) + " → ADD 0x" + String(reference.addOffset, radix: 16))
+                                        .font(.caption2).textSelection(.enabled)
+                                }
+                                if feature.truncated { Text("Достигнут лимит диагностики").font(.caption2) }
+                            } label: {
+                                Text("\(feature.key) · \(feature.anchors.count)/\(feature.references.count)")
+                                    .font(.caption2)
+                            }
+                        }
+                    }
+                    Text("Кандидаты не подтверждают работоспособность Android.").font(.caption2).foregroundStyle(Color.secondary)
+                    DisclosureGroup("Файлы SDK: \(audit.sdkCandidates.count)" + (audit.sdkInventoryTruncated ? "+" : "")) {
+                        Text("Поиск по именам; не доказательство отсутствия зависимостей.").font(.caption2)
+                        ForEach(audit.sdkCandidates, id: \.self) { path in
+                            Text(path).font(.caption2).textSelection(.enabled)
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            } label: {
+                Text("Нативная диагностика 2ГИС").font(.subheadline.weight(.semibold))
+            }
+        }
+    }
+
+    @ViewBuilder private func reportCompatibility(_ report: Report) -> some View {
+        ForEach(report.compatibility) { item in
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.status).font(.caption).foregroundStyle(.secondary)
+                    ForEach(Array(report.candidates.filter { $0.patch == item.patch }.enumerated()), id: \.offset) { _, hit in
+                        Text("Кандидат · \(hit.file): \(hit.target)")
+                            .font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                    }
+                    ForEach(item.missingRules, id: \.self) { Text("Нет: \($0)").font(.caption2).textSelection(.enabled) }
+                    ForEach(item.ambiguousRules, id: \.self) { Text("Дубликат: \($0)").font(.caption2).textSelection(.enabled) }
+                    ForEach(item.unexpectedRules, id: \.self) { Text("Неожиданно: \($0)").font(.caption2).textSelection(.enabled) }
+                    ForEach(Array(report.hits.filter { $0.patch == item.patch }.enumerated()), id: \.offset) { _, hit in
+                        Text("\(hit.file): \(hit.target)").font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            } label: {
+                HStack {
+                    Text(item.patch.title)
+                    Spacer()
+                    Text("\(item.matched)/\(item.expected)").monospacedDigit()
+                        .foregroundStyle(item.ready ? Color.green : Color.orange)
+                }.font(.subheadline)
+            }
+        }
     }
 
 

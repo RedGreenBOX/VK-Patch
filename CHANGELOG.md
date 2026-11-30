@@ -1,3 +1,9 @@
+# 0.73.1
+
+- Split the large SwiftUI compatibility report builder into seven independent sections to reduce type-check complexity without type erasure or omitted diagnostics.
+- Build the signed app directly in the DMG staging directory; avoid duplicating the bundled JDK and app. Keep the prior image until the replacement verifies.
+- Default to native LZFSE/ULFO compression (macOS 10.11+); retain an opt-in UDZO comparison and log image size/create/verify timings. Preserve all tests and signing checks.
+
 # 0.73.0
 
 - Add bounded local storage provenance for original receiver fields, object arrays, Bundle, HashMap/Map and JSONObject, with alias, overwrite and clear handling.
