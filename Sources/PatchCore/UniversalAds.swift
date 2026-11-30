@@ -97,6 +97,7 @@ enum UniversalAds {
                         privacy: inout UniversalPrivacy.Accumulator?, categories: Set<UniversalModification> = [.banners]) throws -> Inspection {
         var lines = source.components(separatedBy: "\n")
         var owner: String?, inMethod = false
+        var sdkInternal = false
         var methodEvidence = UniversalPrivacy.MethodEvidence()
         var names = Set<String>(), findings: [UniversalAdReport.Finding] = []
         var patchable = 0, review = 0
@@ -107,6 +108,7 @@ enum UniversalAds {
                 guard owner == nil, let cls = line.split(whereSeparator: \.isWhitespace).last,
                       cls.hasPrefix("L"), cls.hasSuffix(";") else { throw invalid }
                 owner = String(cls)
+                sdkInternal = UniversalModificationRules.isSDKInternal(String(cls))
                 if let name = sdk(String(cls)) { names.insert(name) }
                 if privacy != nil { privacy?.record(UniversalPrivacy.classSignals(String(cls)), file:file,line:i+1,target:String(cls)) }
             }
@@ -144,7 +146,7 @@ enum UniversalAds {
             }
             let knownSDK = sdk(target)
             if let knownSDK { names.insert(knownSDK) }
-            guard let owner, !UniversalModificationRules.isSDKInternal(owner) else { continue }
+            guard owner != nil, !sdkInternal else { continue }
             let rule = UniversalModificationRules.rule(target)
             let recognized = rule.map { validRegisters(String(line[regs]), opcode: opcode, expected: $0.registers, baseOpcode: $0.opcode) } ?? false
             if recognized, let rule { available[rule.category, default: 0] += 1 }
@@ -286,7 +288,7 @@ enum UniversalAds {
                      changedFiles: changes.count, findings: findings, privacy: privacy?.report(),
                      modifications: UniversalModification.allCases.map { category in
                          let count = available[category] ?? 0
-                         return .init(category:category,available:count,selected:categories.contains(category),
+                         return .init(category:category,available:count,selected:apply && categories.contains(category),
                                       changed:apply && categories.contains(category) ? count : 0)
                      })
     }
