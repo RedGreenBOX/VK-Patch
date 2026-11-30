@@ -105,9 +105,9 @@ public enum Pipeline {
         }
         return text
     }
-    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         if input.pathExtension.lowercased() == "apks" {
-            guard !arm64Only, nativeOptions.isEmpty, dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning, !musicGroupPruning else {
+            guard !arm64Only, nativeOptions.isEmpty, dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning, !musicGroupPruning, !universalAds, approvedAdSHA == nil else {
                 throw PatchError("Оптимизация ARM64 и нативные патчи доступны для самостоятельного APK.")
             }
             return try runPackageSet(input: input, output: output, selected: requested, tools: tools,
@@ -115,13 +115,13 @@ public enum Pipeline {
         }
         return try runAPK(input: input, output: output, selected: requested, tools: tools,
             autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers,
-            arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, progress: progress)
+            arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, universalAds: universalAds, approvedAdSHA: approvedAdSHA, progress: progress)
     }
 
     private static func runAPK(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools,
                                autoSelect: Bool, compatibleOnly: Bool, scanWorkers: Int?, arm64Only: Bool = false,
                                nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil,
-                               musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, allowSplitBase: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+                               musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, allowSplitBase: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         let inventory = try APKArchive.read(input, requireCaseInsensitivePaths: false)
@@ -131,7 +131,20 @@ public enum Pipeline {
         let identity = try APKInspector.identify(input)
         progress(Event(step: 0, total: total, message: "Структура APK: \(inventory.entries.count) файлов · \(inventory.dex.count) DEX · \(inventory.expandedSize / 1_048_576) МиБ распакованных данных.", kind: .activity))
         guard !identity.isSplit || allowSplitBase else { throw PatchError("Для split APK откройте набор APKS.") }
-        guard let profile = ApplicationProfile(rawValue: identity.package) else { throw PatchError("Неподдерживаемое приложение: \(identity.package).") }
+        let profile = ApplicationProfile(rawValue: identity.package)
+        let adSHA: String?
+        if universalAds {
+            guard !identity.isSplit, requested.isEmpty, !autoSelect, !arm64Only, nativeOptions.isEmpty,
+                  dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning, !musicGroupPruning else {
+                throw PatchError("Универсальный режим используется отдельно от пресетов и только для самостоятельного APK.")
+            }
+            let digest = try GISNativePlan.digestFile(input)
+            guard analysis || approvedAdSHA == digest else { throw PatchError("Сначала выполните анализ этого APK. SHA-256 изменился или анализ отсутствует.") }
+            adSHA = digest
+        } else {
+            guard profile != nil, approvedAdSHA == nil else { throw PatchError("Неподдерживаемое приложение: \(identity.package). Используйте универсальный режим.") }
+            adSHA = nil
+        }
         if musicGroupPruning && !musicPruning {
             throw PatchError("2ГИС: групповое удаление требует пробного удаления SDK.")
         }
@@ -180,11 +193,13 @@ public enum Pipeline {
                 nativePlan = plan
             } else { nativePlan = nil }
         } else { nativePlan = nil }
-        let selected = autoSelect ? Set(profile.patches) : requested
-        guard !selected.isEmpty, selected.isSubset(of: Set(profile.patches)) else {
-            throw PatchError("Выберите подходящие модификации для \(profile.title).")
+        let selected = autoSelect ? Set(profile?.patches ?? []) : requested
+        if !universalAds {
+            guard let profile, !selected.isEmpty, selected.isSubset(of: Set(profile.patches)) else {
+                throw PatchError("Выберите подходящие модификации для приложения.")
+            }
         }
-        progress(Event(step: 0, total: total, message: "\(profile.title) · \(identity.versionName ?? "?") (\(identity.versionCode ?? "?"))"))
+        progress(Event(step: 0, total: total, message: "\(universalAds ? "Универсальный режим · " + identity.package : (profile?.title ?? identity.package)) · \(identity.versionName ?? "?") (\(identity.versionCode ?? "?"))"))
         if let output { guard input.resolvingSymlinksInPath().standardizedFileURL != output.resolvingSymlinksInPath().standardizedFileURL, output.pathExtension.lowercased() == "apk", !fm.fileExists(atPath: output.path) else { throw PatchError("Выходной APK должен иметь новое имя и не существовать.") } }
         var completed = 0
         func activity(_ message: String, scanned: Int? = nil, matches: Int? = nil) {
@@ -279,10 +294,24 @@ public enum Pipeline {
             activity("2ГИС: рассчитан экспериментальный план. Совпадение сигнатур не подтверждает работу Android.")
         }
         event(1, "Поиск в Smali: \(selected.count) категорий · \(RuleCatalog.entries.filter { selected.contains($0.patch) }.count) правил каталога; динамические точки подсчитываются при сканировании…")
-        var report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources, allowSplitBase: allowSplitBase) { scanned, matches, message in
-            activity(message, scanned: scanned, matches: matches)
+        var report: Report
+        if let adSHA {
+            guard try GISNativePlan.digestFile(input) == adSHA else { throw PatchError("Исходный APK изменился во время декомпиляции.") }
+            let expected = try UniversalAds.expected(apk: input, archive: inventory)
+            activity("Универсальный анализ рекламных SDK и вызовов…")
+            let ads = try UniversalAds.run(root: decoded, expected: expected, identity: identity, sha: adSHA, apply: !analysis) { done, total in
+                activity("Универсальная реклама: \(done)/\(total) классов", scanned: done)
+            }
+            report = Report(package: identity.package, analysisOnly: analysis, selected: [], hits: [],
+                            scannedFiles: ads.scannedFiles, skippedFiles: 0, versionName: identity.versionName,
+                            versionCode: identity.versionCode, candidates: [], compatibility: [], strict: true)
+            report.universalAds = ads
+        } else {
+            report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources, allowSplitBase: allowSplitBase) { scanned, matches, message in
+                activity(message, scanned: scanned, matches: matches)
+            }
         }
-        if profile == .gis && analysis {
+        if profile == .gis && analysis && !universalAds {
             activity("2ГИС: поиск нативных ключей конфигурации и ссылок ARM64…")
             report.gisNativeAudit = GISNativeScanner.audit(root: decoded, inventory: inventory)
             activity("2ГИС: инвентаризация классов и прямых зависимостей SDK «Звук»…")
@@ -310,7 +339,7 @@ public enum Pipeline {
         }
         progress(Event(step: completed, total: total, message: report.diagnosticLines.joined(separator: "\n"), kind: .output))
         event(2, analysis ? "Анализ завершён · " + report.analysisSummary :
-            report.canPublish ? "Пересборка APK · \(report.appliedPatches?.count ?? 0) из \(report.selected.count) категорий…" : "Совместимость не подтверждена. APK не создан.")
+            report.canPublish ? (universalAds ? "Пересборка APK · отключено \(report.universalAds?.changedCalls ?? 0) рекламных вызовов…" : "Пересборка APK · \(report.appliedPatches?.count ?? 0) из \(report.selected.count) категорий…") : "Совместимость не подтверждена. APK не создан.")
         guard let output, report.canPublish else { return report }
         let unsigned = root.appendingPathComponent("unsigned.apk"), aligned = root.appendingPathComponent("aligned.apk"), signed = root.appendingPathComponent("signed.apk")
         var pruneSource: GISMusicPruning.Snapshot?

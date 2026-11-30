@@ -161,7 +161,9 @@ public struct Report: Codable, Sendable {
     public internal(set) var gisMusicIsolation: GISMusicIsolationResult? = nil
     public internal(set) var gisMusicPruning: GISMusicPruningResult? = nil
     public internal(set) var arm64Only: Bool? = nil
+    public internal(set) var universalAds: UniversalAdReport? = nil
     public var canApply: Bool {
+        if let universalAds { return universalAds.canApply }
         guard !selected.isEmpty, !hits.isEmpty else { return false }
         if !strict { return true }
         return skippedFiles == 0 &&
@@ -193,6 +195,7 @@ public struct Report: Codable, Sendable {
         return selected.filter { !appliedPatches.contains($0) }
     }
     public var canPublish: Bool {
+        if let universalAds { return !analysisOnly && universalAds.canApply && universalAds.changedCalls == universalAds.patchableCalls }
         guard !analysisOnly, let appliedPatches, !appliedPatches.isEmpty,
               Set(appliedPatches).count == appliedPatches.count else { return false }
         return validatesSubset(Set(appliedPatches))
@@ -200,9 +203,13 @@ public struct Report: Codable, Sendable {
     public var matchedRules: Int { compatibility.reduce(0) { $0 + $1.matched } }
     public var expectedRules: Int { compatibility.reduce(0) { $0 + $1.expected } }
     public var analysisSummary: String {
-        "Правил: \(matchedRules)/\(expectedRules) · Категорий к применению: \(compatiblePatches.count)/\(selected.count)"
+        if let universalAds {
+            return "Рекламных вызовов: \(universalAds.patchableCalls) · отключено \(universalAds.changedCalls) · для проверки \(universalAds.reviewCalls)"
+        }
+        return "Правил: \(matchedRules)/\(expectedRules) · Категорий к применению: \(compatiblePatches.count)/\(selected.count)"
     }
     public var diagnosticLines: [String] {
+        if let universalAds { return [analysisSummary] + universalAds.lines }
         var lines = [analysisSummary,
                      "Проверено файлов: \(scannedFiles) · Пропущено: \(skippedFiles) · Кандидатов: \(candidates.count)"]
         for item in compatibility {

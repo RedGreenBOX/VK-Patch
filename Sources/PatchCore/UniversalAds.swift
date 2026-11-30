@@ -1,0 +1,238 @@
+import Foundation
+
+public struct UniversalAdReport: Codable, Sendable {
+    public struct Finding: Codable, Sendable, Identifiable {
+        public var id: String { file + ":" + String(line) }
+        public let file: String
+        public let line: Int
+        public let target: String
+        public let sdk: String
+        public let patchable: Bool
+    }
+    public let sourceSHA256: String
+    public let scannedFiles: Int
+    public let expectedFiles: Int
+    public let sdkNames: [String]
+    public let manifestComponents: [String]
+    public let patchableCalls: Int
+    public let reviewCalls: Int
+    public let changedCalls: Int
+    public let changedFiles: Int
+    public let findings: [Finding]
+    public var canApply: Bool { scannedFiles == expectedFiles && expectedFiles > 0 && patchableCalls > 0 }
+    public var lines: [String] {
+        ["SDK: \(sdkNames.joined(separator: ", "))",
+         "Проверено классов: \(scannedFiles)/\(expectedFiles). Точных вызовов: \(patchableCalls). Для проверки: \(reviewCalls).",
+         "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles).",
+         "До 300 примеров. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. SDK и ресурсы не удаляются.",
+         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 }
+    }
+}
+
+enum UniversalAds {
+    static let sdks: [(String,String)] = [
+        ("Lcom/google/android/gms/ads/","Google Mobile Ads"),
+        ("Lcom/applovin/","AppLovin MAX"), ("Lcom/facebook/ads/","Meta Audience Network"),
+        ("Lcom/yandex/mobile/ads/","Yandex Ads"), ("Lcom/unity3d/ads/","Unity Ads"),
+        ("Lcom/unity3d/services/banners/","Unity Ads"), ("Lcom/ironsource/","ironSource"),
+        ("Lcom/unity3d/mediation/","LevelPlay"), ("Lcom/bytedance/sdk/openadsdk/","Pangle"),
+        ("Lcom/mbridge/msdk/","Mintegral"), ("Lcom/inmobi/ads/","InMobi"),
+        ("Lcom/vungle/","Vungle"), ("Lcom/my/target/","myTarget"), ("Lcom/vk/ads/","VK Ads")
+    ]
+    // Exact void banner requests. Do not modify callbacks, rewarded actions,
+    // billing, return values, signature checks or SDK internals.
+    static let bannerCalls: [String: Int] = [
+        "Lcom/google/android/gms/ads/AdView;->loadAd(Lcom/google/android/gms/ads/AdRequest;)V": 2,
+        "Lcom/google/android/gms/ads/BaseAdView;->loadAd(Lcom/google/android/gms/ads/AdRequest;)V": 2,
+        "Lcom/google/android/gms/ads/admanager/AdManagerAdView;->loadAd(Lcom/google/android/gms/ads/admanager/AdManagerAdRequest;)V": 2,
+        "Lcom/applovin/mediation/ads/MaxAdView;->loadAd()V": 1,
+        "Lcom/facebook/ads/AdView;->loadAd()V": 1,
+        "Lcom/facebook/ads/AdView;->loadAd(Lcom/facebook/ads/AdView$AdViewLoadConfig;)V": 2,
+        "Lcom/yandex/mobile/ads/banner/BannerAdView;->loadAd(Lcom/yandex/mobile/ads/common/AdRequest;)V": 2,
+        "Lcom/unity3d/services/banners/BannerView;->load()V": 1,
+        "Lcom/my/target/ads/MyTargetView;->load()V": 1
+    ]
+    private static let invalid = PatchError("Универсальная реклама: неполный или некорректный Smali. APK не создан.")
+    private static let invocation = try! NSRegularExpression(pattern: #"^(invoke-[a-z]+(?:/range)?)\s+\{([^}]*)\},\s*(L[^\s;]+;->([^\s(]+)\([^\s]*\)[^\s]+)\s*(?:#.*)?$"#)
+    private static let adNames: Set<String> = ["loadad","showad","requestad","loadbanner","showbanner","loadinterstitial","showinterstitial","loadrewardedad","showrewardedad","loadnativead","shownativead","requestads","showads"]
+    static func sdk(_ descriptor: String) -> String? { sdks.first { descriptor.hasPrefix($0.0) }?.1 }
+    private static func register(_ text: String) -> (Character, Int)? {
+        let s = text.trimmingCharacters(in: .whitespaces)
+        guard let first = s.first, first == "p" || first == "v",
+              !s.dropFirst().isEmpty, s.dropFirst().utf8.allSatisfy({ (48...57).contains($0) }),
+              let n = Int(s.dropFirst()), n <= 65535 else { return nil }
+        return (first,n)
+    }
+    static func validRegisters(_ text: String, opcode: String, expected: Int) -> Bool {
+        if opcode == "invoke-virtual" {
+            let parts = text.components(separatedBy: ",")
+            return parts.count == expected && parts.allSatisfy { register($0) != nil }
+        }
+        if opcode == "invoke-virtual/range" {
+            let parts = text.components(separatedBy: "..")
+            if expected == 1, parts.count == 1 { return register(parts[0]) != nil }
+            guard parts.count == 2, let first = register(parts[0]), let last = register(parts[1]), first.0 == last.0 else { return false }
+            return last.1 - first.1 + 1 == expected
+        }
+        return false
+    }
+    struct Inspection {
+        let owner: String
+        let output: String
+        let sdkNames: Set<String>
+        let patchable: Int
+        let review: Int
+        let findings: [UniversalAdReport.Finding]
+    }
+    static func inspect(_ source: String, file: String, apply: Bool, findingLimit: Int = 300) throws -> Inspection {
+        var lines = source.components(separatedBy: "\n")
+        var owner: String?, inMethod = false
+        var names = Set<String>(), findings: [UniversalAdReport.Finding] = []
+        var patchable = 0, review = 0
+        for i in lines.indices {
+            let line = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.hasPrefix(".class ") || line.hasPrefix(".class\t") {
+                guard owner == nil, let cls = line.split(whereSeparator: \.isWhitespace).last,
+                      cls.hasPrefix("L"), cls.hasSuffix(";") else { throw invalid }
+                owner = String(cls)
+                if let name = sdk(String(cls)) { names.insert(name) }
+            }
+            if line.hasPrefix(".method ") || line.hasPrefix(".method\t") {
+                guard !inMethod else { throw invalid }
+                inMethod = true
+            }
+            if line == ".end method" {
+                guard inMethod else { throw invalid }
+                inMethod = false
+            }
+            guard inMethod, line.hasPrefix("invoke-"),
+                  let match = invocation.firstMatch(in: line, range: NSRange(line.startIndex..<line.endIndex, in: line)),
+                  let op = Range(match.range(at: 1), in: line),
+                  let regs = Range(match.range(at: 2), in: line),
+                  let dest = Range(match.range(at: 3), in: line),
+                  let methodRange = Range(match.range(at: 4), in: line) else { continue }
+            let target = String(line[dest]), opcode = String(line[op]), method = String(line[methodRange]).lowercased()
+            let knownSDK = sdk(target)
+            if let knownSDK { names.insert(knownSDK) }
+            guard let owner, sdk(owner) == nil else { continue }
+            let actionable = bannerCalls[target].map { validRegisters(String(line[regs]), opcode: opcode, expected: $0) } ?? false
+            let diagnostic = adNames.contains(method) ||
+                (knownSDK != nil && ["load","show","display","request","initialize"].contains(method))
+            guard actionable || diagnostic else { continue }
+            if actionable {
+                patchable += 1
+                if apply {
+                    let indent = lines[i].prefix(while: { $0 == " " || $0 == "\t" })
+                    let end = lines[i].hasSuffix("\r") ? "\r" : ""
+                    // Keep an instruction at branch and try boundaries.
+                    lines[i] = String(indent) + "nop # VKPatch: banner request disabled" + end
+                }
+            } else { review += 1 }
+            if findings.count < findingLimit {
+                findings.append(.init(file: file, line: i+1, target: target,
+                    sdk: knownSDK ?? "Неизвестный рекламный метод", patchable: actionable))
+            }
+        }
+        guard let owner, !inMethod else { throw invalid }
+        return .init(owner: owner, output: apply ? lines.joined(separator: "\n") : source,
+                     sdkNames: names, patchable: patchable, review: review, findings: findings)
+    }
+
+    static func expected(apk: URL, archive: APKArchive) throws -> [String: Int] {
+        guard !archive.dex.isEmpty, archive.dex.count <= 64 else { throw invalid }
+        var result: [String: Int] = [:]
+        for name in archive.dex.sorted() {
+            let data = try APKInspector.readEntry(apk, name: name, maxBytes: 128 * 1024 * 1024)
+            guard UInt64(data.count) == archive.entries[name]?.size, data.count >= 112,
+                  data.prefix(4).elementsEqual([0x64,0x65,0x78,0x0a]),
+                  ["035","037","038","039","040"].contains(String(decoding: data[4..<7], as: UTF8.self)), data[7] == 0 else { throw invalid }
+            func word(_ p: Int) -> Int {
+                Int(data[p]) | (Int(data[p+1]) << 8) | (Int(data[p+2]) << 16) | (Int(data[p+3]) << 24)
+            }
+            let count = word(96), offset = word(100)
+            guard word(32) == data.count, word(36) == 112, word(40) == 0x12345678,
+                  offset <= data.count, count <= 65_536, count <= (data.count-offset)/32,
+                  count == 0 || (offset >= 112 && offset % 4 == 0) else { throw invalid }
+            let folder = name == "classes.dex" ? "smali" : "smali_" + String(name.dropLast(4))
+            result[folder] = count
+        }
+        guard result.values.reduce(0,+) <= 200_000 else { throw invalid }
+        return result
+    }
+
+    static func run(root: URL, expected: [String: Int], identity: APKIdentity, sha: String,
+                    apply: Bool, progress: (Int, Int) -> Void) throws -> UniversalAdReport {
+        let fm = FileManager.default
+        let rootPath = Engine.scanPath(root.resolvingSymlinksInPath().path)
+        let manifestURL = root.appendingPathComponent("AndroidManifest.xml")
+        let m = try manifestURL.resourceValues(forKeys: [.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard m.isRegularFile == true, m.isSymbolicLink != true,
+              let size = m.fileSize, size <= APKInspector.maxManifestBytes else { throw invalid }
+        let manifest = try Data(contentsOf: manifestURL)
+        var names = Set<String>(), components = Set<String>()
+        let actual = try APKInspector.parse(manifest) { node in
+            guard let name = node.androidStrings["name"] else { return }
+            if let provider = sdk("L" + name.replacingOccurrences(of: ".", with: "/") + ";") {
+                names.insert(provider); components.insert(node.name + ": " + name)
+            }
+        }
+        guard actual == identity, !identity.isSplit else { throw invalid }
+        let keys: [URLResourceKey] = [.isDirectoryKey,.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]
+        let dirs = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: keys)
+            .filter { $0.lastPathComponent == "smali" || $0.lastPathComponent.hasPrefix("smali_classes") }
+        guard Set(dirs.map(\.lastPathComponent)) == Set(expected.keys) else { throw invalid }
+        var scanned = 0, patchable = 0, review = 0, totalBytes = 0, plannedBytes = 0
+        var findings: [UniversalAdReport.Finding] = [], owners = Set<String>()
+        var changes: [(url: URL, before: String, after: String)] = []
+        let total = expected.values.reduce(0,+)
+        for dir in dirs.sorted(by: { $0.path < $1.path }) {
+            let prefix = rootPath + "/" + dir.lastPathComponent + "/"
+            let info = try dir.resourceValues(forKeys: Set(keys))
+            guard info.isDirectory == true, info.isSymbolicLink != true,
+                  Engine.scanPath(dir.resolvingSymlinksInPath().path) + "/" == prefix else { throw invalid }
+            var failed = false, count = 0
+            guard let entries = fm.enumerator(at: dir, includingPropertiesForKeys: keys, options: [],
+                errorHandler: { _, _ in failed = true; return false }) else { throw invalid }
+            for case let file as URL in entries {
+                let info = try file.resourceValues(forKeys: Set(keys))
+                guard info.isSymbolicLink != true else { throw invalid }
+                if info.isDirectory == true { continue }
+                let path = Engine.scanPath(file.path)
+                guard info.isRegularFile == true, file.pathExtension == "smali",
+                      path.hasPrefix(prefix), Engine.scanPath(file.resolvingSymlinksInPath().path) == path,
+                      let size = info.fileSize, size > 0, size <= 8 * 1024 * 1024,
+                      totalBytes <= 2 * 1024 * 1024 * 1024 - size else { throw invalid }
+                totalBytes += size
+                let source = try String(contentsOf: file, encoding: .utf8)
+                let relative = String(path.dropFirst(rootPath.count + 1))
+                let result = try inspect(source, file: relative, apply: apply, findingLimit: max(0,300-findings.count))
+                guard owners.insert(result.owner).inserted else { throw invalid }
+                names.formUnion(result.sdkNames); findings += result.findings
+                patchable += result.patchable; review += result.review
+                if apply && result.patchable > 0 {
+                    guard plannedBytes <= 64 * 1024 * 1024 - size, patchable <= 10_000 else { throw invalid }
+                    plannedBytes += size
+                    let verified = try inspect(result.output, file: relative, apply: false, findingLimit: 0)
+                    guard verified.owner == result.owner, verified.patchable == 0 else { throw invalid }
+                    changes.append((file, source, result.output))
+                }
+                count += 1; scanned += 1
+                guard scanned <= total else { throw invalid }
+                if scanned % 1024 == 0 { progress(scanned, total) }
+            }
+            guard !failed, count == expected[dir.lastPathComponent] else { throw invalid }
+        }
+        guard scanned == total else { throw invalid }
+        progress(scanned, total)
+        if apply {
+            for change in changes {
+                guard try String(contentsOf: change.url, encoding: .utf8) == change.before else { throw invalid }
+                try change.after.write(to: change.url, atomically: true, encoding: .utf8)
+            }
+        }
+        return .init(sourceSHA256: sha, scannedFiles: scanned, expectedFiles: total,
+                     sdkNames: names.sorted(), manifestComponents: components.sorted(),
+                     patchableCalls: patchable, reviewCalls: review, changedCalls: apply ? patchable : 0,
+                     changedFiles: changes.count, findings: findings)
+    }
+}

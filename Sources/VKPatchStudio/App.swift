@@ -26,6 +26,12 @@ import PatchCore
     @Published var apkPresentation: APKPresentation?
     private var presentationTask: Task<Void, Never>?
     @Published var selected = Set<Patch>()
+    @Published var universalAdMode = false
+    var canUseUniversalAds: Bool { identity?.isSplit == false && input?.pathExtension.lowercased() == "apk" }
+    var approvedAdSHA: String? {
+        guard let report, report.analysisOnly, let ads = report.universalAds, ads.canApply else { return nil }
+        return ads.sourceSHA256
+    }
     @Published var gisARM64Only = false
     @Published var gisDynamicNative = false
     @Published private(set) var gisDynamicSHA: String?
@@ -146,7 +152,7 @@ import PatchCore
         gisDynamicNative = false; gisDynamicSHA = nil; gisMusicCleanup = false; gisMusicIsolation = false; gisMusicBlockStartup = false; gisMusicPruning = false; gisMusicGroupPruning = false
         gisARM64Only = false; gisAdStories = false; gisSaluteFlag = false; gisBrandedBanners = false; gisZvukFlags = false; gisCommercialMarkers = false; gisNavigationAds = false
         presentationTask?.cancel()
-        input = url; identity = nil; selected = []; report = nil; output = nil
+        input = url; identity = nil; selected = []; report = nil; output = nil; universalAdMode = false
         applicationIcon = nil; apkPresentation = nil
         step = 0; total = 0; failed = false; activity = ""; operationJournal = OperationJournal()
         scanned = nil; matches = nil; startedAt = nil; endedAt = nil; lastMessageAt = nil
@@ -177,10 +183,12 @@ import PatchCore
                         apkPresentation = preview
                         applicationIcon = preview?.icons.lazy.compactMap { NSImage(data: $0) }.first
                     }
+                } else if !info.isSplit && !isPackageSet {
+                    universalAdMode = true
+                    status = "Универсальный режим: \(info.package). Сначала выполните анализ рекламы."
                 } else {
                     failed = true
-                    status = info.isSplit ? "Для split APK откройте полный набор APKS." :
-                        "Неподдерживаемое приложение: \(info.package)."
+                    status = "Для неизвестных split-приложений нужен самостоятельный APK."
                 }
             } catch {
                 failed = true; status = error.localizedDescription
@@ -188,17 +196,24 @@ import PatchCore
         }
     }
     func start(analysis: Bool, chooseDestination: Bool = false, compatibleOnly: Bool = false) {
-        guard let input, profile != nil, !busy, !checkingTools, !selected.isEmpty else { return }
+        guard let input, !busy, !checkingTools else { return }
+        let universal = universalAdMode
+        guard universal ? canUseUniversalAds : (profile != nil && !selected.isEmpty) else { return }
+        let adApproval = universal && !analysis ? approvedAdSHA : nil
+        if universal && !analysis && adApproval == nil {
+            status = "Сначала выполните анализ APK и проверьте найденные рекламные вызовы."
+            return
+        }
         if analysis {
             gisDynamicNative = false
             gisDynamicSHA = nil
             if !gisFixedARM64 { gisARM64Only = false }
         }
-        if !analysis && profile == .gis && gisARM64Only && !gisCanUseARM64 {
+        if !universal && !analysis && profile == .gis && gisARM64Only && !gisCanUseARM64 {
             failed = true; status = "2ГИС: выполните анализ совместимости ARM64."
             return
         }
-        if !analysis && profile == .gis && gisARM64Only && !gisFixedARM64 && !gisDynamicNative {
+        if !universal && !analysis && profile == .gis && gisARM64Only && !gisFixedARM64 && !gisDynamicNative {
             failed = true; status = "2ГИС: подтвердите экспериментальный динамический режим."
             return
         }
@@ -218,8 +233,8 @@ import PatchCore
                 destination = url
             }
         }
-        let settings = tools, patches = selected, target = destination
-        let arm64Only = profile == .gis && gisCanUseARM64 && gisARM64Only && !analysis
+        let settings = tools, patches = universal ? Set<Patch>() : selected, target = destination
+        let arm64Only = !universal && profile == .gis && gisCanUseARM64 && gisARM64Only && !analysis
         var requestedNative: GISNativeOptions = []
         if arm64Only && (apkPresentation?.hasSupportedNativeLibrary == true || gisDynamicNative) {
             if gisAdStories { requestedNative.insert(.adStories) }
@@ -252,7 +267,7 @@ import PatchCore
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     defer { continuation.finish() }
-                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning) { event in
+                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, universalAds: universal, approvedAdSHA: adApproval) { event in
                         continuation.yield(event)
                     }
                 }.value
@@ -264,7 +279,7 @@ import PatchCore
                     }
                     status = "Анализ завершён · " + result.analysisSummary
                 }
-                else if !result.canPublish { status = "APK не создан: \(result.compatiblePatches.count) из \(result.selected.count) категорий совместимы. Подробности в журнале." }
+                else if !result.canPublish { status = universal ? "APK не создан: нет подтверждённых рекламных вызовов." : "APK не создан: \(result.compatiblePatches.count) из \(result.selected.count) категорий совместимы. Подробности в журнале." }
                 else {
                     output = target
                     if revealResult, let target { NSWorkspace.shared.activateFileViewerSelecting([target]) }
@@ -295,7 +310,8 @@ struct ContentView: View {
     @State private var dropTarget = false
     @State private var focusJournal = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var ready: Bool { model.profile != nil && !model.selected.isEmpty && !model.busy && !model.checkingTools }
+    private var ready: Bool { !model.busy && !model.checkingTools && (model.universalAdMode ? model.canUseUniversalAds : model.profile != nil && !model.selected.isEmpty) }
+    private var readyToModify: Bool { ready && (!model.universalAdMode || model.approvedAdSHA != nil) }
     private var hasInput: Bool { model.input != nil }
     private var workspaceAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.26) }
 
@@ -362,7 +378,9 @@ struct ContentView: View {
                 HStack(alignment: .top, spacing: focusJournal ? 0 : 12) {
                     if !focusJournal {
                         ScrollView {
-                            if model.profile != nil {
+                            if model.universalAdMode && model.canUseUniversalAds {
+                                universalPanel
+                            } else if model.profile != nil {
                                 presets
                             } else {
                                 VStack(alignment: .leading, spacing: 10) {
@@ -461,8 +479,8 @@ struct ContentView: View {
                 .clipShape(RoundedRectangle(cornerRadius: size * 0.21))
                 .accessibilityHidden(true)
         } else {
-            StudioGlyph(symbol: model.identity != nil && model.profile == nil ? "exclamationmark.triangle.fill" : "doc.zipper",
-                        color: model.identity != nil && model.profile == nil ? .orange : StudioPalette.blue, size: size)
+            StudioGlyph(symbol: model.identity != nil && model.profile == nil && !model.canUseUniversalAds ? "exclamationmark.triangle.fill" : "doc.zipper",
+                        color: model.identity != nil && model.profile == nil && !model.canUseUniversalAds ? .orange : StudioPalette.blue, size: size)
         }
     }
 
@@ -482,7 +500,7 @@ struct ContentView: View {
                 HStack(spacing: 12) {
                     applicationGlyph(size: 40)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(model.identity?.profile?.title ?? (model.busy ? "Распознавание…" : "Исходный файл"))
+                        Text(model.identity?.profile?.title ?? model.identity?.package ?? (model.busy ? "Распознавание…" : "Исходный файл"))
                             .font(.headline)
                         Text([model.identity?.versionName, model.identity?.versionCode.map { "сборка \($0)" },
                               model.input?.lastPathComponent].compactMap { $0 }.joined(separator: " · "))
@@ -503,6 +521,32 @@ struct ContentView: View {
             model.load(url)
             return true
         } isTargeted: { dropTarget = $0 && !model.busy && !model.checkingTools }
+    }
+
+    private var universalPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Универсальная реклама", systemImage: "magnifyingglass").font(.headline)
+            Text("Без привязки к пакету и версии APK").font(.caption).foregroundStyle(.secondary)
+            if model.profile != nil {
+                Button("Вернуться к пресетам") { model.universalAdMode = false; model.report = nil; model.output = nil }
+                    .buttonStyle(.bordered).disabled(model.busy || model.checkingTools)
+            }
+            Divider()
+            Label("Рекламные SDK", systemImage: "checkmark.shield").font(.subheadline)
+            Text("AdMob, AppLovin, Meta, Yandex, Unity и другие. Точные вызовы загрузки баннеров отключаются; остальные точки показываются для проверки.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let ads = model.report?.universalAds {
+                Divider()
+                Text("Найдено: \(ads.patchableCalls) · для проверки: \(ads.reviewCalls)").font(.caption.monospacedDigit())
+                if !ads.sdkNames.isEmpty { Text(ads.sdkNames.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary) }
+                if ads.changedCalls > 0 { Text("Отключено: \(ads.changedCalls)").font(.caption) }
+                Button("Подробности анализа") { showReport = true }.buttonStyle(.bordered)
+            } else {
+                Text("1. Анализ APK\n2. Просмотр найденных точек\n3. Модификация и подпись").font(.caption)
+            }
+            Text("Экспериментально. Возможны пустые места и ожидание callback. Не изменяет rewarded, покупки или проверки подписи. Нативная и серверная реклама не гарантируется.")
+                .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(12).modifier(GlassPanel())
     }
 
     private var presets: some View {
@@ -530,6 +574,11 @@ struct ContentView: View {
                     showPatches = true
                 }
             }.disabled(model.busy || model.checkingTools)
+            if model.canUseUniversalAds {
+                Button { model.universalAdMode = true; model.report = nil; model.output = nil } label: {
+                    Label("Универсальный поиск рекламы", systemImage: "magnifyingglass")
+                }.buttonStyle(.bordered).disabled(model.busy || model.checkingTools)
+            }
             if model.gisCanUseARM64 {
                 Divider()
                 Toggle("Только ARM64", isOn: $model.gisARM64Only)
@@ -709,7 +758,7 @@ struct ContentView: View {
                     Button("Требовать совпадения всех категорий") { model.start(analysis: false) }
                     Button("Сохранить APK в другом месте…") { model.start(analysis: false, chooseDestination: true, compatibleOnly: true) }
                 } label: { Image(systemName: "ellipsis.circle") }
-                    .menuStyle(.borderlessButton).fixedSize().disabled(!ready)
+                    .menuStyle(.borderlessButton).fixedSize().disabled(!readyToModify)
                     .help("Дополнительные действия")
                 Button {
                     model.start(analysis: false, compatibleOnly: true)
@@ -717,7 +766,7 @@ struct ContentView: View {
                     Label(model.busy ? "Обработка…" : "Модифицировать APK", systemImage: "wand.and.stars")
                         .frame(width: 165)
                         .padding(.horizontal, 7).padding(.vertical, 4)
-                }.buttonStyle(StudioPrimaryStyle()).disabled(!ready)
+                }.buttonStyle(StudioPrimaryStyle()).disabled(!readyToModify)
             }
             // Identical progress layout in all phases, including idle.
             let done = min(max(model.step, 0), model.total)
@@ -825,6 +874,19 @@ struct ContentView: View {
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
+                        if let ads = report.universalAds {
+                            ForEach(Array(ads.lines.enumerated()), id: \.offset) { _, line in
+                                Text(line).font(.caption2).textSelection(.enabled)
+                            }
+                            ForEach(ads.findings) { finding in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(finding.patchable ? "Отключаемый баннер · " + finding.sdk : "Требует проверки · " + finding.sdk)
+                                        .font(.caption.weight(.medium))
+                                    Text(finding.file + ":" + String(finding.line)).font(.caption2).foregroundStyle(.secondary)
+                                    Text(finding.target).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
                         if let music = report.gisMusicInventory {
                             DisclosureGroup("SDK «Звук»: \(music.sdkClasses) классов · \(music.externalEdges) внешних связей") {
                                 VStack(alignment: .leading, spacing: 5) {

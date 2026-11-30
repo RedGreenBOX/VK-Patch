@@ -1,3 +1,9 @@
+# 0.59.0
+
+- Add a separate universal advertising mode for standalone APKs regardless of package or version, including unknown applications.
+- Detect SDK namespaces, manifest components and candidate advertising calls; disable only exact void banner request callsites, preserving other code, manifest and resources. Require a prior analysis SHA-256 before writing; check decoded class counts per DEX and retain signing/integrity checks.
+- Add UI, JSON, CLI analysis and regression tests. No guarantee of removing custom/native/server ads or runtime compatibility; rewarded/interstitial calls remain diagnostic.
+
 # 0.58.1
 
 - Add conservative resource-ID evidence from DEX byte matches, typed binary XML references, resource maps, text XML and binary resource payloads; propagate protection through table references.
