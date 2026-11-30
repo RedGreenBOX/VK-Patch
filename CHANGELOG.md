@@ -1,3 +1,8 @@
+# 0.19.0
+- Preserve valid parameter metadata in exact SDK patches; fix the 22 missing annotated method targets identified in the VK 62209 user report.
+- Keep strict validation and reject malformed parameter metadata.
+- Four regression tests.
+
 # 0.18.0
 - Add nine guarded VK Video rules for dedicated ad JSON fetch, ad event tracking, and time/interest analytics.
 - Reuse original empty Optional / Completable fallback paths without modifying shared HTTP.

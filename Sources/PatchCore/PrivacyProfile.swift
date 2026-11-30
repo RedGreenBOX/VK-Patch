@@ -91,26 +91,62 @@ enum PrivacyProfile {
     // Duplicate declarations must fail preflight, not crash the Swift process.
     static let byID = Dictionary(grouping: rules, by: \.id).compactMapValues { $0.count == 1 ? $0.first : nil }
 
-    // Separate annotations (including Kotlin/Java metadata) from executable code.
-    // Refuse parameter annotations, complex nested annotations and malformed methods.
+    // Preserve method metadata and baksmali parameter annotations. Parameter
+    // references must use p-registers, which remain stable if locals change.
+    // Malformed or nested annotation blocks still fail closed.
     static func parse(_ body: [String]) -> (registers: String, metadata: [String], code: [String])? {
         var registers: String?, metadata: [String] = [], code: [String] = []
         var inAnnotation = false
+        var parameter: String?
+        var parameterAnnotated = false
+        var seenParameters = Set<String>()
         for line in body {
             let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if inAnnotation {
-                if t.hasPrefix(".annotation") || t.hasPrefix(".subannotation") { return nil }
+                if t.hasPrefix(".annotation") || t.hasPrefix(".subannotation") ||
+                    t.hasPrefix(".param") || t == ".end param" { return nil }
                 metadata.append(line)
                 if t == ".end annotation" { inAnnotation = false }
-            } else if t.hasPrefix(".annotation ") {
-                inAnnotation = true; metadata.append(line)
+                continue
+            }
+            if t.hasPrefix(".annotation ") {
+                if parameter != nil { parameterAnnotated = true }
+                inAnnotation = true
+                metadata.append(line)
+                continue
+            }
+            if t == ".end param" {
+                guard parameter != nil else { return nil }
+                metadata.append(line)
+                parameter = nil
+                parameterAnnotated = false
+                continue
+            }
+            if let _ = parameter {
+                // A plain .param (debug name) needs no terminator, but a
+                // parameter annotation block must end explicitly.
+                if t.isEmpty || t.hasPrefix("#") { metadata.append(line); continue }
+                guard !parameterAnnotated else { return nil }
+                parameter = nil
+            }
+            if t.hasPrefix(".param ") {
+                let tail = t.dropFirst(".param ".count).drop(while: { $0.isWhitespace })
+                let register = String(tail.prefix(while: { !$0.isWhitespace && $0 != "," && $0 != "#" }))
+                guard register.hasPrefix("p"), let index = Int(register.dropFirst()), index >= 0,
+                      register == "p\(index)", seenParameters.insert(register).inserted else { return nil }
+                parameter = register
+                parameterAnnotated = false
+                metadata.append(line)
             } else if t.hasPrefix(".param") || t.hasPrefix(".parameter") || t == ".end annotation" {
                 return nil
             } else if t.hasPrefix(".locals ") || t.hasPrefix(".registers ") {
-                guard registers == nil else { return nil }; registers = line
-            } else { code.append(line) }
+                guard registers == nil else { return nil }
+                registers = line
+            } else {
+                code.append(line)
+            }
         }
-        guard !inAnnotation, let registers else { return nil }
+        guard !inAnnotation, !parameterAnnotated, let registers else { return nil }
         return (registers, metadata, code)
     }
     static func transform(cls: String, signature: String, modifiers: [String], body: [String]) -> (Rule, [String])? {

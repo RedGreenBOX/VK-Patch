@@ -840,3 +840,60 @@ extension PatchCoreTests {
         }
     }
 }
+
+extension PatchCoreTests {
+    func testSDKParameterAnnotationsFromVKReport() {
+        let cases: [(String, String, Bool, Patch, [String])] = [
+            (PrivacyProfile.metrica, "reportEvent(Ljava/lang/String;)V", true, .telemetry, ["p0"]),
+            (PrivacyProfile.metrica, "reportEvent(Ljava/lang/String;Ljava/util/Map;)V", true, .telemetry, ["p0", "p1"]),
+            (PrivacyProfile.metrica, "reportAdRevenue(Lio/appmetrica/analytics/AdRevenue;)V", true, .tracking, ["p0"]),
+            (PrivacyProfile.crash, "recordException(Ljava/lang/Throwable;Lxsna/hep;)V", false, .telemetry, ["p1", "p2"])
+        ]
+        for (owner, signature, isStatic, patch, registers) in cases {
+            let metadata = registers.map { reg in
+                "    .param \(reg)    # argument\n        .annotation build Landroidx/annotation/NonNull;\n        .end annotation\n    .end param"
+            }.joined(separator: "\n")
+            let body = "    .locals 1\n" + metadata + "\n    nop\n    return-void"
+            var input = smali(owner, signature, body: body)
+            if isStatic { input = input.replacingOccurrences(of: ".method public ", with: ".method public static ") }
+            let (output, hits) = Engine.transformSmali(input, selected: [patch], file: "sdk", structuralOnly: true)
+            XCTAssertEqual(hits.map(\.ruleID), [owner + "->" + signature])
+            XCTAssertTrue(output.contains(metadata))
+            XCTAssertTrue(output.contains(".locals 0"))
+            XCTAssertFalse(output.contains("nop"))
+        }
+    }
+
+    func testAnnotatedCrashlyticsBooleanArgumentPreserved() {
+        let body = "    .locals 1\n    .param p1\n        .annotation build Landroidx/annotation/Nullable;\n        .end annotation\n    .end param\n    invoke-virtual {p0, p1}, Lexample/Delegate;->set(Ljava/lang/Boolean;)V\n    return-void"
+        let input = smali(PrivacyProfile.crash, "setCrashlyticsCollectionEnabled(Ljava/lang/Boolean;)V", body: body)
+        let (output, hits) = Engine.transformSmali(input, selected: [.telemetry], file: "sdk")
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertTrue(output.contains(".end param\n    sget-object p1, Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;"))
+        XCTAssertTrue(output.contains("invoke-virtual {p0, p1}"))
+    }
+
+    func testParameterMetadataRejectsMalformedAndUnstableRegisters() {
+        let parts = [
+            ".param p0\n.annotation build Landroidx/annotation/NonNull;\n.end annotation",
+            ".end param",
+            ".param v0\n.end param",
+            ".param p0\n.end param\n.param p0\n.end param"
+        ]
+        for metadata in parts {
+            let input = smali(PrivacyProfile.metrica, "reportEvent(Ljava/lang/String;)V", body: "    .locals 1\n" + metadata + "\n    nop\n    return-void")
+                .replacingOccurrences(of: ".method public ", with: ".method public static ")
+            XCTAssertEqual(Engine.transformSmali(input, selected: [.telemetry], file: "sdk").0, input)
+        }
+    }
+
+    func testPlainParameterNamesAndMethodAnnotationsPreserved() {
+        let metadata = "    .annotation system Ldalvik/annotation/Signature;\n        value = {\"test\"}\n    .end annotation\n    .param p0, \"event\"    # Ljava/lang/String;"
+        let input = smali(PrivacyProfile.metrica, "reportEvent(Ljava/lang/String;)V", body: "    .locals 1\n" + metadata + "\n    nop\n    return-void")
+            .replacingOccurrences(of: ".method public ", with: ".method public static ")
+        let (output, hits) = Engine.transformSmali(input, selected: [.telemetry], file: "sdk")
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertTrue(output.contains(metadata))
+        XCTAssertFalse(output.contains("nop"))
+    }
+}
