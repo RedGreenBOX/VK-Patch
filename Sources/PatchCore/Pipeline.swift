@@ -188,16 +188,8 @@ public enum Pipeline {
         activity("Проверка CRC исходного APK…")
         _ = try run("/usr/bin/unzip", ["-tq", input.path], -2)
         let decoded = root.appendingPathComponent("decoded")
-        let preserveResources = !selected.contains(.manifestPrivacy)
-        if preserveResources {
-            activity("Быстрый режим: оригинальные ресурсы и бинарный манифест сохраняются; поиск XML-кандидатов отключён.")
-        } else {
-            activity("Изменение AndroidManifest: полная декомпиляция ресурсов, совместимый AAPT2 Apktool.")
-        }
-        if !analysis, !preserveResources, tools.bundledJavaCheck() != nil {
-            activity("Проверка подписи и запуска AAPT2 до декомпиляции…")
-            _ = try run(tools.apktool, ["--check-aapt2"], -3)
-        }
+        let preserveResources = true
+        activity("Быстрый режим: оригинальные ресурсы сохраняются. Манифест изменяется напрямую, без AAPT2.")
         event(0, "Декомпиляция APK…")
         var decodeArgs = ["d", "--jobs", String(jobs), "-p", framework.path, "-o", decoded.path]
         if preserveResources { decodeArgs.append("--no-res") }
@@ -212,9 +204,12 @@ public enum Pipeline {
             report.canPublish ? "Пересборка APK · \(report.appliedPatches?.count ?? 0) из \(report.selected.count) категорий…" : "Совместимость не подтверждена. APK не создан.")
         guard let output, report.canPublish else { return report }
         let unsigned = root.appendingPathComponent("unsigned.apk"), aligned = root.appendingPathComponent("aligned.apk"), signed = root.appendingPathComponent("signed.apk")
-        _ = try run(tools.apktool, ["b", "--jobs", String(jobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
+        let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
+        let rawCommand = tools.bundledJavaCheck() != nil ? "--raw-build" : "b"
+        _ = try run(tools.apktool, [rawCommand, "--jobs", String(jobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
+        guard try APKInspector.readManifest(unsigned) == expectedManifest else { throw PatchError("Пересборка изменила бинарный манифест.") }
         activity("Проверка сохранности файлов и DEX после пересборки…")
-        try inventory.verifyRebuilt(APKArchive.read(unsigned), preserveResources: preserveResources)
+        try inventory.verifyRebuilt(APKArchive.read(unsigned), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true)
         let rebuiltIdentity = try APKInspector.identify(unsigned)
         guard rebuiltIdentity == identity else { throw PatchError("После пересборки изменились пакет, версия или split-статус APK.") }
         event(3, "Пересборка завершена. Выравнивание…")
@@ -237,8 +232,8 @@ public enum Pipeline {
         _ = try run(tools.zipalign, ["-c", "-P", "16", "4", signed.path], 8)
         activity("Проверка CRC всех записей готового APK…")
         _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
-        try inventory.verifyRebuilt(APKArchive.read(signed), preserveResources: preserveResources)
-        guard try APKInspector.identify(signed) == identity else { throw PatchError("Проверка итогового манифеста не пройдена.") }
+        try inventory.verifyRebuilt(APKArchive.read(signed), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true)
+        guard try APKInspector.readManifest(signed) == expectedManifest, try APKInspector.identify(signed) == identity else { throw PatchError("Проверка итогового манифеста не пройдена.") }
         activity("Сохранность содержимого подтверждена. APK подписан локальным ключом; обновление оригинала с другой подписью невозможно.")
         // Publish only after verification. Move a staged file within the destination directory.
         activity("Сохранение проверенного APK…")

@@ -13,7 +13,8 @@ public struct APKIdentity: Sendable, Equatable, Codable {
 
 public enum APKInspector {
     static let maxManifestBytes = 8 * 1024 * 1024
-    public static func identify(_ input: URL) throws -> APKIdentity {
+    public static func identify(_ input: URL) throws -> APKIdentity { try parse(readManifest(input)) }
+    static func readManifest(_ input: URL) throws -> Data {
         guard input.isFileURL, input.pathExtension.lowercased() == "apk" else { throw PatchError("Выберите файл APK.") }
         let values = try input.resourceValues(forKeys: [.isRegularFileKey])
         guard values.isRegularFile == true else { throw PatchError("APK должен быть обычным файлом.") }
@@ -41,7 +42,7 @@ public enum APKInspector {
         }
         process.waitUntilExit()
         guard process.terminationStatus == 0, process.terminationReason == .exit else { throw PatchError("Не удалось прочитать AndroidManifest.xml из APK.") }
-        return try parse(data)
+        return data
     }
 
     static func parse(_ data: Data) throws -> APKIdentity {

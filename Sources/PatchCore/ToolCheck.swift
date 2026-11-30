@@ -35,7 +35,7 @@ extension Pipeline {
         }
         if let java = tools.bundledJavaCheck() {
             check("java", "Oracle Java", java, [])
-            check("aapt2", "AAPT2", tools.apktool, ["--check-aapt2"])
+            onCheck(ToolCheck(id: "aapt2", title: "AAPT2", state: .notChecked, detail: "Для штатной обработки не требуется. Запуск не выполняется."))
         } else {
             for (id, title) in [("java", "Java"), ("aapt2", "AAPT2")] {
                 onCheck(ToolCheck(id: id, title: title, state: .notChecked, detail: "Используется внешний Apktool; встроенная проверка этого компонента недоступна."))

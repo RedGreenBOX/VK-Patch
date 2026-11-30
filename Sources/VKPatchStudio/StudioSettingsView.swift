@@ -200,7 +200,7 @@ struct StudioSettingsView: View {
             }.disabled(locked)
             panel("Ресурсы APK") {
                 Label("Автоматический быстрый режим", systemImage: "bolt.fill").foregroundStyle(StudioPalette.blue)
-                Text("Ресурсы сохраняются без перекомпиляции, если выбранные модификации не требуют изменения AndroidManifest. Иначе используется совместимый AAPT2.")
+                Text("Оригинальные ресурсы сохраняются без перекомпиляции. Поддерживаемые изменения AndroidManifest выполняются напрямую в бинарном XML. AAPT2 не запускается.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -245,7 +245,7 @@ struct StudioSettingsView: View {
                     Button(model.checkingTools ? "Проверка…" : "Проверить компоненты") { model.diagnoseTools() }
                         .buttonStyle(StudioPrimaryStyle()).disabled(locked)
                 }
-                Text("Проверка Java, AAPT2, Apktool и инструментов подписи без декомпиляции APK. Никаких изменений системной защиты.")
+                Text("Проверка Java, Apktool и инструментов подписи без декомпиляции APK. AAPT2 не требуется для штатной обработки и не запускается. Никаких изменений системной защиты.")
                     .font(.caption).foregroundStyle(.secondary)
                 if model.checkingTools || !model.toolChecks.isEmpty {
                     let passed = model.toolChecks.filter { $0.state == .passed }.count

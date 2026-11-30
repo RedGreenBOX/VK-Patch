@@ -80,6 +80,15 @@ elif (( memory > 17179869184 )); then heap=6g
 elif (( memory > 8589934592 )); then heap=4g
 fi
 echo "Apktool: JVM heap limit $heap" >&2
+if [[ "${1:-}" == --raw-build ]]; then
+  shift
+  decoded="${@: -1}"
+  [[ -f "$decoded/AndroidManifest.xml" ]] || exit 1
+  magic="$(od -An -tx1 -N4 "$decoded/AndroidManifest.xml" | tr -d '[:space:]')"
+  [[ "$magic" == 03000800 ]] || { echo 'ERROR: raw build requires binary AndroidManifest.xml' >&2; exit 1; }
+  echo 'Apktool: raw resource build, no AAPT2' >&2
+  exec "$here/../jdk/bin/java" -Djava.awt.headless=true "-Xmx$heap" "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" b "$@"
+fi
 if [[ "${1:-}" == b || "${1:-}" == build || "${1:-}" == --check-aapt2 ]]; then
   # Apktool calls setExecutable on aapt2. App Translocation and mounted
   # DMGs are read-only; never ask it to mutate the signed app bundle.

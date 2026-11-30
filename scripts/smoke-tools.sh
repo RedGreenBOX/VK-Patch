@@ -35,8 +35,9 @@ grep -Fq 'using a private writable aapt2 copy' "$T/rebuild.log"
 test "$before" = "$(shasum -a 256 "$BIN/aapt2-apktool")"
 # Verify resource-preserving decode/build keeps compiled contents byte-identical.
 "$BIN/apktool" d --no-res -p "$T/framework" -o "$T/raw" "$T/input.apk"
-"$BIN/apktool" b -p "$T/framework" -o "$T/raw-rebuilt.apk" "$T/raw" 2>&1 | tee "$T/raw-build.log"
-if grep -Fq 'Building resources with' "$T/raw-build.log"; then exit 1; fi
+"$BIN/apktool" --raw-build -p "$T/framework" -o "$T/raw-rebuilt.apk" "$T/raw" 2>&1 | tee "$T/raw-build.log"
+grep -Fq 'raw resource build, no AAPT2' "$T/raw-build.log"
+if grep -Eq 'Building resources with|private writable aapt2 copy' "$T/raw-build.log"; then exit 1; fi
 for entry in AndroidManifest.xml resources.arsc; do
   unzip -p "$T/input.apk" "$entry" > "$T/before.bin"
   unzip -p "$T/raw-rebuilt.apk" "$entry" > "$T/after.bin"

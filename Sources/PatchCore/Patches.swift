@@ -360,7 +360,10 @@ public enum Engine {
         if let identity, identity.package != package || identity.isSplit { throw PatchError("Пакет APK изменился между распознаванием и декомпиляцией.") }
         let selected = autoSelect ? Set(profile.patches) : requested
         guard selected.isSubset(of: Set(profile.patches)) else { throw PatchError("Выбранные модификации не относятся к \(profile.title).") }
-        guard !preserveResources || !selected.contains(.manifestPrivacy) else { throw PatchError("Для изменения манифеста требуется обычный режим ресурсов.") }
+        var binaryPlan: (updated: Data?, hits: [Hit])?
+        if preserveResources && selected.contains(.manifestPrivacy) {
+            binaryPlan = try BinaryManifestPrivacy.plan(Data(contentsOf: manifestURL))
+        }
         let element = manifest?.rootElement()
         let fm = FileManager.default
         var enumerationErrors = 0
@@ -378,7 +381,7 @@ public enum Engine {
                 }) { availableClasses.insert(cls); break }
             }
         }
-        var hits: [Hit] = [], candidates: [Hit] = [], scanned = 0, skipped = 0
+        var hits: [Hit] = binaryPlan?.hits ?? [], candidates: [Hit] = [], scanned = 0, skipped = 0
         var pending: [(url: URL, replacement: String, hits: [Hit])] = []
         if selected.contains(.manifestPrivacy), let manifest {
             let result = ManifestPrivacy.plan(manifest)
@@ -489,6 +492,9 @@ public enum Engine {
                         }
                         writes.append((item.url, replacement))
                     }
+                }
+                if approved.contains(.manifestPrivacy), let updated = binaryPlan?.updated {
+                    try updated.write(to: manifestURL, options: .atomic)
                 }
                 progress?(scanned, hits.count, "Запись \(writes.count) изменённых файлов · категорий: \(approved.count)/\(selected.count)…")
                 for (index, item) in writes.enumerated() {

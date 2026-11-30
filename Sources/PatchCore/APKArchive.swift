@@ -106,11 +106,12 @@ struct APKArchive {
               entries["classes.dex"].map({ $0.size > 0 }) == true else { throw PatchError("APK не содержит полноценный манифест и classes.dex.") }
         return APKArchive(entries: entries, archiveSize: length)
     }
-    func verifyRebuilt(_ rebuilt: APKArchive, preserveResources: Bool) throws {
+    func verifyRebuilt(_ rebuilt: APKArchive, preserveResources: Bool, allowManifestChange: Bool = false) throws {
         guard dex == rebuilt.dex, dex.allSatisfy({ rebuilt.entries[$0].map { $0.size > 0 } == true }) else {
             throw PatchError("После пересборки изменился набор DEX-файлов.")
         }
         for (name, entry) in entries where !Self.isDex(name) && !Self.isSignature(name) {
+            if allowManifestChange && name == "AndroidManifest.xml" { continue }
             if !preserveResources && (name == "AndroidManifest.xml" || name == "resources.arsc" || name.hasPrefix("res/")) { continue }
             guard let actual = rebuilt.entries[name], actual.size == entry.size, actual.crc == entry.crc else {
                 throw PatchError("Пересборка потеряла или изменила исходный файл: \(name)")

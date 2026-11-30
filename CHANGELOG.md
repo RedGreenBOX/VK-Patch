@@ -1,3 +1,8 @@
+# 0.31.0
+- Keep resources raw in all normal APK processing, edit exact manifest privacy policies directly in binary XML.
+- Skip AAPT2 startup entirely for raw builds and normal diagnostics; preserve strict verification and compare expected manifest bytes.
+- Retain explicit full compiler smoke test for development; no Gatekeeper or quarantine changes.
+
 # 0.30.0
 - Replace tool-path sheet with native Settings scene and five-section visual interface.
 - Persist output, appearance, journal and worker preferences; resolve bundled tools dynamically.
