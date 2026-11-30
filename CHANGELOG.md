@@ -1,3 +1,9 @@
+# 0.63.0
+
+- Extend universal privacy detection to 27 categories, including background location, geofencing/GNSS, nearby networks/devices, movement, network operations, possible coordinate transfer, media/files and accounts.
+- Read typed foreground service flags without altering manifest. Flag same-method coordinate-source/network-operation co-occurrence as a heuristic, not verified transmission or taint flow.
+- Add classifier tests. Preserve existing modification behavior and all presets; no new automatic disabling.
+
 # 0.62.1
 
 - Inventory declared SDK fields, private methods, constructors and class shapes; report conservative member-name references and isolated review candidates.

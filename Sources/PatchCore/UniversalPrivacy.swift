@@ -1,7 +1,7 @@
 import Foundation
 
 public enum PrivacyCategory: String, Codable, CaseIterable, Sendable {
-    case advertising, banners, analytics, telemetry, crashes, statistics, microphone, assistant, vpn, installedApps, identifiers, location, camera, contacts, clipboard, accessibility, background, sensors, tracking
+    case advertising, banners, analytics, telemetry, crashes, statistics, microphone, assistant, vpn, installedApps, identifiers, location, camera, contacts, clipboard, accessibility, background, sensors, tracking, backgroundLocation, geofencing, nearbyDevices, movement, networkTransfer, locationTransfer, filesMedia, accounts
     public var title: String {
         switch self {
         case .advertising: return "Реклама"
@@ -23,6 +23,14 @@ public enum PrivacyCategory: String, Codable, CaseIterable, Sendable {
         case .background: return "Фоновые задачи"
         case .sensors: return "Датчики и физическая активность"
         case .tracking: return "Атрибуция и трекеры"
+        case .backgroundLocation: return "Фоновая геолокация"
+        case .geofencing: return "Геозоны и GNSS"
+        case .nearbyDevices: return "Wi-Fi, Bluetooth и сотовые сети"
+        case .movement: return "Движение и физическая активность"
+        case .networkTransfer: return "Сетевые операции"
+        case .locationTransfer: return "Возможная передача геоданных"
+        case .filesMedia: return "Файлы и медиатека"
+        case .accounts: return "Аккаунты устройства"
         }
     }
 }
@@ -45,7 +53,7 @@ public enum PrivacyEvidenceKind: String, Codable, CaseIterable, Sendable {
 
 public struct UniversalPrivacyAudit: Codable, Sendable {
     public struct Evidence: Codable, Sendable, Identifiable {
-        public var id: String { kind.rawValue + ":" + file + ":" + String(line) + ":" + target }
+        public var id: String { kind.rawValue + ":" + file + ":" + String(line) + ":" + target + ":" + explanation }
         public let kind: PrivacyEvidenceKind
         public let file: String
         public let line: Int
@@ -121,8 +129,15 @@ enum UniversalPrivacy {
         "RECORD_AUDIO":.microphone, "CAPTURE_AUDIO_OUTPUT":.microphone, "FOREGROUND_SERVICE_MICROPHONE":.microphone,
         "CAPTURE_AUDIO_HOTWORD":.assistant, "BIND_VOICE_INTERACTION":.assistant, "BIND_SPEECH_RECOGNITION_SERVICE":.assistant,
         "QUERY_ALL_PACKAGES":.installedApps, "PACKAGE_USAGE_STATS":.statistics,
-        "ACCESS_FINE_LOCATION":.location, "ACCESS_COARSE_LOCATION":.location, "ACCESS_BACKGROUND_LOCATION":.location,
-        "FOREGROUND_SERVICE_LOCATION":.location, "CAMERA":.camera, "FOREGROUND_SERVICE_CAMERA":.camera,
+        "ACCESS_FINE_LOCATION":.location, "ACCESS_COARSE_LOCATION":.location, "ACCESS_BACKGROUND_LOCATION":.backgroundLocation,
+        "FOREGROUND_SERVICE_LOCATION":.backgroundLocation,
+        "ACCESS_WIFI_STATE":.nearbyDevices, "CHANGE_WIFI_STATE":.nearbyDevices, "NEARBY_WIFI_DEVICES":.nearbyDevices,
+        "BLUETOOTH_SCAN":.nearbyDevices, "BLUETOOTH_CONNECT":.nearbyDevices, "BLUETOOTH_ADVERTISE":.nearbyDevices,
+        "BLUETOOTH_ADMIN":.nearbyDevices, "UWB_RANGING":.nearbyDevices,
+        "READ_EXTERNAL_STORAGE":.filesMedia, "WRITE_EXTERNAL_STORAGE":.filesMedia, "MANAGE_EXTERNAL_STORAGE":.filesMedia,
+        "READ_MEDIA_IMAGES":.filesMedia, "READ_MEDIA_VIDEO":.filesMedia, "READ_MEDIA_AUDIO":.filesMedia,
+        "READ_MEDIA_VISUAL_USER_SELECTED":.filesMedia, "ACCESS_MEDIA_LOCATION":.location,
+        "GET_ACCOUNTS":.accounts, "MANAGE_ACCOUNTS":.accounts, "INTERNET":.networkTransfer, "CAMERA":.camera, "FOREGROUND_SERVICE_CAMERA":.camera,
         "READ_CONTACTS":.contacts, "WRITE_CONTACTS":.contacts, "READ_CALL_LOG":.contacts, "READ_SMS":.contacts,
         "RECEIVE_SMS":.contacts, "READ_PHONE_NUMBERS":.identifiers, "READ_PHONE_STATE":.identifiers,
         "READ_PRIVILEGED_PHONE_STATE":.identifiers, "BIND_VPN_SERVICE":.vpn, "ACCESS_NETWORK_STATE":.vpn,
@@ -130,7 +145,7 @@ enum UniversalPrivacy {
         "FOREGROUND_SERVICE_MEDIA_PROJECTION":.accessibility, "RECEIVE_BOOT_COMPLETED":.background,
         "FOREGROUND_SERVICE":.background, "WAKE_LOCK":.background, "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS":.background,
         "SCHEDULE_EXACT_ALARM":.background, "USE_EXACT_ALARM":.background,
-        "BODY_SENSORS":.sensors, "BODY_SENSORS_BACKGROUND":.sensors, "ACTIVITY_RECOGNITION":.sensors,
+        "BODY_SENSORS":.sensors, "BODY_SENSORS_BACKGROUND":.sensors, "ACTIVITY_RECOGNITION":.movement,
         "HIGH_SAMPLING_RATE_SENSORS":.sensors, "ACCESS_ADSERVICES_AD_ID":.identifiers,
         "ACCESS_ADSERVICES_ATTRIBUTION":.tracking, "ACCESS_ADSERVICES_TOPICS":.tracking
     ]
@@ -141,7 +156,13 @@ enum UniversalPrivacy {
         ("installedpackages",.installedApps),("installedapps",.installedApps),
         ("adbanner",.banners),("ad_banner",.banners),("bannerad",.banners),("banner_ad",.banners),
         ("interstitialad",.advertising),("rewardedad",.advertising),("nativead",.advertising),
-        ("telemetry",.telemetry),("analytics",.analytics),("usagestats",.statistics)
+        ("telemetry",.telemetry),("analytics",.analytics),("usagestats",.statistics),
+        ("backgroundlocation",.backgroundLocation),("background_location",.backgroundLocation),
+        ("locationtracking",.location),("location_tracker",.location),("locationhistory",.location),
+        ("geofence",.geofencing),("geofencing",.geofencing),("gnss",.geofencing),
+        ("wifiscan",.nearbyDevices),("bluetoothscan",.nearbyDevices),("cellinfo",.nearbyDevices),
+        ("activityrecognition",.movement),("stepcounter",.movement),
+        ("uploadlocation",.locationTransfer),("sendlocation",.locationTransfer),("reportlocation",.locationTransfer)
     ]
     static func nameSignals(_ value: String, kind: Kind = .heuristic) -> [Signal] {
         let text = value.lowercased()
@@ -161,7 +182,7 @@ enum UniversalPrivacy {
         }
         return signals
     }
-    static func manifestSignals(node: String, name: String?, permission: String?, inQueries: Bool) -> [Signal] {
+    static func manifestSignals(node: String, name: String?, permission: String?, inQueries: Bool, foregroundServiceType: UInt32? = nil) -> [Signal] {
         var signals: [Signal] = []
         func checkPermission(_ value: String, kind: Kind) {
             if value == "com.google.android.gms.permission.AD_ID" {
@@ -183,6 +204,17 @@ enum UniversalPrivacy {
             signals += nameSignals(name)
         }
         if let permission { checkPermission(permission, kind: .manifest) }
+        if node == "service", let flags = foregroundServiceType {
+            if flags & 0x8 != 0 {
+                signals.append(.init(category:.backgroundLocation,kind:.manifest,explanation:"foregroundServiceType=location; служба может получать координаты при свёрнутом приложении, факт работы не установлен."))
+            }
+            if flags & 0x80 != 0 {
+                signals.append(.init(category:.microphone,kind:.manifest,explanation:"foregroundServiceType=microphone; декларация типа службы, не факт записи."))
+            }
+            if flags & 0x40 != 0 {
+                signals.append(.init(category:.camera,kind:.manifest,explanation:"foregroundServiceType=camera; декларация типа службы, не факт записи."))
+            }
+        }
         if node == "queries" || inQueries && ["package","intent","provider"].contains(node) {
             signals.append(.init(category: .installedApps, kind: .manifest, explanation: "Объявленная видимость других пакетов; не факт просмотра."))
         }
@@ -249,8 +281,57 @@ enum UniversalPrivacy {
             owner.hasPrefix("Lcom/google/firebase/installations/") {
             add(.identifiers, "Чтение параметров или идентификаторов; конкретное значение и отправка требуют анализа.")
         }
-        if owner.hasPrefix("Landroid/location/") || owner.hasPrefix("Lcom/google/android/gms/location/") ||
-            owner.hasPrefix("Lcom/huawei/hms/location/") { add(.location, "API геолокации.") }
+        let locationAPI = owner.hasPrefix("Landroid/location/") ||
+            owner.hasPrefix("Lcom/google/android/gms/location/") ||
+            owner.hasPrefix("Lcom/huawei/hms/location/") ||
+            owner.hasPrefix("Lcom/yandex/mapkit/location/") ||
+            owner.hasPrefix("Lcom/amap/api/location/") ||
+            owner.hasPrefix("Lcom/baidu/location/") ||
+            owner.hasPrefix("Lcom/mapbox/android/core/location/")
+        if locationAPI {
+            if ["requestLocationUpdates","requestLocation","startLocation","subscribeForLocationUpdates"].contains(method) {
+                add(.location, "Запрос регулярных или разовых обновлений координат; частота и работа в фоне не установлены.")
+            } else if ["getLastKnownLocation","getLastLocation","getCurrentLocation","getLatitude","getLongitude","getAltitude","getAccuracy","getSpeed","getBearing","getLocations"].contains(method) {
+                add(.location, "Получение координат, данных о точности или движении; передача не установлена.")
+            } else {
+                add(.location, "API геолокации; назначение вызова требует проверки.")
+            }
+        }
+        if owner.hasPrefix("Landroid/location/Gnss") || owner.hasPrefix("Landroid/location/GpsStatus") ||
+            isAPI("Landroid/location/LocationManager;",["addProximityAlert","removeProximityAlert","registerGnssStatusCallback","registerGnssMeasurementsCallback","addNmeaListener","registerGnssNavigationMessageCallback"]) ||
+            (locationAPI && (owner.contains("Geofenc") || ["addGeofences","removeGeofences","createGeofencingClient"].contains(method))) {
+            add(.geofencing, "API геозон, спутниковых измерений или GNSS; может быть штатной функцией навигации.")
+        }
+        if isAPI("Landroid/net/wifi/WifiManager;",["startScan","getScanResults","getConnectionInfo","getConfiguredNetworks"]) ||
+            owner.hasPrefix("Landroid/net/wifi/rtt/") ||
+            isAPI("Landroid/net/wifi/WifiInfo;",["getBSSID","getSSID","getMacAddress"]) ||
+            isAPI("Landroid/telephony/TelephonyManager;",["getAllCellInfo","requestCellInfoUpdate","getCellLocation","getNeighboringCellInfo"]) ||
+            owner.hasPrefix("Landroid/telephony/CellIdentity") || owner.hasPrefix("Landroid/telephony/CellInfo") ||
+            owner.hasPrefix("Landroid/bluetooth/le/") ||
+            isAPI("Landroid/bluetooth/BluetoothAdapter;",["startDiscovery","getBondedDevices","getBluetoothLeScanner"]) ||
+            owner.hasPrefix("Landroid/uwb/") {
+            add(.nearbyDevices, "Данные ближайших сетей или устройств; могут использоваться для оценки местоположения, но цель не установлена.")
+        }
+        if owner.hasPrefix("Lcom/google/android/gms/location/ActivityRecognition") ||
+            owner.hasPrefix("Lcom/google/android/gms/location/ActivityTransition") ||
+            owner.hasPrefix("Lcom/huawei/hms/location/ActivityIdentification") ||
+            isAPI("Landroid/location/Location;",["getSpeed","getBearing"]) {
+            add(.movement, "API активности, скорости или направления; назначение требует проверки.")
+        }
+        if isNetworkOperation(target) {
+            add(.networkTransfer, "Сетевой вызов или запуск запроса; не подтверждает отправку персональных данных.")
+        }
+        if isAPI("Landroid/content/ContentResolver;",["openInputStream","openOutputStream","openFileDescriptor","openAssetFileDescriptor","query"]) ||
+            owner.hasPrefix("Landroid/provider/MediaStore") ||
+            isAPI("Landroid/os/Environment;",["getExternalStorageDirectory","getExternalStoragePublicDirectory","isExternalStorageManager"]) ||
+            isAPI("Ljava/io/FileInputStream;",["<init>","read"]) ||
+            isAPI("Ljava/io/FileOutputStream;",["<init>","write"]) ||
+            owner.hasPrefix("Landroidx/documentfile/provider/") {
+            add(.filesMedia, "Доступ к файлам, медиатеке или контент-провайдеру; возможна штатная работа приложения.")
+        }
+        if isAPI("Landroid/accounts/AccountManager;",["getAccounts","getAccountsByType","getAccountsByTypeAndFeatures","getAuthToken","peekAuthToken"]) {
+            add(.accounts, "API сведений об аккаунтах или авторизационных токенах; значения не извлекаются.")
+        }
         if owner == "Landroid/hardware/Camera;" || owner.hasPrefix("Landroid/hardware/camera2/") {
             add(.camera, "API камеры; не подтверждает запись.")
         }
@@ -278,6 +359,45 @@ enum UniversalPrivacy {
         return result
     }
 
+    // Narrow source/sink indicators for same-method review, not taint tracking.
+    static func isCoordinateSource(_ target: String) -> Bool {
+        let prefixes = ["Landroid/location/Location;->getLatitude()D","Landroid/location/Location;->getLongitude()D",
+                        "Landroid/location/LocationManager;->getLastKnownLocation(",
+                        "Lcom/google/android/gms/location/FusedLocationProviderClient;->getLastLocation(",
+                        "Lcom/google/android/gms/location/FusedLocationProviderClient;->getCurrentLocation(",
+                        "Lcom/huawei/hms/location/FusedLocationProviderClient;->getLastLocation("]
+        return prefixes.contains { target.hasPrefix($0) }
+    }
+    static func isNetworkOperation(_ target: String) -> Bool {
+        let prefixes = ["Ljava/net/HttpURLConnection;->connect(", "Ljava/net/URLConnection;->connect(",
+                        "Ljava/net/HttpURLConnection;->getOutputStream(", "Ljava/net/URLConnection;->getOutputStream(",
+                        "Ljava/net/Socket;->connect(", "Ljava/net/Socket;->getOutputStream(",
+                        "Lokhttp3/Call;->execute(", "Lokhttp3/Call;->enqueue(",
+                        "Lokhttp3/RealCall;->execute(", "Lokhttp3/RealCall;->enqueue(",
+                        "Lretrofit2/Call;->execute(", "Lretrofit2/Call;->enqueue(",
+                        "Landroid/webkit/WebView;->postUrl(", "Lio/grpc/ClientCall;->sendMessage("]
+        return prefixes.contains { target.hasPrefix($0) }
+    }
+    struct MethodEvidence {
+        var startLine = 0
+        var method = ""
+        private var coordinate: String?
+        private var network: String?
+        mutating func begin(_ name: String, line: Int) {
+            self = MethodEvidence()
+            startLine = line; method = name
+        }
+        mutating func observe(_ target: String) {
+            if coordinate == nil, UniversalPrivacy.isCoordinateSource(target) { coordinate = target }
+            if network == nil, UniversalPrivacy.isNetworkOperation(target) { network = target }
+        }
+        var cooccurrence: Signal? {
+            guard let coordinate, let network else { return nil }
+            return Signal(category:.locationTransfer,kind:.heuristic,
+                explanation:"В одном методе найдены " + coordinate + " и " + network + ". Связь между значениями, достижимость и факт отправки не проверены.")
+        }
+    }
+
     static func literalSignals(_ line: String) -> [Signal] {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("sget"), trimmed.contains(", Landroid/os/Build;->") {
@@ -299,6 +419,11 @@ enum UniversalPrivacy {
         case "hotword","wakeword","wake_word","keyword_spotting": category = .assistant
         case "android.speech.action.recognize_speech","android.speech.recognitionservice": category = .assistant
         case "android.intent.action.boot_completed","android.intent.action.locked_boot_completed": category = .background
+        case "latitude","longitude","gps_latitude","gps_longitude","last_known_location","location_history": category = .location
+        case "background_location","android.permission.access_background_location": category = .backgroundLocation
+        case "geofence","geofencing","gnss": category = .geofencing
+        case "bssid","ssid","cell_id","cellid","bluetooth_scan": category = .nearbyDevices
+        case "step_count","activity_recognition","walking","running": category = .movement
         default: return []
         }
         return [.init(category: category, kind: .literal, explanation: "Точное строковое совпадение; связь с исполнением не установлена.")]
@@ -341,7 +466,12 @@ enum UniversalPrivacy {
                 ("TRANSPORT_VPN",.vpn),("getInstalledPackages",.installedApps),
                 ("getInstalledApplications",.installedApps),("getAdvertisingId",.identifiers),
                 ("getDeviceId",.identifiers),("FirebaseAnalytics",.analytics),
-                ("Crashlytics",.crashes),("AppsFlyer",.tracking),("telemetry",.telemetry)
+                ("Crashlytics",.crashes),("AppsFlyer",.tracking),("telemetry",.telemetry),
+                ("requestLocationUpdates",.location),("getLastKnownLocation",.location),
+                ("getLatitude",.location),("getLongitude",.location),
+                ("ACCESS_BACKGROUND_LOCATION",.backgroundLocation),("GeofencingClient",.geofencing),
+                ("registerGnssStatusCallback",.geofencing),("getAllCellInfo",.nearbyDevices),
+                ("getScanResults",.nearbyDevices),("ActivityRecognitionClient",.movement)
             ]
             var budget: UInt64 = 512 * 1024 * 1024
             let rootPath = Engine.scanPath(root.resolvingSymlinksInPath().path)

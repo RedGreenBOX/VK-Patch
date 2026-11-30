@@ -93,6 +93,7 @@ enum UniversalAds {
                         privacy: inout UniversalPrivacy.Accumulator?) throws -> Inspection {
         var lines = source.components(separatedBy: "\n")
         var owner: String?, inMethod = false
+        var methodEvidence = UniversalPrivacy.MethodEvidence()
         var names = Set<String>(), findings: [UniversalAdReport.Finding] = []
         var patchable = 0, review = 0
         for i in lines.indices {
@@ -107,9 +108,13 @@ enum UniversalAds {
             if line.hasPrefix(".method ") || line.hasPrefix(".method\t") {
                 guard !inMethod else { throw invalid }
                 inMethod = true
+                if privacy != nil { methodEvidence.begin(line, line:i+1) }
             }
             if line == ".end method" {
                 guard inMethod else { throw invalid }
+                if privacy != nil, let signal = methodEvidence.cooccurrence {
+                    privacy?.record([signal],file:file,line:methodEvidence.startLine,target:methodEvidence.method)
+                }
                 inMethod = false
             }
             if inMethod && privacy != nil {
@@ -130,6 +135,7 @@ enum UniversalAds {
                 let vpn = target == "Landroid/net/NetworkCapabilities;->hasTransport(I)Z" && i > 0 &&
                     UniversalPrivacy.nearbyVPNConstant(previous:lines[i-1],registers:String(line[regs]),opcode:opcode)
                 privacy?.record(UniversalPrivacy.callSignals(target,vpnConstant:vpn),file:file,line:i+1,target:target)
+                methodEvidence.observe(target)
             }
             let knownSDK = sdk(target)
             if let knownSDK { names.insert(knownSDK) }
@@ -197,7 +203,8 @@ enum UniversalAds {
             if node.name == "queries" { queriesDepth = node.depth }
             let manifestName = node.androidStrings["name"]
             privacy?.record(UniversalPrivacy.manifestSignals(node:node.name,name:manifestName,
-                permission:node.androidStrings["permission"],inQueries:queriesDepth != nil),
+                permission:node.androidStrings["permission"],inQueries:queriesDepth != nil,
+                foregroundServiceType:node.androidIntegers["foregroundServiceType"]),
                 file:"AndroidManifest.xml",line:node.offset,target:node.name + ": " + (manifestName ?? ""))
             guard let name = manifestName else { return }
             if let provider = sdk("L" + name.replacingOccurrences(of: ".", with: "/") + ";") {
