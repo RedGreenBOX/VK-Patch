@@ -89,7 +89,7 @@ public enum Pipeline {
         guard process.terminationStatus == 0, process.terminationReason == .exit else { throw PatchError("\(URL(fileURLWithPath: path).lastPathComponent): код \(process.terminationStatus)\n\(text.suffix(5000))") }
         return text
     }
-    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         let identity = try APKInspector.identify(input)
@@ -142,7 +142,7 @@ public enum Pipeline {
         event(0, "Декомпиляция APK…")
         _ = try run(tools.apktool, ["d", "-p", framework.path, "-o", decoded.path, input.path], 1)
         event(1, "Поиск \(selected.count) категорий правил…")
-        let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly) { scanned, matches, message in
+        let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers) { scanned, matches, message in
             activity(message, scanned: scanned, matches: matches)
         }
         progress(Event(step: completed, total: total, message: report.diagnosticLines.joined(separator: "\n"), kind: .output))

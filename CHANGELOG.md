@@ -1,3 +1,9 @@
+# 0.25.0
+- Keep full operation journal with lazy animated rows, follow/pause, timestamps, severity and complete export.
+- Preserve long UTF-8 lines and CRLF across tool output chunks.
+- Parallelize independent file scans with bounded batches and deterministic merge; expose worker limits and measured throughput.
+- Add four regression tests including serial/parallel equivalence.
+
 # 0.24.0
 - Add native translucent panels, soft static ambient lighting, colored SF Symbols and polished controls.
 - Animate preset selection, state transitions and active progress segment; respect Reduce Motion and panel Reduce Transparency.

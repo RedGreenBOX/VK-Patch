@@ -331,7 +331,7 @@ public enum Engine {
         walk(root)
         return (hits.isEmpty ? source : doc.xmlString, hits)
     }
-    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, compatibleOnly: Bool = false, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
+    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, compatibleOnly: Bool = false, scanWorkers: Int? = nil, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
         progress?(0, 0, "Проверка каталога правил и манифеста…")
         try RuleCatalog.validate()
         let root = root.resolvingSymlinksInPath().standardizedFileURL
@@ -380,44 +380,78 @@ public enum Engine {
                 pending.append((root.appendingPathComponent("AndroidManifest.xml"), updated, result.hits))
             }
         }
-        progress?(0, hits.count, "Сканирование Smali и XML…")
-        var lastUpdate = ProcessInfo.processInfo.systemUptime
+        let workers = ScanConcurrency.workers(requested: scanWorkers)
+        progress?(0, hits.count, "Сканирование Smali и XML · \(workers) потоков…")
+        let scanStart = ProcessInfo.processInfo.systemUptime
+        var lastUpdate = scanStart
         let scanPlan = ScanPlan(selected: selected, structuralOnly: false)
         let strictPlan = ScanPlan(selected: selected, structuralOnly: true)
         let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        for case let url as URL in enumerator {
-            let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
-            guard canonical.path.hasPrefix(prefix) else { skipped += 1; continue }
-            let path = String(canonical.path.dropFirst(prefix.count)), parts = path.split(separator: "/")
-            let smali = url.pathExtension == "smali" && (parts.first?.hasPrefix("smali") ?? false)
-            let layout = url.pathExtension == "xml" && parts.count >= 3 && parts[0] == "res" && parts[1].hasPrefix("layout")
-            guard smali || layout else { continue }
-            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-            guard values.isRegularFile == true, values.isSymbolicLink != true, let source = try? String(contentsOf: url, encoding: .utf8) else { skipped += 1; continue }
-            scanned += 1
-            if progress != nil, scanned % 64 == 0 {
-                let now = ProcessInfo.processInfo.systemUptime
-                if now - lastUpdate >= 0.25 {
-                    lastUpdate = now
-                    progress?(scanned, hits.count, "Проверка: \(path)")
+        let publicClasses = availableClasses
+        struct ScanResult: Sendable {
+            var scanned = 0
+            var skipped = 0
+            var hits: [Hit] = []
+            var candidates: [Hit] = []
+            var pending: [(url: URL, replacement: String, hits: [Hit])] = []
+            var lastPath = ""
+        }
+        func flush(_ batch: [URL]) {
+            let results = ScanConcurrency.batches(batch, workers: workers) { files -> ScanResult in
+                var result = ScanResult()
+                for url in files {
+                    let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
+                    guard canonical.path.hasPrefix(prefix) else { result.skipped += 1; continue }
+                    let path = String(canonical.path.dropFirst(prefix.count)), parts = path.split(separator: "/")
+                    let smali = url.pathExtension == "smali" && (parts.first?.hasPrefix("smali") ?? false)
+                    let layout = url.pathExtension == "xml" && parts.count >= 3 && parts[0] == "res" && parts[1].hasPrefix("layout")
+                    guard smali || layout else { continue }
+                    guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                          values.isRegularFile == true, values.isSymbolicLink != true,
+                          let source = try? String(contentsOf: url, encoding: .utf8) else { result.skipped += 1; continue }
+                    result.scanned += 1; result.lastPath = path
+                    let (changed, found) = smali ? transformSmali(source, selected: selected, file: path, availableClasses: publicClasses, structuralOnly: false, plan: scanPlan) : transformLayout(source, selected: selected, file: path)
+                    result.candidates += found.filter { $0.ruleID == nil }
+                    if strict {
+                        let structural = found.filter { $0.ruleID != nil }
+                        result.hits += structural
+                        if !analysisOnly, !structural.isEmpty {
+                            let replacement = found.allSatisfy { $0.ruleID != nil } ? changed :
+                                transformSmali(source, selected: selected, file: path, availableClasses: publicClasses, structuralOnly: true, plan: strictPlan).0
+                            result.pending.append((url, replacement, structural))
+                        }
+                    } else {
+                        result.hits += found
+                        if !analysisOnly, !found.isEmpty { result.pending.append((url, changed, found)) }
+                    }
                 }
+                return result
             }
-            let (changed, found) = smali ? transformSmali(source, selected: selected, file: path, availableClasses: availableClasses, structuralOnly: false, plan: scanPlan) : transformLayout(source, selected: selected, file: path)
-            candidates += found.filter { $0.ruleID == nil }
-            if strict {
-                let structural = found.filter { $0.ruleID != nil }
-                hits += structural
-                if !analysisOnly, !structural.isEmpty {
-                    // Reuse the first pass whenever it found no heuristic edits.
-                    let replacement = found.allSatisfy { $0.ruleID != nil } ? changed :
-                        transformSmali(source, selected: selected, file: path, availableClasses: availableClasses, structuralOnly: true, plan: strictPlan).0
-                    pending.append((url, replacement, structural))
-                }
-            } else {
-                hits += found
-                if !analysisOnly, !found.isEmpty { pending.append((url, changed, found)) }
+            var lastPath = ""
+            for result in results {
+                scanned += result.scanned; skipped += result.skipped
+                hits += result.hits; candidates += result.candidates
+                pending += result.pending
+                if !result.lastPath.isEmpty { lastPath = result.lastPath }
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastUpdate >= 0.25 {
+                lastUpdate = now
+                let speed = Int(Double(scanned) / max(0.001, now - scanStart))
+                progress?(scanned, hits.count, "Проверено \(scanned) · \(speed) файлов/с · \(workers) потоков · \(lastPath)")
             }
         }
+        // Keep enumeration and writes serial; bounded independent read-only
+        // batches merge in order before the original strict validation.
+        var batch: [URL] = []
+        batch.reserveCapacity(512)
+        for case let url as URL in enumerator {
+            batch.append(url)
+            if batch.count == 512 { flush(batch); batch.removeAll(keepingCapacity: true) }
+        }
+        if !batch.isEmpty { flush(batch) }
+        let scanDuration = ProcessInfo.processInfo.systemUptime - scanStart
+        progress?(scanned, hits.count, "Сканирование завершено: \(scanned) файлов за \(String(format: "%.2f", scanDuration)) с · \(workers) потоков.")
         progress?(scanned, hits.count, "Проверка полноты и конфликтов правил…")
         let selection = Patch.allCases.filter { selected.contains($0) }
         var report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: identity?.versionName ?? element.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: identity?.versionCode ?? element.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates), strict: strict)

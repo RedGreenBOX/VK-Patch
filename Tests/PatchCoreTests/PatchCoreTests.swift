@@ -1097,3 +1097,57 @@ extension PatchCoreTests {
         XCTAssertEqual(buffer.receive(Data([10])), String(repeating: "x", count: 70_000) + "а\n")
     }
 }
+
+extension PatchCoreTests {
+    func testScanConcurrencyBoundsAndOrdering() {
+        let gib: UInt64 = 1_073_741_824
+        XCTAssertEqual(ScanConcurrency.workers(processors: 16, memory: 8 * gib), 4)
+        XCTAssertEqual(ScanConcurrency.workers(processors: 6, memory: 16 * gib), 6)
+        XCTAssertEqual(ScanConcurrency.workers(requested: 1, processors: 16, memory: 32 * gib), 1)
+        XCTAssertEqual(ScanConcurrency.workers(requested: 100, processors: 16, memory: 32 * gib), 12)
+        let values = Array(0..<1031)
+        XCTAssertEqual(ScanConcurrency.batches(values, workers: 8) { $0.map { $0 * 2 } }.flatMap { $0 }, values.map { $0 * 2 })
+    }
+
+    func testParallelScanMatchesSerialReportAndWrites() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let first = root.appendingPathComponent("serial")
+        let second = root.appendingPathComponent("parallel")
+        let dir = first.appendingPathComponent("smali")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try "<manifest package=\"com.vkontakte.android\"><application/></manifest>"
+            .write(to: first.appendingPathComponent("AndroidManifest.xml"), atomically: true, encoding: .utf8)
+        let owner = "Lcom/vk/api/generated/audio/dto/AudioAdsConfigDto;"
+        let content = """
+        .class public \(owner)
+        .super Ljava/lang/Object;
+        .method public a()Ljava/util/List;
+            .locals 1
+            iget-object v0, p0, \(owner)->sections:Ljava/util/List;
+            return-object v0
+        .end method
+        .method public b()Ljava/util/List;
+            .locals 1
+            iget-object v0, p0, \(owner)->typesAllowed:Ljava/util/List;
+            return-object v0
+        .end method
+        """
+        try content.write(to: dir.appendingPathComponent("audio.smali"), atomically: true, encoding: .utf8)
+        for i in 0..<540 {
+            try ".class public Ltest/C\(i);\n.super Ljava/lang/Object;\n".write(to: dir.appendingPathComponent("C\(i).smali"), atomically: true, encoding: .utf8)
+        }
+        try fm.copyItem(at: first, to: second)
+        let serial = try Engine.inspect(root: first, selected: [.music], analysisOnly: false, scanWorkers: 1)
+        let parallel = try Engine.inspect(root: second, selected: [.music], analysisOnly: false, scanWorkers: 4)
+        XCTAssertTrue(serial.canPublish)
+        XCTAssertTrue(parallel.canPublish)
+        XCTAssertEqual(serial.hits, parallel.hits)
+        XCTAssertEqual(serial.candidates, parallel.candidates)
+        XCTAssertEqual(serial.scannedFiles, parallel.scannedFiles)
+        XCTAssertEqual(serial.skippedFiles, parallel.skippedFiles)
+        XCTAssertEqual(try Data(contentsOf: first.appendingPathComponent("smali/audio.smali")),
+                       try Data(contentsOf: second.appendingPathComponent("smali/audio.smali")))
+    }
+}

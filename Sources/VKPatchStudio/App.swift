@@ -23,6 +23,7 @@ import PatchCore
     @Published var failed = false
     @Published var activity = ""
     @Published var operationJournal = OperationJournal()
+    @Published var scanWorkers = 0
     @Published var scanned: Int?
     @Published var matches: Int?
     @Published var startedAt: Date?
@@ -112,6 +113,7 @@ import PatchCore
             }
         }
         let settings = tools, patches = selected, target = destination
+        let workers: Int? = scanWorkers == 0 ? nil : scanWorkers
         busy = true; failed = false; step = 0; total = Pipeline.totalStages(analysis: analysis); report = nil; output = nil; status = "Запуск…"
         activity = ""; operationJournal = OperationJournal(); scanned = nil; matches = nil
         if let target { appendLog("Результат: " + target.path) }
@@ -122,7 +124,7 @@ import PatchCore
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     defer { continuation.finish() }
-                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly) { event in
+                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers) { event in
                         continuation.yield(event)
                     }
                 }.value
@@ -501,6 +503,11 @@ struct ContentView: View {
             TextField("zipalign", text: $model.tools.zipalign)
             TextField("apksigner", text: $model.tools.apksigner)
             TextField("keytool", text: $model.tools.keytool)
+            Picker("Потоки анализа", selection: $model.scanWorkers) {
+                Text("Авто").tag(0)
+                ForEach([1, 2, 4, 8, 12], id: \.self) { Text("\($0)").tag($0) }
+            }
+            Text("Автоматически учитывается число ядер и объём памяти. Выбранный предел может быть уменьшен.").font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button("Автопоиск") { model.tools = Tools.discover() }
                 Spacer()
