@@ -341,6 +341,61 @@ extension GISResourceTable {
         return result
     }
 
+    /// Bounded typed binary XML for the icon renderer. Never expands XML
+    /// entities or executes resources. Rejects mismatched nesting and attributes.
+    static func drawableNodes(_ data: Data) throws -> [APKVectorDrawable.Node] {
+        guard data.count >= 8, data.count <= 512*1024 else { throw invalid }
+        let r = Reader(bytes:data)
+        let root = try r.chunk(0,limit:data.count)
+        guard root.kind == 3, root.header == 8, root.end == data.count else { throw invalid }
+        let chunks = try r.children(root)
+        guard let pool = chunks.first(where:{$0.kind == 1}) else { throw invalid }
+        let strings = try r.pool(pool)
+        var nodes: [APKVectorDrawable.Node] = [], stack: [String] = []
+        var roots = 0
+        for c in chunks {
+            if c.kind == 0x103 {
+                let e = c.start+c.header
+                guard c.header == 16, e <= c.end-8, r.w(e+4) < strings.count,
+                      stack.last == strings[r.w(e+4)] else { throw invalid }
+                stack.removeLast()
+                nodes.append(.init(name:strings[r.w(e+4)],attributes:[:],end:true))
+                continue
+            }
+            guard c.kind == 0x102 else { continue }
+            let e = c.start+c.header
+            guard c.header == 16, e <= c.end-20, r.w(e+4) < strings.count else { throw invalid }
+            let name = strings[r.w(e+4)]
+            if stack.isEmpty { roots += 1; guard roots == 1 else { throw invalid } }
+            let start = r.h(e+8), stride = r.h(e+10), count = r.h(e+12)
+            guard start >= 20, stride >= 20, start <= c.end-e, count <= 64,
+                  count <= (c.end-e-start)/stride, stack.count < 32, nodes.count < 2048 else { throw invalid }
+            var attrs: [String:APKVectorDrawable.Attribute] = [:]
+            for i in 0..<count {
+                let a = e+start+i*stride, ns = r.w(a), key = r.w(a+4)
+                guard key < strings.count, r.h(a+12) == 8, data[a+14] == 0 else { throw invalid }
+                // Android namespace only; unknown custom attributes cannot
+                // override standard drawing parameters.
+                if ns != 0xffffffff {
+                    guard ns < strings.count else { throw invalid }
+                    if strings[ns] != "http://schemas.android.com/apk/res/android" { continue }
+                } else { continue }
+                let type = data[a+15], value = UInt32(r.w(a+16))
+                let text: String?
+                if type == 3 {
+                    guard Int(value) < strings.count else { throw invalid }
+                    text = strings[Int(value)]
+                } else { text = nil }
+                guard attrs[strings[key]] == nil else { throw invalid }
+                attrs[strings[key]] = .init(type:type,value:value,text:text)
+            }
+            nodes.append(.init(name:name,attributes:attrs,end:false))
+            stack.append(name)
+        }
+        guard stack.isEmpty, roots == 1 else { throw invalid }
+        return nodes
+    }
+
     /// Extract drawable references from binary adaptive-icon/bitmap wrappers.
     /// No vector/path execution or arbitrary XML expansion.
     static func iconXML(_ data: Data) throws -> [String: APKIconLookup.Value] {

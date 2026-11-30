@@ -109,6 +109,20 @@ enum APKIconLookup {
             }
             return result
         }
+        func color(_ v: Value, visited: Set<UInt32>) -> UInt32? {
+            guard work < 512 else { return nil }; work += 1
+            switch v {
+            case .color(let rgba): return rgba
+            case .reference(let id):
+                guard visited.count < 12, !visited.contains(id) else { return nil }
+                var next = visited; next.insert(id)
+                for variant in (table[id] ?? []).prefix(16) {
+                    if let found = color(variant.variant.value, visited: next) { return found }
+                }
+                return nil
+            case .file: return nil
+            }
+        }
         func render(_ value: Value, source: Int, seen: Set<UInt32>) -> [Data] {
             guard work < 512 else { return [] }; work += 1
             switch value {
@@ -118,24 +132,20 @@ enum APKIconLookup {
                 guard let bytes = read(path, from: source) else { return [] }
                 let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
                 if ["png","webp","jpg","jpeg"].contains(ext) { return validRaster(bytes) ? [bytes] : [] }
-                guard ext == "xml", let layers = try? GISResourceTable.iconXML(bytes) else { return [] }
+                guard ext == "xml" else { return [] }
+                #if os(macOS)
+                if let nodes = try? GISResourceTable.drawableNodes(bytes), nodes.first?.name == "vector" {
+                    if let rendered = APKVectorDrawable.render(nodes,resolveColor:{ id in
+                        color(.reference(id),visited:seen)
+                    }) { return [rendered] }
+                    return []
+                }
+                #endif
+                guard let layers = try? GISResourceTable.iconXML(bytes) else { return [] }
                 if let bitmap = layers["bitmap"] { return render(bitmap, source: source, seen: seen) }
                 guard let foreground = layers["foreground"], let background = layers["background"] else { return [] }
                 let fg = render(foreground, source: source, seen: seen)
                 guard !fg.isEmpty else { return [] }
-                func color(_ v: Value, visited: Set<UInt32>) -> UInt32? {
-                    switch v {
-                    case .color(let rgba): return rgba
-                    case .reference(let id):
-                        guard visited.count < 12, !visited.contains(id) else { return nil }
-                        var next = visited; next.insert(id)
-                        for variant in (table[id] ?? []).prefix(16) {
-                            if let found = color(variant.variant.value, visited: next) { return found }
-                        }
-                        return nil
-                    case .file: return nil
-                    }
-                }
                 let bg = render(background, source: source, seen: seen)
                 #if os(macOS)
                 if let front = fg.first, let rendered = composite(front: front, back: bg.first, color: color(background, visited: seen)) {

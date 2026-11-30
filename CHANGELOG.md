@@ -1,3 +1,9 @@
+# 0.84.0
+
+- Add bounded binary Android XML VectorDrawable rendering via CoreGraphics; path commands including elliptical arcs, transforms, clipping, fills, strokes and simple color references.
+- Reuse the renderer for adaptive icon layers and preserve existing raster fallbacks. Reject unsupported effects rather than inventing artwork.
+- Add parser/render fixtures. CI intentionally deferred.
+
 # 0.83.0
 
 - Add bounded normalized DEX instruction comparison for the four remaining MAX partial bodies, including symbolic references and branch destinations. Check exact selected substitutions and preserve known unselected bodies.
