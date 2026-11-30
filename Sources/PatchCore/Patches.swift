@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -38,6 +38,12 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .videoNetworkAds: return "VK Видео: сетевой запрос рекламы"
     case .videoAdStats: return "VK Видео: статистика рекламы"
     case .videoUsageStats: return "VK Видео: время использования и статистика клипов"
+    case .gisAppsFlyer: return "2ГИС: AppsFlyer"
+    case .gisMyTracker: return "2ГИС: MyTracker"
+    case .gisClickstream: return "2ГИС: Clickstream"
+    case .gisAdvertisingID: return "2ГИС: рекламный идентификатор"
+    case .gisTracer: return "2ГИС: диагностика Tracer"
+    case .gisAIAnalytics: return "2ГИС: аналитика ИИ-ассистента"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -71,6 +77,12 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .videoNetworkAds: return "Возвращает штатный пустой рекламный ответ без HTTP-запроса"
     case .videoAdStats: return "Отключает video.trackAdEvent и отдельную статистику нижнего баннера"
     case .videoUsageStats: return "Отключает пять счётчиков времени MyTracker и статистику интерфейса выбора интересов клипов"
+    case .gisAppsFlyer: return "Использует штатную ветку отключения атрибуции, блокирует получение UID и явную отправку событий."
+    case .gisMyTracker: return "Не запускает провайдер статистики, блокирует отправку событий и установку пользовательских свойств."
+    case .gisClickstream: return "Отключает постановку технических событий в очередь Clickstream. Не меняет транспорт карт."
+    case .gisAdvertisingID: return "Возвращает штатное отсутствие GAID/OAID из обёрток GMS/HMS."
+    case .gisTracer: return "Включает штатный флаг отключения Tracer; нативные библиотеки не удаляются."
+    case .gisAIAnalytics: return "Отключает передачу аналитических событий ИИ-ассистента в нативный обработчик; не удаляет сам ассистент."
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {
@@ -356,7 +368,7 @@ public enum Engine {
             if element.attribute(forName: "split") != nil || (try? doc.nodes(forXPath: "//uses-split").isEmpty) == false || (try? doc.nodes(forXPath: "//application").compactMap { ($0 as? XMLElement)?.attribute(forLocalName: "isSplitRequired", uri: android)?.stringValue }.contains("true")) == true { throw PatchError("Нужен самостоятельный universal APK, а не split APK.") }
             package = name; manifest = doc; actualIdentity = identity
         }
-        guard let profile = ApplicationProfile(rawValue: package) else { throw PatchError("Поддерживаются только ВКонтакте и VK Видео.") }
+        guard let profile = ApplicationProfile(rawValue: package) else { throw PatchError("Поддерживаются ВКонтакте, VK Видео и 2ГИС.") }
         if let identity, identity.package != package || identity.isSplit { throw PatchError("Пакет APK изменился между распознаванием и декомпиляцией.") }
         let selected = autoSelect ? Set(profile.patches) : requested
         guard selected.isSubset(of: Set(profile.patches)) else { throw PatchError("Выбранные модификации не относятся к \(profile.title).") }

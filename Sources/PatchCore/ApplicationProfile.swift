@@ -5,15 +5,18 @@ import Foundation
 public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
     case vk = "com.vkontakte.android"
     case video = "com.vk.vkvideo"
+    case gis = "ru.dublgis.dgismobile"
     public var id: String { rawValue }
-    public var title: String { self == .vk ? "ВКонтакте" : "VK Видео" }
+    public var title: String { switch self { case .vk: return "ВКонтакте"; case .video: return "VK Видео"; case .gis: return "2ГИС" } }
+    private static let gisOnly: Set<Patch> = [.gisAppsFlyer, .gisMyTracker, .gisClickstream, .gisAdvertisingID, .gisTracer, .gisAIAnalytics]
 
     private static let videoOnly: Set<Patch> = [
         .videoSportAds, .videoBannerRequests, .videoMyTracker, .videoMyTrackerConfig, .videoVKTracker, .videoNetworkAds, .videoAdStats, .videoUsageStats
     ]
     public var patches: [Patch] {
         switch self {
-        case .vk: return Patch.allCases.filter { !Self.videoOnly.contains($0) }
+        case .vk: return Patch.allCases.filter { !Self.videoOnly.contains($0) && !Self.gisOnly.contains($0) }
+        case .gis: return Patch.allCases.filter { Self.gisOnly.contains($0) || $0 == .manifestPrivacy }
         case .video:
             let supported: Set<Patch> = Self.videoOnly.union([
                 .video, .feed, .clips, .manifestPrivacy, .nativeDiagnostics, .measurementTelemetry
@@ -25,6 +28,7 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .vk: return [.music, .video, .feed, .clips, .banners]
         case .video: return Set(patches.filter { $0 != .nativeDiagnostics })
+        case .gis: return [.gisClickstream, .gisAIAnalytics, .gisAdvertisingID]
         }
     }
 }

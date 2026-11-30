@@ -254,7 +254,7 @@ struct ContentView: View {
 
     private var contextBar: some View {
         HStack(spacing: 10) {
-            StudioGlyph(symbol: model.profile == .video ? "play.rectangle.fill" : "doc.zipper", size: 31)
+            StudioGlyph(symbol: model.profile == .gis ? "map.fill" : model.profile == .video ? "play.rectangle.fill" : "doc.zipper", size: 31)
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.profile?.title ?? "Исходный APK").font(.subheadline.weight(.semibold))
                 Text("\(model.identity?.versionName ?? "—") · сборка \(model.identity?.versionCode ?? "—") · \(model.selected.count)/\(model.availablePatches.count) категорий")
@@ -279,7 +279,7 @@ struct ContentView: View {
             StudioGlyph(symbol: "checkmark.shield.fill", size: 34)
             VStack(alignment: .leading, spacing: 3) {
                 Text("VK Patch Studio").font(.headline)
-                Text("ВКонтакте и VK Видео · " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev")).font(.caption2).foregroundStyle(.secondary)
+                Text("ВКонтакте, VK Видео и 2ГИС · " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev")).font(.caption2).foregroundStyle(.secondary)
             }
             Spacer()
             LiveIndicator(active: model.busy)
@@ -304,7 +304,7 @@ struct ContentView: View {
             Text("Исходный APK").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             if let info = model.identity {
                 HStack(spacing: 9) {
-                    StudioGlyph(symbol: info.profile == nil ? "exclamationmark.triangle.fill" : info.profile == .video ? "play.rectangle.fill" : "bubble.left.and.bubble.right.fill",
+                    StudioGlyph(symbol: info.profile == nil ? "exclamationmark.triangle.fill" : info.profile == .gis ? "map.fill" : info.profile == .video ? "play.rectangle.fill" : "bubble.left.and.bubble.right.fill",
                                 color: info.profile == nil ? .orange : StudioPalette.blue, size: 36)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(info.profile?.title ?? "Неподдерживаемый APK").font(.subheadline.weight(.semibold))

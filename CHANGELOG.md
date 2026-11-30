@@ -1,3 +1,8 @@
+# 0.34.0
+- Add experimental 2GIS 282010641 application profile with six independent categories and eleven guarded DEX rules.
+- Reuse optional manifest privacy policies; preserve VK/VK Video catalogs.
+- Add recognition, recommended selection, UI map icon and compatibility regression tests.
+
 # 0.33.0
 - Replace animated SwiftUI row list with native selectable NSTextView and incremental TextKit append.
 - Pause live following on manual scroll/selection/navigation; never auto-scroll after completion.

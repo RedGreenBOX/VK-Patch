@@ -19,6 +19,7 @@ enum PrivacyProfile {
         case guardedClearBanner
         case videoEmptyAdResponse
         case videoEmptyAdTracking
+        case gisReturn(Bool, [String], [String], String)
     }
     struct Rule {
         let patch: Patch
@@ -86,6 +87,7 @@ enum PrivacyProfile {
         r.append(contentsOf: SAKDatabaseProfile.rules)
         r.append(contentsOf: VKVideo57043Profile.rules)
         r.append(contentsOf: VKVideoNetworkProfile.rules)
+        r.append(contentsOf: GIS282010641Profile.rules)
         return r
     }()
     // Duplicate declarations must fail preflight, not crash the Swift process.
@@ -158,6 +160,11 @@ enum PrivacyProfile {
         let isStatic = modifiers.contains("static")
         var replacement: [String]
         switch rule.action {
+        case let .gisReturn(expectedStatic, calls, literals, result):
+            guard expectedStatic == isStatic,
+                  let code = GIS282010641Profile.replacement(rule: rule, instructions: instructions,
+                      calls: calls, literals: literals, result: result) else { return nil }
+            replacement = ["    .locals 1"] + parsed.metadata + code
         case .sakWrite, .sakRead:
             guard !isStatic, let prefix = SAKDatabaseProfile.prefix(rule: rule, registers: parsed.registers, code: instructions) else { return nil }
             replacement = [parsed.registers] + parsed.metadata + prefix + parsed.code

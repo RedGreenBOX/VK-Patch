@@ -7,7 +7,7 @@ public struct APKIdentity: Sendable, Equatable, Codable {
     public let isSplit: Bool
     public var profile: ApplicationProfile? { isSplit ? nil : ApplicationProfile(rawValue: package) }
     public var knownBuild: Bool {
-        (profile == .vk && versionCode == "62209") || (profile == .video && versionCode == "57043")
+        (profile == .vk && versionCode == "62209") || (profile == .video && versionCode == "57043") || (profile == .gis && versionCode == "282010641")
     }
 }
 
