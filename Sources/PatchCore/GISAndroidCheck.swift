@@ -118,7 +118,7 @@ public enum GISAndroidCheck {
 
     static func foreground(_ output: String, profile: ApplicationProfile = .gis) -> Bool {
         let target = #"(?<![\w.])"# + NSRegularExpression.escapedPattern(for: profile.rawValue) + "/"
-        output.split(whereSeparator: \.isNewline).contains { line in
+        return output.split(whereSeparator: \.isNewline).contains { line in
             !matches(String(line), #"\b(?:topResumedActivity|mResumedActivity|ResumedActivity)\s*[:=]"#).isEmpty &&
             !matches(String(line), target).isEmpty
         }
