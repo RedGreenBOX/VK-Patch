@@ -68,6 +68,8 @@ enum GISMusicCompaction {
         guard !original.isEmpty, Set(original.keys) == Set(actual.keys),
               original.allSatisfy({ actual[$0.key]?.flags == $0.value.flags }),
               changed.count <= maxMethods, Set(changed).count == changed.count else { throw invalid }
+        let changedSet = Set(changed)
+        guard original.allSatisfy({ changedSet.contains($0.key) || actual[$0.key]?.returnVoidOnly == $0.value.returnVoidOnly }) else { throw invalid }
         for key in changed {
             guard let arrow = key.range(of: "->"), selected.contains(String(key[..<arrow.lowerBound])),
                   key.hasSuffix(")V"), let before = original[key], before.codeUnits > 1,

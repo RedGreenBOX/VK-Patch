@@ -870,6 +870,12 @@ struct ContentView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                if let members = report.gisMusicPruning?.memberAudit {
+                    Text("SDK: \(members.declaredFields) полей · \(members.declaredMethods) методов · \(members.constructors) конструкторов")
+                        .font(.caption).foregroundStyle(Color.secondary)
+                    Text("Без прямой ссылки: \(members.privateFieldsWithoutMemberReference) приватных полей · \(members.privateMethodsWithoutMemberReference) методов")
+                        .font(.caption2).foregroundStyle(Color.secondary)
+                }
                 if let pruning = report.gisMusicPruning {
                     if let compact = pruning.compaction {
                         Text("Звук: сокращено \(compact.methods.count) методов · \(compact.changedClasses) классов · сохранены все объявления")

@@ -1,3 +1,9 @@
+# 0.62.1
+
+- Inventory declared SDK fields, private methods, constructors and class shapes; report conservative member-name references and isolated review candidates.
+- Verify retained field/method declarations, flags, inheritance and unexpected void stubs after rebuilding and signing in all pruning modes.
+- Simplify XML fixture expressions for macOS compiler compatibility. No individual member deletion or Android verification.
+
 # 0.62.0
 
 - Add MAX DEX namespace and manifest diagnostics distinguishing advertising ID clients from named ad rendering SDKs.

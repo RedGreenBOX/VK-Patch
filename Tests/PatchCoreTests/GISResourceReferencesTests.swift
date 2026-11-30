@@ -30,11 +30,22 @@ final class GISResourceReferencesTests: XCTestCase {
         for value in [20, 20, 1, 0, 0, 0] { startBody += h(value) }
         startBody += attr
         let start = chunk(0x102, 16, startBody)
-        let text = chunk(0x104,16,node+w(0)+w(0)+w(0))
-        let end = chunk(0x103,16,node+w(0xffffffff)+w(0))
-        let data = Data(chunk(3,8,pool+map+start+text+end))
+        var textBody = node
+        for _ in 0..<3 { textBody += w(0) }
+        let text = chunk(0x104,16,textBody)
+        var endBody = node
+        endBody += w(0xffffffff)
+        endBody += w(0)
+        let end = chunk(0x103,16,endBody)
+        var body = pool
+        body += map
+        body += start
+        let incomplete = Data(chunk(3,8,body))
+        body += text
+        body += end
+        let data = Data(chunk(3,8,body))
         XCTAssertEqual(try GISResourceReferences.binaryXML(data,candidates:[a,b]),[a,b])
         XCTAssertThrowsError(try GISResourceReferences.binaryXML(Data(data.dropLast()),candidates:[a,b]))
-        XCTAssertThrowsError(try GISResourceReferences.binaryXML(Data(chunk(3,8,pool+map+start)),candidates:[a,b]))
+        XCTAssertThrowsError(try GISResourceReferences.binaryXML(incomplete,candidates:[a,b]))
     }
 }

@@ -250,6 +250,7 @@ public struct Report: Codable, Sendable {
         if let gisMusicBinaryAudit { lines += gisMusicBinaryAudit.lines }
         if let gisResourceAudit { lines += gisResourceAudit.lines }
         if let gisResourceReferences { lines += gisResourceReferences.lines }
+        if let members = gisMusicPruning?.memberAudit { lines += members.lines }
         if let gisMusicGraph { lines += gisMusicGraph.lines }
         return lines
     }

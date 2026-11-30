@@ -356,7 +356,7 @@ public enum Pipeline {
         var pruneSource: GISMusicPruning.Snapshot?
         var pruneBinary: GISMusicBinaryAudit?
         if musicPruning {
-            pruneSource = try GISMusicPruning.snapshot(apk: input, archive: inventory, collectMethods: musicCompactOnly)
+            pruneSource = try GISMusicPruning.snapshot(apk: input, archive: inventory, collectMethods: true)
             pruneBinary = GISMusicBinaryScanner.scan(root: decoded, archive: inventory) { done, total in
                 activity("Звук: проверка нативных файлов и ресурсов \(done)/\(total)")
             }
@@ -406,6 +406,7 @@ public enum Pipeline {
                 activity("Звук: повторно проверено \(count)/\(original.classes.count) классов")
             }
             report.gisMusicPruning = result
+            if let members = result.memberAudit { for line in members.lines { activity(line) } }
             if let compact = result.compaction {
                 activity("Звук: сокращено \(compact.methods.count) методов в \(compact.changedClasses) классах; сохранены все объявления. Экономия Smali: \(compact.smaliBytesSaved) байт.")
             } else {
@@ -419,8 +420,9 @@ public enum Pipeline {
         activity("Проверка сохранности файлов и DEX после пересборки…")
         try inventory.verifyRebuilt(APKArchive.read(unsigned, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let result = report.gisMusicPruning, let original = pruneSource {
-            let rebuilt = try GISMusicPruning.snapshot(apk: unsigned, archive: APKArchive.read(unsigned, requireCaseInsensitivePaths: false), collectMethods: musicCompactOnly)
+            let rebuilt = try GISMusicPruning.snapshot(apk: unsigned, archive: APKArchive.read(unsigned, requireCaseInsensitivePaths: false), collectMethods: true)
             try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed), grouped: result.groups != nil)
+            try GISMusicMembers.verify(original: original, actual: rebuilt, removed: Set(result.removed), changed: Set(result.compaction?.methods ?? []))
             if let compact = result.compaction {
                 try GISMusicCompaction.verify(original: original.methods, actual: rebuilt.methods, changed: compact.methods, groups: result.groups ?? [])
             }
@@ -468,12 +470,13 @@ public enum Pipeline {
         _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
         try inventory.verifyRebuilt(APKArchive.read(signed, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let result = report.gisMusicPruning, let original = pruneSource {
-            let rebuilt = try GISMusicPruning.snapshot(apk: signed, archive: APKArchive.read(signed, requireCaseInsensitivePaths: false), collectMethods: musicCompactOnly)
+            let rebuilt = try GISMusicPruning.snapshot(apk: signed, archive: APKArchive.read(signed, requireCaseInsensitivePaths: false), collectMethods: true)
             try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed), grouped: result.groups != nil)
+            try GISMusicMembers.verify(original: original, actual: rebuilt, removed: Set(result.removed), changed: Set(result.compaction?.methods ?? []))
             if let compact = result.compaction {
                 try GISMusicCompaction.verify(original: original.methods, actual: rebuilt.methods, changed: compact.methods, groups: result.groups ?? [])
             }
-            activity("2ГИС: подтверждён точный набор оставшихся классов и отсутствие удалённых типов в DEX.")
+            activity("2ГИС: подтверждены классы, поля, методы, флаги, наследование и отсутствие удалённых типов в DEX.")
         }
         let signedManifest = try APKInspector.readManifest(signed)
         guard signedManifest == expectedManifest, try APKInspector.parse(signedManifest) == identity else { throw PatchError("Проверка итогового манифеста не пройдена.") }
