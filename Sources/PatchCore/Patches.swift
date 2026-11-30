@@ -4,12 +4,12 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
     case .video: return "Реклама в видео"
-    case .feed: return "Реклама в ленте"
+    case .feed: return "Рекламные посты в ленте"
     case .clips: return "Реклама в клипах"
     case .banners: return "Баннеры и рекламные SDK"
     case .telemetry: return "Телеметрия и диагностика SDK"
@@ -51,6 +51,10 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .gisNativeCrashlytics: return "2ГИС: нативная диагностика Crashlytics"
     case .gisClickstreamInit: return "2ГИС: запуск Clickstream и идентификаторы"
     case .gisDeviceStats: return "2ГИС: характеристики устройства в аналитике"
+    case .vkMarusia: return "Маруся"
+    case .vkStories: return "Истории"
+    case .vkPopups: return "Рекламные всплывающие окна"
+    case .vkClips: return "Раздел «Клипы»"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -97,6 +101,10 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .gisNativeCrashlytics: return "Экспериментально: блокирует создание нативной сессии диагностики NDK, не удаляя библиотеки и не меняя обработчики карт."
     case .gisClickstreamInit: return "Экспериментально: использует штатный отказ запуска Clickstream и блокирует обновление идентификаторов в этом провайдере."
     case .gisDeviceStats: return "Не собирает характеристики дисков, ОЗУ и экрана для MyTracker и Tracer через AnalyticsTracker."
+    case .vkMarusia: return "Скрывает виджеты и подсказки Маруси, которые загружаются через её API."
+    case .vkStories: return "Возвращает пустой список историй из основного ответа ленты историй."
+    case .vkPopups: return "Блокирует два промо-окна, предлагающих открыть отдельное приложение VK Видео."
+    case .vkClips: return "Исключает «Клипы» из серверного списка вкладок и очищает основной список клипов."
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {
@@ -162,11 +170,14 @@ public struct Report: Codable, Sendable {
               Set(appliedPatches).count == appliedPatches.count else { return false }
         return validatesSubset(Set(appliedPatches))
     }
+    public var matchedRules: Int { compatibility.reduce(0) { $0 + $1.matched } }
+    public var expectedRules: Int { compatibility.reduce(0) { $0 + $1.expected } }
+    public var analysisSummary: String {
+        "Правил: \(matchedRules)/\(expectedRules) · Категорий к применению: \(compatiblePatches.count)/\(selected.count)"
+    }
     public var diagnosticLines: [String] {
-        let matched = compatibility.reduce(0) { $0 + $1.matched }
-        let expected = compatibility.reduce(0) { $0 + $1.expected }
-        var lines = ["Проверено файлов: \(scannedFiles) · Пропущено: \(skippedFiles)",
-                     "Совпадения правил: \(matched)/\(expected) · Совместимых категорий: \(compatiblePatches.count)/\(selected.count)"]
+        var lines = [analysisSummary,
+                     "Проверено файлов: \(scannedFiles) · Пропущено: \(skippedFiles) · Кандидатов: \(candidates.count)"]
         for item in compatibility {
             lines.append("\(item.patch.title): \(item.matched)/\(item.expected) · \(item.status)")
             lines += item.missingRules.map { "  Не найдено или не прошло проверку: " + $0 }
@@ -196,7 +207,11 @@ public enum Engine {
         .music: ["isAudioAdsEnabled", "isAudioAdEnabled", "isMusicAdsEnabled", "isMusicAdEnabled", "shouldShowAudioAds", "shouldShowMusicAds"],
         .video: ["isVideoAdsEnabled", "isVideoAdEnabled", "shouldShowVideoAds", "isPrerollEnabled", "isPrerollAdEnabled", "isMidrollAdEnabled"],
         .feed: ["isFeedAdsEnabled", "isFeedAdEnabled", "shouldShowFeedAds", "isNewsfeedAdsEnabled"],
-        .banners: ["isBannerAdsEnabled", "shouldShowBannerAds"]
+        .banners: ["isBannerAdsEnabled", "shouldShowBannerAds"],
+        .vkMarusia: ["isMarusiaEnabled", "isMarusyaEnabled", "isMarusiaVoiceAssistantEnabled"],
+        .vkStories: ["isStoriesEnabled", "shouldShowStories", "isStoriesFeedEnabled", "shouldShowStoriesFeed"],
+        .vkPopups: ["isAdPopupEnabled", "isAdsPopupEnabled", "isPromoPopupEnabled", "shouldShowPromoPopup"],
+        .vkClips: ["isClipsEnabled", "shouldShowClips", "isClipsTabEnabled", "shouldShowClipsTab", "isShortVideoTabEnabled"]
     ]
     static let sdk: Set<String> = [
         "Lcom/google/android/gms/ads/BaseAdView;->loadAd(Lcom/google/android/gms/ads/AdRequest;)V",
@@ -233,7 +248,10 @@ public enum Engine {
         let exactOwners: Set<String>
         let listOwners: Set<String>
         let candidateFlags: Set<String>
-        init(selected: Set<Patch>, structuralOnly: Bool) {
+        let scanPopups: Bool
+        let tabbarAccessor: String?
+        init(selected: Set<Patch>, structuralOnly: Bool, tabbarAccessor: String? = nil) {
+            self.tabbarAccessor = selected.contains(.vkClips) ? tabbarAccessor : nil
             var identities = Set(PrivacyProfile.rules.filter { selected.contains($0.patch) }.map(\.id))
             if selected.contains(.localMusicLimit) {
                 identities.insert(MusicLimitProfile.owner + "->" + MusicLimitProfile.signature)
@@ -241,10 +259,15 @@ public enum Engine {
             if selected.contains(.banners) {
                 identities.formUnion(structuralOnly ? CompatibilityCatalog.sdkRules : Engine.sdk)
             }
+            scanPopups = selected.contains(.vkPopups)
+            if selected.contains(.vkMarusia) {
+                identities.formUnion(VKFeatureRules.marusiaLists.map { $0.owner + "->" + $0.constructor })
+            }
             exact = identities
             exactOwners = Set(identities.compactMap { $0.components(separatedBy: "->").first })
             var owners = Set(VK62209Profile.fields.filter { selected.contains($0.value.0) }.map(\.key))
             owners.formUnion(ListFilterProfile.rules.filter { selected.contains($0.patch) }.map(\.owner))
+            if self.tabbarAccessor != nil { owners.insert(VKFeatureRules.tabbarResponse) }
             listOwners = owners
             candidateFlags = structuralOnly ? [] : Set(Engine.flags.filter { selected.contains($0.key) }.flatMap(\.value))
         }
@@ -276,7 +299,9 @@ public enum Engine {
             declaration = source.components(separatedBy: "\n").first { $0.trimmingCharacters(in: .whitespaces).hasPrefix(".class ") }
         }
         guard let declaration, let cls = declaration.split(whereSeparator: \.isWhitespace).last.map(String.init),
-              plan.includesClass(cls) else { return (source, []) }
+              plan.includesClass(cls) || plan.scanPopups else { return (source, []) }
+        let popupRules = plan.scanPopups ? VKFeatureRules.rules.filter { source.contains($0.preference) } : []
+        guard !popupRules.isEmpty || plan.includesClass(cls) else { return (source, []) }
         let lines = source.components(separatedBy: "\n")
         var out: [String] = [], hits: [Hit] = [], i = 0
         while i < lines.count {
@@ -284,13 +309,39 @@ public enum Engine {
             guard header.hasPrefix(".method "), let end = lines[(i+1)...].firstIndex(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == ".end method" }) else { out.append(lines[i]); i += 1; continue }
             let words = header.split(whereSeparator: { $0.isWhitespace }).map(String.init)
             let sig = words.last ?? ""
-            guard plan.includesMethod(cls: cls, signature: sig) else {
+            guard plan.includesMethod(cls: cls, signature: sig) || !popupRules.isEmpty else {
                 out += lines[i...end]
                 i = end + 1
                 continue
             }
             let name = String(sig.prefix(while: { $0 != "(" }))
             let body = lines[(i+1)..<end]
+            if !popupRules.isEmpty, let (replacement, rules) = VKFeatureRules.transformPopups(Array(body), rules: popupRules) {
+                out += [lines[i]] + replacement + [lines[end]]
+                hits += rules.map { Hit(patch: .vkPopups, file: file, target: cls + "->" + sig + " · " + $0.flag, ruleID: $0.id) }
+                i = end + 1
+                continue
+            }
+            guard plan.includesMethod(cls: cls, signature: sig) else {
+                out += lines[i...end]
+                i = end + 1
+                continue
+            }
+            if let accessor = plan.tabbarAccessor, !words.contains("static"), !words.contains("synchronized"),
+               !words.contains("declared-synchronized"),
+               let replacement = VKFeatureRules.clipsTabFilter(owner: cls, signature: sig, body: Array(body), accessor: accessor) {
+                out += [lines[i]] + replacement + [lines[end]]
+                hits.append(Hit(patch: .vkClips, file: file, target: cls + "->" + sig, ruleID: VKFeatureRules.clipsTabID))
+                i = end + 1
+                continue
+            }
+            if selected.contains(.vkMarusia),
+               let (replacement, rule) = VKFeatureRules.transformMarusia(cls: cls, signature: sig, body: Array(body)) {
+                out += [lines[i]] + replacement + [lines[end]]
+                hits.append(Hit(patch: .vkMarusia, file: file, target: cls + "->" + sig, ruleID: rule.id))
+                i = end + 1
+                continue
+            }
             if selected.contains(.localMusicLimit), let replacement = MusicLimitProfile.transform(cls: cls, signature: sig, modifiers: words, body: Array(body)) {
                 out += [lines[i]] + replacement + [lines[end]]
                 hits.append(Hit(patch: .localMusicLimit, file: file, target: cls + "->" + sig, ruleID: MusicLimitProfile.ruleID))
@@ -327,7 +378,26 @@ public enum Engine {
                 }
             }
             if let patch = match {
-                var replacement = listFilter.map { ListFilterProfile.replacement($0) } ?? (listGetter ? ["    .locals 1", "    invoke-static {}, Ljava/util/Collections;->emptyList()Ljava/util/List;", "    move-result-object v0", "    return-object v0"] : sig.hasSuffix("()Z") ? ["    .locals 1", "    const/4 v0, 0x0", "    return v0"] : ["    .locals 0", "    return-void"])
+                var replacement: [String]
+                if let listFilter {
+                    replacement = ListFilterProfile.replacement(listFilter)
+                } else if listGetter {
+                    if patch == .vkStories || patch == .vkClips {
+                        replacement = ["    .locals 1",
+                                       "    new-instance v0, Ljava/util/ArrayList;",
+                                       "    invoke-direct {v0}, Ljava/util/ArrayList;-><init>()V",
+                                       "    return-object v0"]
+                    } else {
+                        replacement = ["    .locals 1",
+                                       "    invoke-static {}, Ljava/util/Collections;->emptyList()Ljava/util/List;",
+                                       "    move-result-object v0",
+                                       "    return-object v0"]
+                    }
+                } else if sig.hasSuffix("()Z") {
+                    replacement = ["    .locals 1", "    const/4 v0, 0x0", "    return v0"]
+                } else {
+                    replacement = ["    .locals 0", "    return-void"]
+                }
                 if listFilter != nil || listGetter { replacement.insert(contentsOf: annotations, at: 1) }
                 let meaningful = body.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                 if meaningful != replacement.map({ $0.trimmingCharacters(in: .whitespaces) }) {
@@ -411,6 +481,18 @@ public enum Engine {
                 }) { availableClasses.insert(cls); break }
             }
         }
+        func classSource(_ owner: String) -> String? {
+            let path = String(owner.dropFirst().dropLast()) + ".smali"
+            let sources = directories.compactMap { try? String(contentsOf: $0.appendingPathComponent(path), encoding: .utf8) }
+            return sources.count == 1 ? sources.first : nil
+        }
+        let tabbarAccessor: String?
+        if selected.contains(.vkClips),
+           let item = classSource(VKFeatureRules.tabbarItem), let name = classSource(VKFeatureRules.tabbarName) {
+            tabbarAccessor = VKFeatureRules.tabbarAccessor(itemSource: item, nameSource: name)
+        } else {
+            tabbarAccessor = nil
+        }
         var hits: [Hit] = binaryPlan?.hits ?? [], candidates: [Hit] = [], scanned = 0, skipped = 0
         var pending: [(url: URL, replacement: String, hits: [Hit])] = []
         if selected.contains(.manifestPrivacy), let manifest {
@@ -421,11 +503,12 @@ public enum Engine {
             }
         }
         let workers = ScanConcurrency.workers(requested: scanWorkers)
-        progress?(0, hits.count, "Сканирование Smali и XML · \(workers) потоков…")
+        let content = preserveResources ? "Smali" : "Smali и XML"
+        progress?(0, hits.count, "Сканирование \(content) · \(workers) потоков…")
         let scanStart = ProcessInfo.processInfo.systemUptime
         var lastUpdate = scanStart
-        let scanPlan = ScanPlan(selected: selected, structuralOnly: false)
-        let strictPlan = ScanPlan(selected: selected, structuralOnly: true)
+        let scanPlan = ScanPlan(selected: selected, structuralOnly: false, tabbarAccessor: tabbarAccessor)
+        let strictPlan = ScanPlan(selected: selected, structuralOnly: true, tabbarAccessor: tabbarAccessor)
         let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
         let publicClasses = availableClasses
         struct ScanResult: Sendable {
@@ -502,7 +585,7 @@ public enum Engine {
                 // source with the approved selection. Never reuse edits for an
                 // excluded category, and verify the resulting exact hit list
                 // before writing any file. No second directory-wide scan.
-                let partialPlan = ScanPlan(selected: approved, structuralOnly: true)
+                let partialPlan = ScanPlan(selected: approved, structuralOnly: true, tabbarAccessor: tabbarAccessor)
                 var writes: [(URL, String)] = []
                 for item in pending {
                     let allowedHits = item.hits.filter { approved.contains($0.patch) }

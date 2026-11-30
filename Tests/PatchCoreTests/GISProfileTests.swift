@@ -6,7 +6,7 @@ final class GISProfileTests: XCTestCase {
         try RuleCatalog.validate()
         XCTAssertEqual(ApplicationProfile.gis.patches.count, 14)
         XCTAssertEqual(ApplicationProfile.gis.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 35)
-        XCTAssertEqual(ApplicationProfile.vk.patches.count, 23)
+        XCTAssertEqual(ApplicationProfile.vk.patches.count, 27)
         XCTAssertEqual(ApplicationProfile.video.patches.count, 14)
         XCTAssertEqual(Set(ApplicationProfile.vk.patches).intersection(ApplicationProfile.gis.patches), [.manifestPrivacy])
         XCTAssertEqual(Set(ApplicationProfile.video.patches).intersection(ApplicationProfile.gis.patches), [.manifestPrivacy])

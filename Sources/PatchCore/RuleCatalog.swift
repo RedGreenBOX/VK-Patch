@@ -14,6 +14,9 @@ public enum RuleCatalog {
         for (owner, spec) in VK62209Profile.fields {
             entries += spec.1.map { CatalogEntry(patch: spec.0, ruleID: owner + "->" + $0) }
         }
+        entries.append(CatalogEntry(patch: .vkClips, ruleID: VKFeatureRules.clipsTabID))
+        entries += VKFeatureRules.marusiaLists.map { CatalogEntry(patch: .vkMarusia, ruleID: $0.id) }
+        entries += VKFeatureRules.rules.map { CatalogEntry(patch: .vkPopups, ruleID: $0.id) }
         entries += ListFilterProfile.rules.map { CatalogEntry(patch: $0.patch, ruleID: $0.owner + "->items") }
         entries += CompatibilityCatalog.sdkRules.map { CatalogEntry(patch: .banners, ruleID: $0) }
         entries += ManifestPrivacy.ruleIDs.map { CatalogEntry(patch: .manifestPrivacy, ruleID: $0) }

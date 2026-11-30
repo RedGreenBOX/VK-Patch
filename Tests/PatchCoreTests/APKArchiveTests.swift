@@ -45,6 +45,37 @@ final class APKArchiveTests: XCTestCase {
             XCTAssertThrowsError(try APKArchive.read(url), "\(names)")
         }
     }
+    func testPreviewInventoryAcceptsCaseDistinctResources() throws {
+        let url = try archive(["AndroidManifest.xml", "classes.dex", "res/a.png", "res/A.png"])
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertThrowsError(try APKArchive.read(url))
+        let inventory = try APKArchive.read(url, requireCaseInsensitivePaths: false)
+        XCTAssertNotNil(inventory.entries["res/a.png"])
+        XCTAssertNotNil(inventory.entries["res/A.png"])
+    }
+
+    func testIconResourcesReadApplicationAttributesOnly() {
+        let manifest = """
+        E: manifest (line=2)
+          E: application (line=12)
+            A: http://schemas.android.com/apk/res/android:icon(0x01010002)=@0x7f100000
+            A: http://schemas.android.com/apk/res/android:roundIcon(0x0101052c)=@0x7f100003
+            E: activity (line=15)
+              A: http://schemas.android.com/apk/res/android:icon(0x01010002)=@0x7f100002
+        """
+        let ids = APKPresentation.iconResourceIDs(from: manifest)
+        XCTAssertEqual(ids, ["0x7f100000", "0x7f100003"])
+        let table = """
+          resource 0x7f100000 mipmap/icon
+            (anydpi-v26) (file) res/2r.xml type=XML
+          resource 0x7f100002 mipmap/other
+            (mdpi) (file) res/other.png type=PNG
+          resource 0x7f100003 mipmap/icon_round
+            (mdpi) (file) res/icon.png type=PNG
+        """
+        XCTAssertEqual(APKPresentation.resourcePaths(from: table, ids: ids),
+                       ["0x7f100000": ["res/2r.xml"], "0x7f100003": ["res/icon.png"]])
+    }
     func testMissingDexAndDiagnosticClassification() throws {
         let url = try archive(["AndroidManifest.xml", "resources.arsc"])
         defer { try? FileManager.default.removeItem(at: url) }

@@ -94,12 +94,55 @@ extension PatchCoreTests {
         for cls in rule.excluded { XCTAssertTrue(out.contains("instance-of v3, v4, " + cls)) }
         XCTAssertEqual(Engine.transformSmali(input, selected: [.feed], file: "x").0, input)
     }
-    func testFiltersRequireAllTypes() {
-        for rule in ListFilterProfile.rules {
-            let input = filterInput(rule)
-            XCTAssertEqual(Engine.transformSmali(input, selected: [rule.patch], file: "x", availableClasses: Set(rule.excluded.dropLast())).0, input)
+    func testFiltersOnlyReferenceAvailableAdTypes() {
+        let rule = ListFilterProfile.rules[1], input = filterInput(rule)
+        let available = Set(rule.excluded.dropLast())
+        let (output, hits) = Engine.transformSmali(input, selected: [.clips], file: "x", availableClasses: available)
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertTrue(available.allSatisfy { output.contains("instance-of v3, v4, " + $0) })
+        XCTAssertFalse(output.contains(rule.excluded.last!))
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.clips], file: "x", availableClasses: []).0, input)
+    }
+    func testMarusiaRulesPreserveConstructorAndRejectAnotherField() {
+        for rule in VKFeatureRules.marusiaLists {
+            let input = smali(rule.owner, rule.constructor, body: """
+                .locals 0
+                invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+                \(rule.assignment)
+                return-void
+            """)
+            let (patched, hits) = Engine.transformSmali(input, selected: [.vkMarusia], file: "x", structuralOnly: true)
+            XCTAssertEqual(hits.map(\.ruleID), [rule.id])
+            XCTAssertTrue(patched.contains("move-result-object " + rule.register))
+            XCTAssertTrue(patched.contains(rule.assignment))
+            XCTAssertEqual(Engine.transformSmali(patched, selected: [.vkMarusia], file: "x", structuralOnly: true).1, [])
+            let otherField = input.replacingOccurrences(of: rule.id, with: rule.owner + "->other")
+            XCTAssertEqual(Engine.transformSmali(otherField, selected: [.vkMarusia], file: "x", structuralOnly: true).0, otherField)
         }
     }
+
+    func testPromoBranchUsesExistingDisabledPathInRenamedMethod() {
+        let rule = VKFeatureRules.rules[0]
+        let videoFeatures = "Lcom/vk/toggle/features/VideoFeatures;"
+        let input = smali("Lxsna/renamed;", "getPromo(Ljava/lang/Object;)Ljava/lang/Object;", body: """
+            .locals 3
+            sget-object v1, \(videoFeatures)->\(rule.flag):\(videoFeatures)
+            invoke-virtual {v0, v1}, Lcom/vk/toggle/internal/ToggleManager;->b(Lcom/vk/toggle/b$a;)Z
+            move-result v0
+            if-eqz v0, :disabled
+            const-string v2, "\(rule.preference)"
+            return-object v2
+            :disabled
+            const/4 v2, 0x0
+            return-object v2
+        """)
+        let (patched, hits) = Engine.transformSmali(input, selected: [.vkPopups], file: "x", structuralOnly: true)
+        XCTAssertEqual(hits.map(\.ruleID), [rule.id])
+        XCTAssertTrue(patched.contains("goto/32 :disabled"))
+        let unrelated = input.replacingOccurrences(of: "\(rule.preference)\"", with: "\(rule.preference)_other\"")
+        XCTAssertEqual(Engine.transformSmali(unrelated, selected: [.vkPopups], file: "x", structuralOnly: true).0, unrelated)
+    }
+
     func testFiltersRejectWrongFieldAndStaticMethod() {
         for rule in ListFilterProfile.rules {
             let input = filterInput(rule, field: "profiles")
@@ -610,11 +653,11 @@ extension PatchCoreTests {
 }
 
 extension PatchCoreTests {
-    func testWholeCatalogHas187DistinctRulesAcross44Categories() throws {
+    func testWholeCatalogHas194DistinctRulesAcross48Categories() throws {
         try RuleCatalog.validate()
-        XCTAssertEqual(RuleCatalog.entries.count, 187)
-        XCTAssertEqual(Set(RuleCatalog.entries.map(\.ruleID)).count, 187)
-        XCTAssertEqual(Set(RuleCatalog.entries.map(\.patch)).count, 44)
+        XCTAssertEqual(RuleCatalog.entries.count, 194)
+        XCTAssertEqual(Set(RuleCatalog.entries.map(\.ruleID)).count, 194)
+        XCTAssertEqual(Set(RuleCatalog.entries.map(\.patch)).count, 48)
         XCTAssertEqual(PrivacyProfile.byID.count, PrivacyProfile.rules.count)
     }
     func testCatalogRejectsCrossCategoryCollisionAndMissingCategory() {
@@ -729,7 +772,7 @@ extension PatchCoreTests {
 
 extension PatchCoreTests {
     func testApplicationProfilesKeepVKAndVideoIndependent() {
-        XCTAssertEqual(ApplicationProfile.vk.patches.count, 23)
+        XCTAssertEqual(ApplicationProfile.vk.patches.count, 27)
         XCTAssertEqual(ApplicationProfile.video.patches.count, 14)
         XCTAssertTrue(ApplicationProfile.video.patches.contains(.videoBannerRequests))
         XCTAssertFalse(ApplicationProfile.vk.patches.contains(.videoBannerRequests))

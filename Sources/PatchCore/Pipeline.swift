@@ -220,19 +220,19 @@ public enum Pipeline {
             activity("2ГИС: неизвестная версия APK; проверка SHA-256 исходной библиотеки…")
             _ = try GISNativePlan.verifiedSource(root: decoded)
         }
-        event(1, "Поиск \(selected.count) категорий правил…")
+        event(1, "Поиск в Smali: \(selected.count) категорий · \(RuleCatalog.entries.filter { selected.contains($0.patch) }.count) правил…")
         var report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources) { scanned, matches, message in
             activity(message, scanned: scanned, matches: matches)
         }
         if profile == .gis && analysis {
             activity("2ГИС: поиск нативных ключей конфигурации и ссылок ARM64…")
-            report.gisNativeAudit = GISNativeScanner.audit(root: decoded, inventory: inventory, identity: identity)
+            report.gisNativeAudit = GISNativeScanner.audit(root: decoded, inventory: inventory)
             if let audit = report.gisNativeAudit {
                 activity(audit.error == nil ? "2ГИС: найдено \(audit.found)/\(audit.features.count) ключей, \(audit.referenced) со ссылками." : "2ГИС: нативная диагностика не завершена. Подробности в отчёте.")
             }
         }
         progress(Event(step: completed, total: total, message: report.diagnosticLines.joined(separator: "\n"), kind: .output))
-        event(2, analysis ? "Анализ завершён: \(report.hits.count) совпадений." :
+        event(2, analysis ? "Анализ завершён · " + report.analysisSummary :
             report.canPublish ? "Пересборка APK · \(report.appliedPatches?.count ?? 0) из \(report.selected.count) категорий…" : "Совместимость не подтверждена. APK не создан.")
         guard let output, report.canPublish else { return report }
         let unsigned = root.appendingPathComponent("unsigned.apk"), aligned = root.appendingPathComponent("aligned.apk"), signed = root.appendingPathComponent("signed.apk")
