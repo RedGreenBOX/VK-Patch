@@ -602,3 +602,38 @@ extension PatchCoreTests {
         }
     }
 }
+
+extension PatchCoreTests {
+    func testWholeCatalogHas119DistinctRulesAcross23Categories() throws {
+        try RuleCatalog.validate()
+        XCTAssertEqual(RuleCatalog.entries.count, 119)
+        XCTAssertEqual(Set(RuleCatalog.entries.map(\.ruleID)).count, 119)
+        XCTAssertEqual(Set(RuleCatalog.entries.map(\.patch)).count, 23)
+        XCTAssertEqual(PrivacyProfile.byID.count, PrivacyProfile.rules.count)
+    }
+    func testCatalogRejectsCrossCategoryCollisionAndMissingCategory() {
+        let first = RuleCatalog.entries[0]
+        let other = Patch.allCases.first { $0 != first.patch }!
+        XCTAssertThrowsError(try RuleCatalog.validate(RuleCatalog.entries + [CatalogEntry(patch: other, ruleID: first.ruleID)]))
+        XCTAssertThrowsError(try RuleCatalog.validate(RuleCatalog.entries.filter { $0.patch != first.patch }))
+    }
+    func testPreflightRejectsUnexpectedRuleEvenWhenExpectedRuleExists() {
+        let expected = CompatibilityCatalog.expected(.localMusicLimit).first!
+        let hits = [
+            Hit(patch: .localMusicLimit, file: "a.smali", target: "targetA", ruleID: expected),
+            Hit(patch: .localMusicLimit, file: "a.smali", target: "targetB", ruleID: "unknown")
+        ]
+        let result = CompatibilityCatalog.assess(selected: [.localMusicLimit], hits: hits, candidates: [])
+        XCTAssertEqual(result.first?.matched, 1)
+        XCTAssertEqual(result.first?.unexpectedRules, ["unknown"])
+        XCTAssertEqual(result.first?.ready, false)
+    }
+    func testPreflightRejectsTwoRulesOnSameMethod() {
+        let ids = CompatibilityCatalog.expected(.music).sorted()
+        let hits = ids.map { Hit(patch: .music, file: "a.smali", target: "sameMethod", ruleID: $0) }
+        let compatibility = CompatibilityCatalog.assess(selected: [.music], hits: hits, candidates: [])
+        let report = Report(package: "com.vkontakte.android", analysisOnly: true, selected: [.music], hits: hits, scannedFiles: 1, skippedFiles: 0, versionName: nil, versionCode: nil, candidates: [], compatibility: compatibility, strict: true)
+        XCTAssertTrue(compatibility.allSatisfy { $0.ready })
+        XCTAssertFalse(report.canApply)
+    }
+}

@@ -85,6 +85,7 @@ struct ContentView: View {
                                 if item.candidateCount > 0 { Text("Непроверенных кандидатов: \(item.candidateCount)").font(.caption).foregroundStyle(.secondary) }
                                 ForEach(item.missingRules, id: \.self) { rule in Text("Нет: \(rule)").font(.caption).textSelection(.enabled) }
                                 ForEach(item.ambiguousRules, id: \.self) { rule in Text("Дубликат: \(rule)").font(.caption).textSelection(.enabled) }
+                                ForEach(item.unexpectedRules, id: \.self) { rule in Text("Неожиданное правило: \(rule)").font(.caption).textSelection(.enabled) }
                             }
                         }
                         if !report.candidates.isEmpty { Text("Кандидаты не применяются: \(report.candidates.count)").foregroundStyle(.secondary) }

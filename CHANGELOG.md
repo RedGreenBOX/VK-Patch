@@ -1,3 +1,9 @@
+# 0.14.0
+- Add collision-safe rule catalog and stricter global preflight; reject unknown and overlapping targets.
+- Add read-only VKPatchAudit CLI and independent Linux CI with diagnostics artifacts.
+- Verify 105 concrete method targets and 10 list getters against the supplied DEX files. Add four regression tests.
+- Runtime tests and full build pending.
+
 # 0.13.0
 - Add two guarded SAK/statEvents database boundary rules for six known analytics tables.
 - Preserve original behavior for other tables, cleanup, registration parameters and transport.

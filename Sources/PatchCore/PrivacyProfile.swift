@@ -83,7 +83,8 @@ enum PrivacyProfile {
         r.append(contentsOf: SAKDatabaseProfile.rules)
         return r
     }()
-    static let byID = Dictionary(uniqueKeysWithValues: rules.map { ($0.id, $0) })
+    // Duplicate declarations must fail preflight, not crash the Swift process.
+    static let byID = Dictionary(grouping: rules, by: \.id).compactMapValues { $0.count == 1 ? $0.first : nil }
 
     // Separate annotations (including Kotlin/Java metadata) from executable code.
     // Refuse parameter annotations, complex nested annotations and malformed methods.

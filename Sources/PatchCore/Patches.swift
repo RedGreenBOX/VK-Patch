@@ -78,7 +78,16 @@ public struct Report: Codable, Sendable {
     public let candidates: [Hit]
     public let compatibility: [Compatibility]
     public let strict: Bool
-    public var canApply: Bool { !selected.isEmpty && !hits.isEmpty && (!strict || (skippedFiles == 0 && compatibility.allSatisfy { $0.ready })) }
+    public var canApply: Bool {
+        guard !selected.isEmpty, !hits.isEmpty else { return false }
+        if !strict { return true }
+        return skippedFiles == 0 &&
+            compatibility.count == selected.count &&
+            Set(compatibility.map(\.patch)) == Set(selected) &&
+            compatibility.allSatisfy { $0.ready } &&
+            hits.count == compatibility.reduce(0) { $0 + $1.expected } &&
+            Set(hits.map { $0.file + "\u{0}" + $0.target }).count == hits.count
+    }
     public var missing: [Patch] { selected.filter { p in !hits.contains { $0.patch == p } } }
 }
 public struct PatchError: LocalizedError, Sendable {
@@ -205,13 +214,20 @@ public enum Engine {
         return (hits.isEmpty ? source : doc.xmlString, hits)
     }
     public static func inspect(root: URL, selected: Set<Patch>, analysisOnly: Bool, strict: Bool = true) throws -> Report {
+        try RuleCatalog.validate()
         let root = root.resolvingSymlinksInPath().standardizedFileURL
-        let manifest = try XMLDocument(contentsOf: root.appendingPathComponent("AndroidManifest.xml"), options: [])
+        let manifestURL = root.appendingPathComponent("AndroidManifest.xml")
+        let manifestValues = try manifestURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard manifestValues.isRegularFile == true, manifestValues.isSymbolicLink != true else {
+            throw PatchError("AndroidManifest.xml должен быть обычным файлом.")
+        }
+        let manifest = try XMLDocument(contentsOf: manifestURL, options: [])
         guard let element = manifest.rootElement(), let package = element.attribute(forName: "package")?.stringValue, package == "com.vkontakte.android" else { throw PatchError("Поддерживается только APK com.vkontakte.android.") }
         let android = "http://schemas.android.com/apk/res/android"
         if element.attribute(forName: "split") != nil || (try? manifest.nodes(forXPath: "//uses-split").isEmpty) == false || (try? manifest.nodes(forXPath: "//application").compactMap { ($0 as? XMLElement)?.attribute(forLocalName: "isSplitRequired", uri: android)?.stringValue }.contains("true")) == true { throw PatchError("Нужен самостоятельный universal APK, а не split APK.") }
         let fm = FileManager.default
-        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles]) else { throw PatchError("Не удалось прочитать декодированный APK.") }
+        var enumerationErrors = 0
+        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles], errorHandler: { _, _ in enumerationErrors += 1; return true }) else { throw PatchError("Не удалось прочитать декодированный APK.") }
         var availableClasses = Set<String>()
         let required = Set(ListFilterProfile.rules.flatMap(\.excluded))
         let directories = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]).filter { $0.lastPathComponent == "smali" || $0.lastPathComponent.hasPrefix("smali_classes") }
@@ -260,7 +276,7 @@ public enum Engine {
             }
         }
         let selection = Patch.allCases.filter { selected.contains($0) }
-        let report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped, versionName: element.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: element.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates), strict: strict)
+        let report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: element.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: element.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates), strict: strict)
         if !analysisOnly, report.canApply {
             for (url, replacement) in pending { try replacement.write(to: url, atomically: true, encoding: .utf8) }
         }
