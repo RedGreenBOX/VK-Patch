@@ -5,14 +5,18 @@ import FoundationXML
 
 enum ManifestPrivacy {
     static let uri = "http://schemas.android.com/apk/res/android"
-    static let adID = "com.google.android.gms.permission.AD_ID"
+    static let removedPermissions: Set<String> = [
+        "com.google.android.gms.permission.AD_ID",
+        "android.permission.ACCESS_ADSERVICES_AD_ID",
+        "android.permission.QUERY_ALL_PACKAGES"
+    ]
     static let values = [
         "firebase_analytics_collection_deactivated": "true",
         "firebase_crashlytics_collection_enabled": "false",
         "google_analytics_adid_collection_enabled": "false"
     ]
     static var ruleIDs: Set<String> {
-        Set(values.keys.map { "manifest:metadata:" + $0 }).union(["manifest:permission:" + adID])
+        Set(values.keys.map { "manifest:metadata:" + $0 }).union(removedPermissions.map { "manifest:permission:" + $0 })
     }
     /// These are policy checks: an already-compliant manifest also passes.
     /// Preserve unrelated permissions, FCM registration, activities and providers.
@@ -48,10 +52,16 @@ enum ManifestPrivacy {
             hits.append(rule.hit)
         }
         let permissions = (root.children ?? []).compactMap { $0 as? XMLElement }.filter {
-            ["uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"].contains($0.name ?? "") && selected.contains(.manifestPrivacy) && attr($0, "name") == adID
+            selected.contains(.manifestPrivacy) &&
+                ["uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"].contains($0.name ?? "") &&
+                (attr($0, "name").map(removedPermissions.contains) ?? false)
         }
         for node in permissions { node.detach(); changed = true }
-        if selected.contains(.manifestPrivacy) { hit("manifest:permission:" + adID, adID + " — absent") }
+        if selected.contains(.manifestPrivacy) {
+            for permission in removedPermissions.sorted() {
+                hit("manifest:permission:" + permission, permission + " — absent")
+            }
+        }
         for (key, value) in values.sorted(by: { $0.key < $1.key }) {
             let existing = nodes.first { attr($0, "name") == key }
             let node = existing ?? XMLElement(name: "meta-data")

@@ -22,6 +22,7 @@ public enum RuleCatalog {
         entries += VKFeatureRules.rules.map { CatalogEntry(patch: .vkPopups, ruleID: $0.id) }
         entries += ListFilterProfile.rules.map { CatalogEntry(patch: $0.patch, ruleID: $0.owner + "->items") }
         entries += CompatibilityCatalog.sdkRules.map { CatalogEntry(patch: .banners, ruleID: $0) }
+        entries += PrivacyCallSites.policyIDs.map { CatalogEntry(patch: $0.key, ruleID: $0.value) }
         entries += ManifestPrivacy.ruleIDs.map { CatalogEntry(patch: .manifestPrivacy, ruleID: $0) }
         entries.append(CatalogEntry(patch: .localMusicLimit, ruleID: MusicLimitProfile.ruleID))
         return entries.sorted { ($0.patch.rawValue, $0.ruleID) < ($1.patch.rawValue, $1.ruleID) }

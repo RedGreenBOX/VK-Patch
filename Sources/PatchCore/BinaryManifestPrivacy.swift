@@ -1,6 +1,6 @@
 import Foundation
 
-/// Edit only four exact manifest policies in compiled Android XML. Existing
+/// Edit only the catalogued manifest policies in compiled Android XML. Existing
 /// resource IDs, string indexes, other XML nodes and attributes stay unchanged.
 /// Unrecognized structures fail closed; never fall back to AAPT2 silently.
 enum BinaryManifestPrivacy {
@@ -135,7 +135,7 @@ enum BinaryManifestPrivacy {
                     }
                     if let named = attrs["name"], named.type == 3 {
                         let key = try text(named.value)
-                        if permission && key == ManifestPrivacy.adID {
+                        if permission && ManifestPrivacy.removedPermissions.contains(key) {
                             targeted = (i,stack.count+1,nil,false)
                         } else if component && featureRules.contains(where: {
                             $0.element == node && $0.component == FeatureManifest.canonical(key, package: identity.package)

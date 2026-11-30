@@ -16,10 +16,10 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
     public var patches: [Patch] {
         switch self {
         case .vk: return Patch.allCases.filter { !Self.videoOnly.contains($0) && !Self.gisOnly.contains($0) }
-        case .gis: return Patch.allCases.filter { Self.gisOnly.contains($0) || $0 == .manifestPrivacy }
+        case .gis: return Patch.allCases.filter { Self.gisOnly.contains($0) || [.manifestPrivacy, .deviceData, .installedApps].contains($0) }
         case .video:
             let supported: Set<Patch> = Self.videoOnly.union([
-                .video, .feed, .clips, .manifestPrivacy, .nativeDiagnostics, .measurementTelemetry, .vkClips, .vkMarusia
+                .video, .feed, .clips, .manifestPrivacy, .nativeDiagnostics, .measurementTelemetry, .installedApps, .deviceData, .vkClips, .vkMarusia
             ])
             return Patch.allCases.filter { supported.contains($0) }
         }
@@ -27,7 +27,7 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
     public var recommended: Set<Patch> {
         switch self {
         case .vk: return [.music, .video, .feed, .clips, .banners]
-        case .video: return Set(patches.filter { ![.nativeDiagnostics, .vkClips, .vkMarusia].contains($0) })
+        case .video: return Set(patches.filter { ![.nativeDiagnostics, .installedApps, .deviceData, .vkClips, .vkMarusia].contains($0) })
         case .gis: return [.gisClickstream, .gisAIAnalytics, .gisAdvertisingID]
         }
     }
