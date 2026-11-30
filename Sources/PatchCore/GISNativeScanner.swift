@@ -19,6 +19,8 @@ public struct GISNativeAudit: Codable, Sendable {
     public let expectedInstructions: Int
     public let features: [Feature]
     public let signatures: [GISNativeSignatureMatch]?
+    public let relocationSignatures: [GISNativeRelocationMatch]?
+    public var uniqueRelocations: Int { (relocationSignatures ?? []).filter(\.unique).count }
     public var uniqueSignatures: Int { (signatures ?? []).filter(\.unique).count }
     public let sdkCandidates: [String]
     public let sdkInventoryTruncated: Bool
@@ -35,6 +37,9 @@ public struct GISNativeAudit: Codable, Sendable {
                           "Неизвестная библиотека: автоматическое нативное патчирование запрещено.")
             if let signatures {
                 result.append("Сигнатуры: \(uniqueSignatures)/\(signatures.count) однозначных · \(signatures.filter { $0.offsets.count > 1 }.count) неоднозначных")
+            }
+            if let relocationSignatures {
+                result.append("Маскированные сигнатуры: \(uniqueRelocations)/\(relocationSignatures.count) однозначных · \(relocationSignatures.filter { $0.offsets.count > 1 || $0.searchLimited }.count) неоднозначных или ограниченных")
             }
             result += features.map { "  \($0.key): \($0.anchors.count) строк, \($0.references.count) кандидатов" + ($0.truncated ? " (лимит)" : "") }
         }
@@ -228,7 +233,7 @@ enum GISNativeScanner {
             sha = digest
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             guard data.count == Int(entry.size) else { throw invalid }
-            let exact = identity.knownBuild && entry.size == GISNativePlan.length &&
+            let exact = identity.profile == .gis && entry.size == GISNativePlan.length &&
                 entry.crc == GISNativePlan.originalCRC && digest == GISNativePlan.originalSHA
             let matched = exact ? plan.edits.filter { edit in
                 guard edit.offset <= UInt64(data.count - 4) else { return false }
@@ -237,14 +242,15 @@ enum GISNativeScanner {
             }.count : 0
             let features = try scan(data)
             let signatures = try GISNativeSignatures.scan(data)
+            let relocationSignatures = try GISNativeRelocation.scan(data)
             return GISNativeAudit(sha256: digest, knownLibrary: exact && matched == expected,
                                   matchedInstructions: matched, expectedInstructions: expected,
-                                  features: features, signatures: signatures, sdkCandidates: candidates,
+                                  features: features, signatures: signatures, relocationSignatures: relocationSignatures, sdkCandidates: candidates,
                                   sdkInventoryTruncated: truncated, error: nil)
         } catch {
             return GISNativeAudit(sha256: sha, knownLibrary: false,
                                   matchedInstructions: 0, expectedInstructions: expected,
-                                  features: [], signatures: nil, sdkCandidates: candidates, sdkInventoryTruncated: truncated,
+                                  features: [], signatures: nil, relocationSignatures: nil, sdkCandidates: candidates, sdkInventoryTruncated: truncated,
                                   error: error.localizedDescription)
         }
     }
