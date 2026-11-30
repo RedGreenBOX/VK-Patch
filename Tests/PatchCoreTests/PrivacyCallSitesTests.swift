@@ -65,6 +65,13 @@ final class PrivacyCallSitesTests: XCTestCase {
             let file = smali.appendingPathComponent("Example.smali")
             try code.write(to: file, atomically: true, encoding: .utf8)
             let selected: Set<Patch> = [.installedApps, .deviceData]
+            if !selected.isSubset(of: Set(profile.patches)) {
+                XCTAssertEqual(profile, .maxMessenger)
+                XCTAssertThrowsError(try Engine.inspect(root: root, selected: selected, analysisOnly: true))
+                XCTAssertThrowsError(try Engine.inspect(root: root, selected: selected, analysisOnly: false))
+                XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), code)
+                continue
+            }
             let preview = try Engine.inspect(root: root, selected: selected, analysisOnly: true)
             XCTAssertTrue(preview.canApply)
             XCTAssertEqual(preview.compatibility.first(where: { $0.patch == .installedApps })?.matched, 2)
