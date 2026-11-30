@@ -1,4 +1,4 @@
-# VK Patch Studio 0.90.0
+# VK Patch Studio 0.91.0
 
 Экспериментальный локальный модификатор Android APK ВКонтакте для macOS 13+ на SwiftUI / Swift Package Manager. Неофициальный проект.
 
@@ -514,3 +514,7 @@ CLI `VKPatchAudit max-rebuild original.apk new.apk videoMyTracker` примен�
 Добавлены 15 точных void-сигнатур: Mixpanel track, AppMetrica reportError, Firebase Performance setPerformanceCollectionEnabled(false), Crashlytics custom keys/user ID и Sentry breadcrumbs/extra/tag. Применяется существующий выбор категорий, проверка SHA-256 APK, исключение внутренних классов SDK и проверка переписанных вызовов. Штатный boolean setter сохраняет исходные регистры через отдельный helper. Не затрагиваются авторизация, платежи, generic network calls, rewarded и методы с возвращаемым значением. Ускорен поиск идентификаторов helper через предвычисленный словарь. Это точечное отключение вызовов, не полное удаление SDK; автоматический сбор может сохраниться. Сборки намеренно не проверялись.
 
 Справочники API: [Firebase Performance](https://firebase.google.com/docs/reference/android/com/google/firebase/perf/FirebasePerformance), [Crashlytics](https://firebase.google.com/docs/reference/android/com/google/firebase/crashlytics/FirebaseCrashlytics), [Mixpanel](https://mixpanel.github.io/mixpanel-android/com/mixpanel/android/mpmetrics/MixpanelAPI.html), [AppMetrica](https://appmetrica.yandex.com/docs/en/sdk/android/analytics/android-operations.html), [Sentry](https://javadoc.io/static/io.sentry/sentry/8.50.0/io/sentry/Sentry.html).
+
+## Строки, рефлексия и конфигурации (0.91.0)
+
+Добавлен диагностический анализ простых ASCII-констант, String.concat, const-class/Class.forName и известных имён методов при Class.getMethod/getDeclaredMethod. Восстановленные известные ключи System.getProperty/SystemProperties.get отмечаются отдельно. Состояние ограничено 64 регистрами, 512 байтами строки, 20 000 шагами на метод и 128 находками на класс; неизвестные инструкции и метки сбрасывают состояние. JSON/properties в assets/res/raw проверяются только на известные имена ключей, без вывода значений; 128 КиБ на файл, 4 МиБ и 128 попыток на APK, глубина JSON 24. Не моделируются произвольная обфускация, выполнение рефлексии, Binder-транзакции или динамические результаты. Новые находки диагностические; CI отложен.

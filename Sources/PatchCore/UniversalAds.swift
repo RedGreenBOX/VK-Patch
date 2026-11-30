@@ -199,6 +199,11 @@ enum UniversalAds {
             }
         }
         guard let owner, !inMethod else { throw invalid }
+        if privacy != nil {
+            for finding in UniversalStringReview.scan(source) {
+                privacy?.record([finding.signal],file:file,line:finding.line,target:finding.target)
+            }
+        }
         let rewritten = apply ? lines.joined(separator: "\n") : source
         let generated = helpers.keys.sorted().compactMap { helpers[$0] }.joined(separator: "\n\n")
         let output = generated.isEmpty ? rewritten : rewritten + "\n\n" + generated + "\n"

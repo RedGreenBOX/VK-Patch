@@ -36,7 +36,7 @@ public enum PrivacyCategory: String, Codable, CaseIterable, Sendable {
 }
 
 public enum PrivacyEvidenceKind: String, Codable, CaseIterable, Sendable {
-    case permission, manifest, sdk, api, literal, heuristic, nativeLiteral, archiveName, registerFlow, interproceduralFlow, controlFlow, storageFlow, nativeImport, nativeRelocation, nativeReference
+    case permission, manifest, sdk, api, literal, heuristic, nativeLiteral, archiveName, registerFlow, interproceduralFlow, controlFlow, storageFlow, nativeImport, nativeRelocation, nativeReference, resolvedString, reflectionLookup, configurationKey
     public var title: String {
         switch self {
         case .permission: return "Разрешение"
@@ -54,6 +54,9 @@ public enum PrivacyEvidenceKind: String, Codable, CaseIterable, Sendable {
         case .nativeImport: return "Импорт ELF"
         case .nativeRelocation: return "Динамическая релокация ELF"
         case .nativeReference: return "Кандидат адресной ссылки ARM64"
+        case .resolvedString: return "Восстановленный аргумент строки"
+        case .reflectionLookup: return "Рефлексивный поиск метода"
+        case .configurationKey: return "Ключ файла конфигурации"
         }
     }
 }
@@ -89,6 +92,7 @@ public struct UniversalPrivacyAudit: Codable, Sendable {
     public let storageFlow: UniversalStorageAudit?
     public let nativeELF: UniversalNativeAudit?
     public var networkFlow: UniversalNetworkFlowAudit? = nil
+    public var configReview: UniversalConfigCoverage? = nil
     public var total: Int { categories.reduce(0) { $0 + $1.total } }
     public var lines: [String] {
         let found = categories.filter { $0.total > 0 }
@@ -100,6 +104,7 @@ public struct UniversalPrivacyAudit: Codable, Sendable {
         result.append(contentsOf: storageFlow?.lines ?? [])
         result.append(contentsOf: nativeELF?.lines ?? [])
         result.append(contentsOf: networkFlow?.lines ?? [])
+        if let configReview { result.append(configReview.line) }
         for item in found {
             let counts = item.counts.map { "\($0.kind.title) \($0.count)" }
             result.append(item.category.title + ": " + counts.joined(separator: " · "))
@@ -484,6 +489,7 @@ enum UniversalPrivacy {
         var nativeELF: UniversalNativeAudit?
         var jniIndex = UniversalJNIBridge.Index()
         var networkFlow = UniversalNetworkFlowAudit()
+        var configReview = UniversalConfigCoverage()
         mutating func record(_ signals: [Signal], file: String, line: Int, target: String) {
             for s in signals {
                 if let relation = s.networkFlow { networkFlow.record(relation,file:file,line:line,kind:s.kind) }
@@ -520,6 +526,25 @@ enum UniversalPrivacy {
             let rootPath = Engine.scanPath(root.resolvingSymlinksInPath().path)
             for path in paths where path.hasPrefix("res/") || path.hasPrefix("assets/") || path.hasPrefix("lib/") {
                 record(UniversalPrivacy.nameSignals(path, kind: .archiveName), file:path,line:0,target:path)
+            }
+            let configPaths = paths.filter(UniversalConfigReview.isCandidate)
+            configReview.expected = configPaths.count
+            var configBudget = UniversalConfigReview.totalBytes
+            for path in configPaths {
+                let url = root.appendingPathComponent(path)
+                guard configReview.attempted < UniversalConfigReview.maxFiles,
+                      let entry = archive.entries[path],entry.size > 0,
+                      entry.size <= UInt64(UniversalConfigReview.maxFileBytes),entry.size <= UInt64(configBudget),
+                      let info = try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+                      info.isRegularFile == true,info.isSymbolicLink != true,info.fileSize == Int(entry.size),
+                      Engine.scanPath(url.resolvingSymlinksInPath().path) == rootPath + "/" + path else { continue }
+                configReview.attempted += 1; configBudget -= Int(entry.size)
+                guard let data = try? Data(contentsOf:url),UInt64(data.count) == entry.size,
+                      let keys = UniversalConfigReview.inspect(data,path:path) else { continue }
+                configReview.parsed += 1
+                for key in keys {
+                    record([UniversalConfigReview.signal(key)],file:path,line:0,target:key)
+                }
             }
             for path in native {
                 defer { progress(nativeScanned + nativeSkipped.count, nativeExpected) }
@@ -585,7 +610,7 @@ enum UniversalPrivacy {
                 }, examples:Kind.allCases.flatMap { examples[category]?[$0] ?? [] })
             }
             return .init(categories:categories,nativeScanned:nativeScanned,nativeExpected:nativeExpected,
-                         nativeSkipped:nativeSkipped.sorted(),archiveEntries:archiveEntries,interprocedural:interprocedural,controlFlow:controlFlow,storageFlow:storageFlow,nativeELF:nativeELF,networkFlow:networkFlow)
+                         nativeSkipped:nativeSkipped.sorted(),archiveEntries:archiveEntries,interprocedural:interprocedural,controlFlow:controlFlow,storageFlow:storageFlow,nativeELF:nativeELF,networkFlow:networkFlow,configReview:configReview)
         }
     }
 }
