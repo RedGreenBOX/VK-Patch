@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips, installedApps, deviceData, maxTrackerStartup, maxTracer, maxOneLog, maxTrackerConfig, maxDailyAnalytics, maxTrackerLocation, maxTracerStorage, maxOneLogScheduling
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips, installedApps, deviceData, maxTrackerStartup, maxTracer, maxOneLog, maxTrackerConfig, maxDailyAnalytics, maxTrackerLocation, maxTracerStorage, maxOneLogScheduling, maxProfilerUpload
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -46,6 +46,7 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .maxTrackerLocation: return "MAX: геолокация MyTracker"
     case .maxTracerStorage: return "MAX: диагностика памяти и диска Tracer"
     case .maxOneLogScheduling: return "MAX: фоновая отправка OneLog"
+    case .maxProfilerUpload: return "MAX: отправка профилей Tracer"
     case .gisAppsFlyer: return "2ГИС: AppsFlyer"
     case .gisMyTracker: return "2ГИС: MyTracker"
     case .gisClickstream: return "2ГИС: Clickstream"
@@ -106,6 +107,7 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .maxTrackerLocation: return "Сохраняет режим NONE в публичном сеттере MyTracker; не изменяет геолокацию мессенджера, разрешения Android или идентификаторы."
     case .maxTracerStorage: return "Убирает две точные записи запуска диагностики heap dump и использования диска Tracer; сохраняет общий Tracer, журнал, Firebase и OneLog."
     case .maxOneLogScheduling: return "Экспериментально: исключает одну постановку задания UploadService OneLog. Не отменяет уже запущенные задачи и не очищает очередь. Рекомендуется вместе с отключением новых событий OneLog."
+    case .maxProfilerUpload: return "Экспериментально: пропускает подготовку и отправку профиля в одном SampleUploadWorker. Используется существующая ветка без результата; сбор профилей и локальные файлы могут сохраняться."
     case .gisAppsFlyer: return "Использует штатную ветку отключения атрибуции, блокирует получение UID и явную отправку событий."
     case .gisMyTracker: return "Не запускает провайдер статистики, блокирует отправку событий и установку пользовательских свойств."
     case .gisClickstream: return "Отключает постановку обычных и технических событий в очередь Clickstream. Не меняет транспорт карт."

@@ -8,7 +8,7 @@ import FoundationXML
 final class MAXProfileTests: XCTestCase {
     func testProfileDoesNotExposeUnrelatedPatches() throws {
         XCTAssertEqual(ApplicationProfile(rawValue: "ru.oneme.app"), .maxMessenger)
-        XCTAssertEqual(Set(ApplicationProfile.maxMessenger.patches), [.videoMyTracker, .maxTrackerStartup, .maxTracer, .maxOneLog, .maxTrackerConfig, .maxDailyAnalytics, .maxTrackerLocation, .maxTracerStorage, .maxOneLogScheduling, .manifestPrivacy])
+        XCTAssertEqual(Set(ApplicationProfile.maxMessenger.patches), [.videoMyTracker, .maxTrackerStartup, .maxTracer, .maxOneLog, .maxTrackerConfig, .maxDailyAnalytics, .maxTrackerLocation, .maxTracerStorage, .maxOneLogScheduling, .maxProfilerUpload, .manifestPrivacy])
         XCTAssertEqual(ApplicationProfile.maxMessenger.recommended, [.videoMyTracker])
         XCTAssertFalse(ApplicationProfile.vk.patches.contains(.maxTracer))
         XCTAssertFalse(ApplicationProfile.video.patches.contains(.maxTrackerStartup))

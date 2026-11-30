@@ -1,3 +1,8 @@
+# 0.69.0
+
+- Add optional guarded MAX Tracer SampleUploadWorker preparation/upload suppression via the existing null-result path. Preserve worker result, shared transport and original cleanup paths; samples may remain on disk.
+- Verify exact ordered invocation descriptors, register layout, diagnostic keys and terminal branch. Add synthetic regression tests. No authentication changes or Android verification.
+
 # 0.68.0
 
 - Add diagnostic register provenance tracking with 16 exact sources, 5 modeled transformations and 10 exact sinks. Track object/wide moves, range invokes and parameter-register aliases; invalidate on unsupported instructions and branches.

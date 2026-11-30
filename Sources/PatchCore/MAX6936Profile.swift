@@ -36,6 +36,89 @@ enum MAX6936Profile {
         .init(patch: .maxOneLogScheduling, owner: "Lc2n;", signature: "d()V", action: .maxOneLogEnqueue)
     ]
 
+    static let profilerOwner = "Lru/ok/tracer/upload/SampleUploadWorker;"
+    static let profilerPrepare = "invoke-virtual {v7, v0, v2}, " + profilerOwner + "->f(Ljava/lang/Long;Ljava/lang/String;)Ljava/lang/String;"
+    static let profilerSend = "invoke-virtual {v7, v1, v0}, " + profilerOwner + "->g(Ljava/io/File;Ljava/lang/String;)V"
+    static let profilerRules: [PrivacyProfile.Rule] = [
+        .init(patch: .maxProfilerUpload, owner: profilerOwner, signature: "e()Ltka;", action: .maxProfilerUpload)
+    ]
+    // Exact ordered invoke targets from 6936 classes3.dex Worker.e().
+    // Retain original exception paths and existing null-result exit.
+    static let profilerInvokes = [
+        "Lox5;->d(Ljava/lang/String;)Ljava/lang/String;",
+        "Ljava/io/File;-><init>(Ljava/lang/String;)V",
+        "Ljava/io/File;->exists()Z",
+        "Ljava/io/File;->getPath()Ljava/lang/String;",
+        "Lska;-><init>()V",
+        "Ljava/io/File;->delete()Z",
+        "Lska;-><init>()V",
+        "Lox5;->c(Ljava/lang/String;J)J",
+        "Ljava/lang/Long;->valueOf(J)Ljava/lang/Long;",
+        "Lox5;->d(Ljava/lang/String;)Ljava/lang/String;",
+        "Lox5;->c(Ljava/lang/String;J)J",
+        "Landroid/content/Context;->getPackageManager()Landroid/content/pm/PackageManager;",
+        "Landroid/content/Context;->getPackageName()Ljava/lang/String;",
+        "Lsxj;->w(Landroid/content/pm/PackageManager;Ljava/lang/String;)Landroid/content/pm/PackageInfo;",
+        "Ly0n;->N(Landroid/content/pm/PackageInfo;)J",
+        "Ljava/io/File;->delete()Z",
+        "Lska;-><init>()V",
+        profilerOwner + "->f(Ljava/lang/Long;Ljava/lang/String;)Ljava/lang/String;",
+        profilerOwner + "->g(Ljava/io/File;Ljava/lang/String;)V",
+        "Ljava/io/File;->exists()Z",
+        "Ljava/io/File;->delete()Z",
+        "Lska;-><init>()V"
+    ]
+
+    static func profilerBody(registers: String, code: [String]) -> [String]? {
+        let reg = registers.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard [".locals 7", ".registers 8"].contains(reg) else { return nil }
+        // p0 is register v7 in this exact instance method. Normalize only
+        // register tokens; string literals and labels retain their spelling.
+        let lines = code.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let exec = lines.indices.filter { i in
+            !lines[i].isEmpty && !lines[i].hasPrefix("#") &&
+                !lines[i].hasPrefix(".") && !lines[i].hasPrefix(":")
+        }
+        let normalized = exec.map { lines[$0].replacingOccurrences(of: #"(?<![A-Za-z0-9_])p0(?![A-Za-z0-9_])"#, with: "v7", options: .regularExpression) }
+        let calls = normalized.filter { $0.hasPrefix("invoke-") }.compactMap { line -> String? in
+            guard let separator = line.range(of: "}, ") else { return nil }
+            return String(line[separator.upperBound...])
+        }
+        guard calls == profilerInvokes,
+              normalized.filter({ $0.hasPrefix("invoke-") }).count == calls.count,
+              ["tracer_sample_file_path", "tracer_sample_file_size", "tracer_sample_file_name", "tracer_version_code"].allSatisfy({ key in
+                  normalized.filter { $0.hasPrefix("const-string ") && $0.hasSuffix(", \"" + key + "\"") }.count == 1
+              }),
+              let start = normalized.firstIndex(of: profilerPrepare),
+              start + 3 < normalized.count,
+              normalized[start+1] == "move-result-object v0",
+              normalized[start+2].hasPrefix("if-eqz v0, :"),
+              normalized[start+3] == profilerSend else { return nil }
+        let label = String(normalized[start+2].dropFirst("if-eqz v0, ".count))
+        let targets = lines.indices.filter { lines[$0] == label }
+        guard targets.count == 1, let target = targets.first, target > exec[start+3],
+              let targetIndex = exec.firstIndex(where: { $0 > target }),
+              Array(normalized[targetIndex...]) == [
+                  "new-instance v7, Lska;",
+                  "invoke-direct {v7}, Lska;-><init>()V",
+                  "return-object v7"
+              ],
+              lines.contains(where: { $0.hasPrefix(".catch ") || $0.hasPrefix(".catchall ") }) else { return nil }
+        // Do not synthesize a server response. Skip the preparation request
+        // and take the original null-result path; no new file deletion.
+        // Leave the send method and its call intact for structural stability.
+        // No labels (potential external entries) may intervene between the
+        // original move-result and the conditional.
+        guard !lines[(exec[start+1]+1)..<exec[start+2]].contains(where: { $0.hasPrefix(":") }),
+              !lines[(exec[start]+1)..<exec[start+1]].contains(where: {
+                  $0.hasPrefix(":") && !$0.hasPrefix(":try_end_")
+              }) else { return nil }
+        var result = code
+        result[exec[start]] = "    const/4 v0, 0x0"
+        result[exec[start+1]] = "    nop"
+        return result
+    }
+
     static let configOwner = "Lcom/my/tracker/MyTrackerConfig;"
     static let settingsOwner = "Lssk;"
     static let autoFields: [(String, String)] = [
@@ -139,6 +222,9 @@ enum MAX6936Profile {
                   after.first == "monitor-exit v1", lines.contains("monitor-enter v1"),
                   lines.contains(where: { $0.hasPrefix(".catchall ") }) else { return nil }
             result[indices[callIndex]] = "    nop"
+        case .maxProfilerUpload:
+            guard rule.owner == profilerOwner, rule.signature == "e()Ltka;" else { return nil }
+            return profilerBody(registers: registers, code: code)
         case .maxDailyPermissionEvent:
             guard rule.owner == "Lone/me/android/DailyAnalyticsWorker;", rule.signature == "e()Ltka;",
                   [".locals 12", ".registers 13"].contains(reg),
@@ -156,7 +242,7 @@ enum MAX6936Profile {
         return result
     }
 
-    static let rules: [PrivacyProfile.Rule] = oneLogRules + schedulingRules + configRules + locationRules + dailyRules + [
+    static let rules: [PrivacyProfile.Rule] = oneLogRules + schedulingRules + configRules + locationRules + dailyRules + profilerRules + [
         .init(patch: .maxTrackerStartup, owner: tracker,
               signature: "initTracker(Ljava/lang/String;Landroid/app/Application;)V",
               action: .guardedNoReport(true, [

@@ -26,6 +26,7 @@ enum PrivacyProfile {
         case maxTrackerLocation
         case maxDailyPermissionEvent
         case maxOneLogEnqueue
+        case maxProfilerUpload
     }
     struct Rule {
         let patch: Patch
@@ -167,7 +168,7 @@ enum PrivacyProfile {
         let isStatic = modifiers.contains("static")
         var replacement: [String]
         switch rule.action {
-        case .maxTrackerDefaults, .maxTrackerSetter, .maxTrackerLocation, .maxDailyPermissionEvent, .maxOneLogEnqueue:
+        case .maxTrackerDefaults, .maxTrackerSetter, .maxTrackerLocation, .maxDailyPermissionEvent, .maxOneLogEnqueue, .maxProfilerUpload:
             guard !isStatic, let code = MAX6936Profile.privacyBody(rule: rule, registers: parsed.registers, code: parsed.code) else { return nil }
             replacement = [parsed.registers] + parsed.metadata + code
         case .gisCrashCollection:
