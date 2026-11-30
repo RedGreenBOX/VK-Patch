@@ -1,3 +1,9 @@
+# 0.72.2
+
+- Preserve missing-return fix and simplify the privacy report expression that timed out on macOS.
+- Optional Android launch timing, main-process PSS/CPU snapshots with bounded sampling, and explicitly enabled HOME/resume lifecycle checks.
+- Expose measurements, missing values, sample counts and conservative comparison deltas; extend mocked ADB tests. No real-device measurements or functional certification.
+
 # 0.72.1
 
 - Cache SwiftPM debug/release intermediates separately by platform and toolchain; restore timestamps only for SHA-256-identical tracked compiler inputs and invalidate incompatible cache graphs.

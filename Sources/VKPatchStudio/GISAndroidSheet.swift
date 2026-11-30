@@ -18,6 +18,8 @@ struct GISAndroidSheet: View {
     @State private var installed: AndroidInstallReceipt?
     @State private var installing = false
     @State private var duration = 30
+    @State private var measurePerformance = true
+    @State private var exerciseLifecycle = false
     @State private var elapsed = 0
     @State private var busy = false
     @State private var error: String?
@@ -74,6 +76,10 @@ struct GISAndroidSheet: View {
                         Picker("Наблюдение", selection: $duration) {
                             ForEach([10,30,60,120], id: \.self) { Text("\($0) сек").tag($0) }
                         }.pickerStyle(.segmented)
+                        Toggle("Измерять время запуска, память и CPU", isOn: $measurePerformance)
+                        Toggle("Проверить сворачивание и возврат", isOn: $exerciseLifecycle)
+                        Text("Дополнительный сценарий отправит HOME и повторно откроет приложение. Замеры увеличивают нагрузку; используйте одинаковые условия.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }.padding(12).modifier(GlassPanel()).disabled(busy)
                     VStack(alignment: .leading, spacing: 9) {
                         Text("Установка APK").font(.headline)
@@ -152,6 +158,20 @@ struct GISAndroidSheet: View {
             }
             Text("ANR: \(result.anrEvents) · события падений: \(result.crashEvents)")
             if result.logTailSaturated { Text("Выборка журналов ограничена: результат неполный.").foregroundStyle(.orange) }
+            if let perf = result.performance {
+                Divider()
+                Text("Производительность").fontWeight(.semibold)
+                Text("TotalTime: " + metric(perf.launchTotalMilliseconds.map(Double.init), unit: "мс") + " · WaitTime: " + metric(perf.launchWaitMilliseconds.map(Double.init), unit: "мс"))
+                Text("Среднее PSS: " + metric(perf.averagePSSKiB.map { $0 / 1024 },unit:"МиБ") + " (\(perf.pssKiB.count)/\(perf.sampleAttempts) замеров)")
+                Text("Среднее CPU: " + metric(perf.averageCPUPercent,unit:"%") + " (\(perf.cpuPercent.count)/\(perf.sampleAttempts) замеров)")
+                Text("Выборочные показания основного процесса. Не полная память приложения; CPU может превышать 100%.").foregroundStyle(.secondary)
+            }
+            if let lifecycle = result.lifecycle {
+                Divider()
+                Text("Сворачивание и возврат: " + (lifecycle.passed ? "пройдено" : "не подтверждено"))
+                    .foregroundStyle(lifecycle.passed ? Color.primary : .orange)
+                Text("Фон: \(lifecycle.backgroundObserved ? "да" : "нет") · возврат: \(lifecycle.resumeObserved ? "да" : "нет") · тот же процесс: \(lifecycle.sameProcess ? "да" : "нет")")
+            }
             Divider()
             Text("Ручные сценарии: 0/\(result.manualCases.count), осталось \(result.manualCases.count)").fontWeight(.semibold)
             Text(result.manualCases.keys.sorted().joined(separator: " · ")).textSelection(.enabled)
@@ -195,6 +215,8 @@ struct GISAndroidSheet: View {
         guard !busy, !serial.isEmpty else { return }
         busy = true; error = nil; report = nil; elapsed = 0
         let path = adb, device = serial, mode = label, seconds = duration, app = profile
+        let performance = measurePerformance, lifecycle = exerciseLifecycle
+        if mode == "original" { original = nil } else { candidate = nil }
         let (updates, continuation) = AsyncStream<Int>.makeStream()
         Task {
             let consume = Task { for await value in updates { elapsed = value } }
@@ -202,7 +224,7 @@ struct GISAndroidSheet: View {
             do {
                 let value = try await Task.detached(priority: .utility) {
                     defer { continuation.finish() }
-                    return try GISAndroidCheck.run(adb: path, serial: device, label: mode, seconds: seconds, profile: app) { value in
+                    return try GISAndroidCheck.run(adb: path, serial: device, label: mode, seconds: seconds, profile: app, measurePerformance: performance, exerciseLifecycle: lifecycle) { value in
                         continuation.yield(value)
                     }
                 }.value
@@ -261,8 +283,18 @@ struct GISAndroidSheet: View {
                 }
             }
             Text("ANR: \(value.original.anrEvents) → \(value.candidate.anrEvents) · падения: \(value.original.crashEvents) → \(value.candidate.crashEvents)")
+            Divider()
+            Text("Изменения производительности (модификация − оригинал)").fontWeight(.semibold)
+            Text("Запуск: " + metric(value.launchDeltaMilliseconds.map(Double.init),unit:"мс"))
+            Text("PSS: " + metric(value.averagePSSDeltaKiB.map { $0 / 1024 },unit:"МиБ"))
+            Text("CPU: " + metric(value.averageCPUDeltaPercentagePoints,unit:"п.п."))
             ForEach(value.limitations, id: \.self) { Text($0).foregroundStyle(.secondary) }
         }.font(.caption).frame(maxWidth: .infinity, alignment: .leading).padding(12).modifier(GlassPanel())
+    }
+
+    private func metric(_ value: Double?, unit: String) -> String {
+        guard let value else { return "нет данных" }
+        return String(format: "%.1f",value) + " " + unit
     }
 
     private func save(_ value: GISAndroidReport) {

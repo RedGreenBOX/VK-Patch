@@ -55,8 +55,21 @@ final class GISAndroidCheckTests: XCTestCase {
         XCTAssertThrowsError(try AndroidAPKInstall.validate(split,profile:.gis))
     }
 
+    func testPerformanceParsing() {
+        let package = GISAndroidCheck.package
+        XCTAssertEqual(AndroidPerformanceParser.launch("Status: ok\nTotalTime: 923\nWaitTime: 1050\n",field:"TotalTime"),923)
+        XCTAssertNil(AndroidPerformanceParser.launch("TotalTime: 0\n",field:"TotalTime"))
+        XCTAssertNil(AndroidPerformanceParser.launch("TotalTime: 1\nTotalTime: 2",field:"TotalTime"))
+        let memory = "** MEMINFO in pid 100 [" + package + "] **\n TOTAL PSS: 12345 TOTAL RSS: 45678\n"
+        XCTAssertEqual(AndroidPerformanceParser.pss(memory,pid:100,package:package),12345)
+        XCTAssertNil(AndroidPerformanceParser.pss(memory,pid:101,package:package))
+        let cpu = "  142.5% 100/" + package + ": 120% user + 22% kernel\n"
+        XCTAssertEqual(AndroidPerformanceParser.cpu(cpu,pid:100,package:package),142.5)
+        XCTAssertNil(AndroidPerformanceParser.cpu(cpu,pid:101,package:package))
+    }
+
     func testMockedRun() throws {
-        final class Clock: @unchecked Sendable { var time: Double = 0 }
+        final class Clock: @unchecked Sendable { var time: Double = 0; var background = false }
         let clock = Clock()
         let runner: GISAndroidCheck.Runner = { _, args in
             if args == ["devices"] { return "secret-device device\n" }
@@ -67,10 +80,14 @@ final class GISAndroidCheckTests: XCTestCase {
             case ["shell","dumpsys","package",GISAndroidCheck.package]: return "versionCode=282010641 minSdk=28\nversionName=7.32.0\n"
             case ["shell","date","+%s"]: return String(1700000000+Int(clock.time))
             case ["shell","pidof " + GISAndroidCheck.package + " || true"]: return "100\n"
-            case ["shell","dumpsys","activity","activities"]: return "topResumedActivity=ActivityRecord{ ru.dublgis.dgismobile/.Main }\n"
+            case ["shell","dumpsys","activity","activities"]:
+                return clock.background ? "topResumedActivity=ActivityRecord{ launcher/.Main }\n" : "topResumedActivity=ActivityRecord{ ru.dublgis.dgismobile/.Main }\n"
+            case ["shell","dumpsys","meminfo","100"]: return "** MEMINFO in pid 100 [ru.dublgis.dgismobile] **\n TOTAL PSS: 12345 TOTAL RSS: 45678\n"
+            case ["shell","dumpsys","cpuinfo"]: return "  15.5% 100/ru.dublgis.dgismobile: 10% user + 5.5% kernel\n"
+            case ["shell","input","keyevent","KEYCODE_HOME"]: clock.background = true; return ""
             default:
                 if args.contains("resolve-activity") { return GISAndroidCheck.package + "/.Main\n" }
-                if args.contains("start") { return "Status: ok\n" }
+                if args.contains("start") { clock.background = false; return "Status: ok\nTotalTime: 500\nWaitTime: 600\n" }
                 if args.contains("logcat") { return "" }
                 throw PatchError("Unexpected mock call")
             }
@@ -89,5 +106,15 @@ final class GISAndroidCheckTests: XCTestCase {
         XCTAssertTrue(comparison.comparableConditions)
         XCTAssertTrue(comparison.errorDeltas.values.allSatisfy { $0 == 0 })
         XCTAssertThrowsError(try AndroidRunComparison.compare(original:report,candidate:original))
+        let measured = try GISAndroidCheck.run(adb:"/adb",serial:"secret-device",label:"candidate",seconds:10,
+            measurePerformance:true,exerciseLifecycle:true,runner:runner,now:{ clock.time },pause:{ clock.time += $0 })
+        XCTAssertEqual(measured.performance?.launchTotalMilliseconds,500)
+        XCTAssertEqual(measured.performance?.pssKiB,[12345,12345])
+        XCTAssertEqual(measured.performance?.cpuPercent,[15.5,15.5])
+        XCTAssertEqual(measured.lifecycle?.passed,true)
+        XCTAssertEqual(measured.conclusion,"no_failure_observed")
+        let mismatch = try AndroidRunComparison.compare(original:original,candidate:measured)
+        XCTAssertFalse(mismatch.comparableConditions)
+        XCTAssertNil(mismatch.averagePSSDeltaKiB)
     }
 }

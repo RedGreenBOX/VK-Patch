@@ -29,6 +29,8 @@ public struct GISAndroidReport: Codable, Sendable {
     public let logTailSaturated: Bool
     public let conclusion: String
     public let manualCases: [String: String]
+    public let performance: AndroidPerformance?
+    public let lifecycle: AndroidLifecycle?
 }
 
 public enum GISAndroidCheck {
@@ -187,7 +189,8 @@ public enum GISAndroidCheck {
     }
 
     public static func run(adb: String, serial: String, label: String, seconds: Int,
-                           profile: ApplicationProfile = .gis, runner: Runner = command,
+                           profile: ApplicationProfile = .gis, measurePerformance: Bool = false,
+                           exerciseLifecycle: Bool = false, runner: Runner = command,
                            now: @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime },
                            pause: @Sendable (Double) -> Void = { Thread.sleep(forTimeInterval: $0) },
                            progress: @Sendable (Int) -> Void = { _ in }) throws -> GISAndroidReport {
@@ -219,20 +222,56 @@ public enum GISAndroidCheck {
         let components = matches(resolution,"(?m)^" + NSRegularExpression.escapedPattern(for: package) + #"/[.A-Za-z0-9_$]+\s*$"#).map { $0[0].trimmingCharacters(in: .whitespacesAndNewlines) }
         guard components.count == 1, let component = components.first else { throw invalid }
         let before = try process(), start = try epoch()
-        let launch = try call("shell","am","start","-W","--user","0","-n",component)
+        // The launcher name may contain a dollar sign; ADB shell concatenates
+        // arguments into a remote shell command. Quote only validated names.
+        let remoteComponent = component.contains("$") ? "'" + component + "'" : component
+        let launch = try call("shell","am","start","-W","--user","0","-n",remoteComponent)
         let ok = !matches(launch,#"(?m)^Status:\s*ok\s*$"#).isEmpty && !launch.contains("Error:")
         let began = now(), deadline = began + Double(seconds)
         var samples: [Set<Int>] = [], visible = false
+        var pss: [Int] = [], cpu: [Double] = [], attempts = 0
+        var lastMetric = -Double.infinity
         repeat {
             samples.append(try process())
             let active = try call("shell","dumpsys","activity","activities")
             visible = visible || foreground(active, profile: profile)
+            // Bound expensive dumpsys calls; sample only a single main PID.
+            // A PID change during collection invalidates that sample.
+            if measurePerformance, attempts < 12, now() - lastMetric >= 9,
+               let pids = samples.last, pids.count == 1, let pid = pids.first {
+                attempts += 1
+                lastMetric = now()
+                let memory = try? call("shell","dumpsys","meminfo",String(pid))
+                let usage = try? call("shell","dumpsys","cpuinfo")
+                if let after = try? process(), after == pids {
+                    if let memory, let value = AndroidPerformanceParser.pss(memory,pid:pid,package:package) { pss.append(value) }
+                    if let usage, let value = AndroidPerformanceParser.cpu(usage,pid:pid,package:package) { cpu.append(value) }
+                }
+            }
             let elapsed = max(0,now()-began)
             progress(min(seconds,Int(elapsed)))
             let left = deadline - now()
             if left <= 0 || samples.count >= 61 { break }
             pause(min(2,left))
         } while true
+        let observationComplete = now() >= deadline
+        var lifecycle: AndroidLifecycle?
+        // The optional lifecycle action is explicitly enabled by the user.
+        // Never send keys if a different application is already foreground.
+        if exerciseLifecycle, ok, let initial = samples.last, initial.count == 1,
+           try foreground(call("shell","dumpsys","activity","activities"), profile: profile) {
+            _ = try call("shell","input","keyevent","KEYCODE_HOME")
+            pause(2)
+            let background = try !foreground(call("shell","dumpsys","activity","activities"), profile: profile)
+            let resumed = try call("shell","am","start","-W","--user","0","-n",remoteComponent)
+            pause(2)
+            let final = try process()
+            let active = try call("shell","dumpsys","activity","activities")
+            lifecycle = .init(backgroundObserved: background,
+                resumeObserved: !matches(resumed,#"(?m)^Status:\s*ok\s*$"#).isEmpty && !resumed.contains("Error:") && foreground(active,profile:profile),
+                sameProcess: final == initial)
+            samples.append(final)
+        }
         let end = try epoch()
         guard end >= start else { throw invalid }
         let crash = try call("logcat","-d","-b","crash","-v","epoch","-t",String(logLimit))
@@ -240,13 +279,19 @@ public enum GISAndroidCheck {
         let allPIDs = samples.reduce(into: Set<Int>(), { $0.formUnion($1) })
         let result = try evidence(crash: crash, events: events, start: start, end: end, pids: allPIDs, profile: profile)
         var state = conclusion(launch: ok, samples: samples, foreground: visible, evidence: result)
-        if state == "no_failure_observed" && now() < deadline { state = "incomplete" }
+        if state == "no_failure_observed" && !observationComplete { state = "incomplete" }
+        if state == "no_failure_observed", exerciseLifecycle, lifecycle?.passed != true { state = "incomplete" }
+        let performance: AndroidPerformance? = measurePerformance ? .init(
+            launchTotalMilliseconds: ok ? AndroidPerformanceParser.launch(launch,field:"TotalTime") : nil,
+            launchWaitMilliseconds: ok ? AndroidPerformanceParser.launch(launch,field:"WaitTime") : nil,
+            sampleAttempts: attempts, pssKiB: pss, cpuPercent: cpu) : nil
         return .init(package: package, label: label, versionCode: code, versionName: name,
                      androidSDK: api, abis: abis, seconds: seconds, alreadyRunning: !before.isEmpty,
                      launchOK: ok, foregroundSeen: visible, samples: samples.count,
                      samplesWithProcess: samples.filter { !$0.isEmpty }.count, distinctProcesses: allPIDs.count,
                      errors: result.errors, anrEvents: result.anr, crashEvents: result.crashes,
                      logTailSaturated: result.saturated, conclusion: state,
-                     manualCases: Dictionary(uniqueKeysWithValues: scenarios(profile).map { ($0,"not_run") }))
+                     manualCases: Dictionary(uniqueKeysWithValues: scenarios(profile).map { ($0,"not_run") }),
+                     performance: performance, lifecycle: lifecycle)
     }
 }

@@ -58,6 +58,9 @@ public struct AndroidRunComparison: Codable, Sendable {
     public let errorDeltas: [String: Int]
     public let anrDelta: Int
     public let crashDelta: Int
+    public let launchDeltaMilliseconds: Int?
+    public let averagePSSDeltaKiB: Double?
+    public let averageCPUDeltaPercentagePoints: Double?
     public let limitations: [String]
 
     public static func compare(original: GISAndroidReport, candidate: GISAndroidReport) throws -> Self {
@@ -67,16 +70,32 @@ public struct AndroidRunComparison: Codable, Sendable {
         }
         let keys = Set(original.errors.keys).union(candidate.errors.keys)
         var limitations = ["Метки оригинала и модификации задаёт пользователь; подпись установленного APK не проверяется.",
-                           "Сравниваются только наблюдаемые события, не функциональность, скорость или энергопотребление."]
+                           "PSS и CPU — выборочные показания Android основного процесса; CPU может превышать 100% на нескольких ядрах. Не измеряется энергопотребление."]
         let same = original.versionCode == candidate.versionCode && original.versionName == candidate.versionName &&
             original.androidSDK == candidate.androidSDK && original.abis == candidate.abis &&
             original.seconds == candidate.seconds && original.alreadyRunning == candidate.alreadyRunning &&
+            (original.lifecycle != nil) == (candidate.lifecycle != nil) &&
+            (original.performance != nil) == (candidate.performance != nil) &&
             !original.logTailSaturated && !candidate.logTailSaturated &&
             original.conclusion != "incomplete" && candidate.conclusion != "incomplete"
         if !same { limitations.append("Условия запуска или версии различаются либо наблюдение неполное.") }
+        // Avoid implying comparable performance for failed or incomplete runs.
+        let performanceComparable = same && original.conclusion == "no_failure_observed" && candidate.conclusion == "no_failure_observed"
+        func delta<T: SignedNumeric>(_ a: T?, _ b: T?) -> T? {
+            guard performanceComparable, let a, let b else { return nil }
+            return b-a
+        }
+        let oldP = original.performance, newP = candidate.performance
+        let pssComparable = (oldP?.pssKiB.count ?? 0) >= 2 && oldP?.pssKiB.count == newP?.pssKiB.count
+        let cpuComparable = (oldP?.cpuPercent.count ?? 0) >= 2 && oldP?.cpuPercent.count == newP?.cpuPercent.count
+        limitations.append("Разницы производительности отображаются только для завершённых сопоставимых запусков; память и CPU требуют не менее двух одинаковых по числу замеров. Это не контролируемый бенчмарк.")
         return .init(original: original, candidate: candidate, comparableConditions: same,
                      errorDeltas: Dictionary(uniqueKeysWithValues: keys.sorted().map { ($0,(candidate.errors[$0] ?? 0)-(original.errors[$0] ?? 0)) }),
                      anrDelta: candidate.anrEvents-original.anrEvents,
-                     crashDelta: candidate.crashEvents-original.crashEvents, limitations: limitations)
+                     crashDelta: candidate.crashEvents-original.crashEvents,
+                     launchDeltaMilliseconds: delta(oldP?.launchTotalMilliseconds,newP?.launchTotalMilliseconds),
+                     averagePSSDeltaKiB: pssComparable ? delta(oldP?.averagePSSKiB,newP?.averagePSSKiB) : nil,
+                     averageCPUDeltaPercentagePoints: cpuComparable ? delta(oldP?.averageCPUPercent,newP?.averageCPUPercent) : nil,
+                     limitations: limitations)
     }
 }
