@@ -22,6 +22,7 @@ public struct UniversalAdReport: Codable, Sendable {
     public let findings: [Finding]
     public let privacy: UniversalPrivacyAudit?
     public let modifications: [UniversalModificationCount]?
+    public var removedTelemetrySetup: Int? = nil
     public var startup: UniversalStartupAudit? = nil
     public var sdkDependencies: UniversalSDKDependencyAudit? = nil
     public var manifestChanged: Bool { (startup?.changed ?? 0) > 0 }
@@ -29,7 +30,7 @@ public struct UniversalAdReport: Codable, Sendable {
     public var lines: [String] {
         ["SDK: \(sdkNames.joined(separator: ", "))",
          "Проверено классов: \(scannedFiles)/\(expectedFiles). Точных вызовов: \(patchableCalls). Для проверки: \(reviewCalls).",
-         "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles).",
+         "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles). Удалено инструкций подготовки телеметрии: \(removedTelemetrySetup ?? 0).",
          "До 300 примеров. Изменяются только выбранные точные вызовы. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. SDK и ресурсы не удаляются.",
          "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (privacy?.lines ?? [])
     }
@@ -91,6 +92,7 @@ enum UniversalAds {
         let findings: [UniversalAdReport.Finding]
         let available: [UniversalModification:Int]
         let verificationSource: String
+        let removedTelemetrySetup: Int
     }
     static func inspect(_ source: String, file: String, apply: Bool, findingLimit: Int = 300,
                         categories: Set<UniversalModification> = [.banners]) throws -> Inspection {
@@ -110,6 +112,7 @@ enum UniversalAds {
             return s.hasPrefix(".method") && s.contains(UniversalModificationRules.helperPrefix)
         }
         let networkSites = UniversalNetworkTelemetrySites.collect(source)
+        var suppressedNetworkSites = Set<Int>()
         var methodEvidence = UniversalPrivacy.MethodEvidence()
         var registerFlow = UniversalRegisterFlow.Method()
         var names = Set<String>(), findings: [UniversalAdReport.Finding] = []
@@ -198,6 +201,7 @@ enum UniversalAds {
                             owner + "->" + helper.signature + " # VKPatch: SDK privacy setting" + end
                     } else {
                         lines[i] = String(indent) + "nop # VKPatch: " + (rule?.category.rawValue ?? "call") + " disabled" + end
+                        if rule?.category == .networkTelemetry { suppressedNetworkSites.insert(i+1) }
                     }
                 }
             } else if !recognized { review += 1 }
@@ -213,12 +217,13 @@ enum UniversalAds {
                 privacy?.record([finding.signal],file:file,line:finding.line,target:finding.target)
             }
         }
-        let rewritten = apply ? lines.joined(separator: "\n") : source
+        let cleanup = UniversalTelemetryCleanup.prune(original:source,rewritten:lines,suppressed:suppressedNetworkSites)
+        let rewritten = apply ? cleanup.lines.joined(separator: "\n") : source
         let generated = helpers.keys.sorted().compactMap { helpers[$0] }.joined(separator: "\n\n")
         let output = generated.isEmpty ? rewritten : rewritten + "\n\n" + generated + "\n"
         return .init(owner: owner, output: output,
                      sdkNames: names, patchable: patchable, review: review, findings: findings, available: available,
-                     verificationSource: rewritten)
+                     verificationSource: rewritten,removedTelemetrySetup:cleanup.removed)
     }
 
     static func expected(apk: URL, archive: APKArchive) throws -> [String: Int] {
@@ -275,6 +280,7 @@ enum UniversalAds {
             .filter { $0.lastPathComponent == "smali" || $0.lastPathComponent.hasPrefix("smali_classes") }
         guard Set(dirs.map(\.lastPathComponent)) == Set(expected.keys) else { throw invalid }
         var scanned = 0, patchable = 0, review = 0, totalBytes = 0, plannedBytes = 0
+        var removedTelemetrySetup = 0
         var findings: [UniversalAdReport.Finding] = [], owners = Set<String>()
         var available: [UniversalModification:Int] = [:]
         var changes: [(url: URL, before: String, after: String)] = []
@@ -310,6 +316,7 @@ enum UniversalAds {
                 flowFiles.append((file,relative,size))
                 names.formUnion(result.sdkNames); findings += result.findings
                 patchable += result.patchable; review += result.review
+                removedTelemetrySetup += result.removedTelemetrySetup
                 for (category,count) in result.available { available[category,default:0] += count }
                 if apply && result.patchable > 0 {
                     guard plannedBytes <= 64 * 1024 * 1024 - size, patchable <= 10_000 else { throw invalid }
@@ -381,6 +388,6 @@ enum UniversalAds {
                          let count = available[category] ?? 0
                          return .init(category:category,available:count,selected:apply && categories.contains(category),
                                       changed:apply && categories.contains(category) ? count : 0)
-                     },startup:startupPlan.audit,sdkDependencies:dependencyAudit)
+                     },removedTelemetrySetup:removedTelemetrySetup,startup:startupPlan.audit,sdkDependencies:dependencyAudit)
     }
 }

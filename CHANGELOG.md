@@ -1,3 +1,8 @@
+# 0.96.0
+
+- Remove unused local register preparations exclusively associated with a suppressed terminal telemetry SDK event; preserve calls, shared code and control flow.
+- Recheck category classification, report removed instructions separately, add regression fixtures. CI deferred.
+
 # 0.95.0
 
 - Add bounded universal lexical SDK dependency graph for original/planned Smali, manifest roots, native declarations and dynamic-loading indicators, cross-family relations and reachability.
