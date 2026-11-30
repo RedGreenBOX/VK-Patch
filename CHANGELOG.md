@@ -1,3 +1,8 @@
+# 0.39.0
+- Add opt-in exact ARM64 2GIS native ad-story refusal and Salute feature-flag changes.
+- Pin original and all three output SHA-256/CRC values; validate all instruction words before writing and verify final signed APK library hash.
+- Keep native options separate from DEX catalog; require known build and explicit ARM64-only output.
+
 # 0.38.0
 - Suppress ordinary Clickstream events in addition to technical events.
 - Optional existing Clickstream startup refusal and identifier update suppression; dedicated device properties collector suppression.

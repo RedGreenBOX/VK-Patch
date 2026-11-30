@@ -123,6 +123,8 @@ public struct Report: Codable, Sendable {
     /// Categories actually written into the decoded workspace. Nil in an
     /// analysis-only or rejected operation; not proof of an Android install.
     public internal(set) var appliedPatches: [Patch]? = nil
+    public internal(set) var gisNativeOptions: GISNativeOptions? = nil
+    public internal(set) var arm64Only: Bool? = nil
     public var canApply: Bool {
         guard !selected.isEmpty, !hits.isEmpty else { return false }
         if !strict { return true }

@@ -24,6 +24,8 @@ import PatchCore
     @Published var identity: APKIdentity?
     @Published var selected = Set<Patch>()
     @Published var gisARM64Only = false
+    @Published var gisAdStories = false
+    @Published var gisSaluteFlag = false
     var profile: ApplicationProfile? { identity?.profile }
     var availablePatches: [Patch] { profile?.patches ?? [] }
     @Published var preferences = StudioPreferences.load() {
@@ -122,6 +124,7 @@ import PatchCore
     }
     func load(_ url: URL) {
         guard !busy, !checkingTools else { return }
+        gisARM64Only = false; gisAdStories = false; gisSaluteFlag = false
         input = url; identity = nil; selected = []; report = nil; output = nil
         step = 0; total = 0; failed = false; activity = ""; operationJournal = OperationJournal()
         scanned = nil; matches = nil; startedAt = nil; endedAt = nil; lastMessageAt = nil
@@ -164,6 +167,7 @@ import PatchCore
         }
         let settings = tools, patches = selected, target = destination
         let arm64Only = profile == .gis && identity?.knownBuild == true && gisARM64Only && !analysis
+        let nativeOptions = GISNativeOptions(rawValue: arm64Only ? (gisAdStories ? 1 : 0) | (gisSaluteFlag ? 2 : 0) : 0)
         let workers: Int? = preferences.workers == 0 ? nil : preferences.workers
         let revealResult = preferences.revealResult
         busy = true; failed = false; step = 0; total = Pipeline.totalStages(analysis: analysis); report = nil; output = nil; status = "Запуск…"
@@ -176,7 +180,7 @@ import PatchCore
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     defer { continuation.finish() }
-                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only) { event in
+                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions) { event in
                         continuation.yield(event)
                     }
                 }.value
@@ -371,6 +375,14 @@ struct ContentView: View {
                     .disabled(model.busy || model.checkingTools)
                 Text("Экспериментально: исключить ARM32. Только для 64-битных устройств. Исходный APK сохранится.")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if model.gisARM64Only {
+                    Divider()
+                    Text("Нативные патчи · экспериментально").font(.caption.weight(.semibold))
+                    Toggle("Отключить рекламные истории", isOn: $model.gisAdStories).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                    Toggle("Отключить флаг Салюта", isOn: $model.gisSaluteFlag).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                    Text("Только точная библиотека 282010641. Блокирует ветку рекламных историй и два чтения флага Салюта. Не удаляет всю рекламу или интерфейс. Не применяется при анализе.")
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }.padding(12).modifier(GlassPanel())
     }

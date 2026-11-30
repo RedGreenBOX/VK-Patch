@@ -105,7 +105,7 @@ public enum Pipeline {
         }
         return text
     }
-    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         let inventory = try APKArchive.read(input)
@@ -120,6 +120,15 @@ public enum Pipeline {
             }
             removedARM32 = try inventory.arm64Removal()
         } else { removedARM32 = [] }
+        let nativePlan: GISNativePlan?
+        if !nativeOptions.isEmpty {
+            guard !analysis, profile == .gis, identity.knownBuild, !removedARM32.isEmpty else {
+                throw PatchError("Нативные патчи 2ГИС требуют известной сборки и режима «Только ARM64».")
+            }
+            let plan = try GISNativePlan(nativeOptions)
+            try plan.validateOriginal(inventory)
+            nativePlan = plan
+        } else { nativePlan = nil }
         let selected = autoSelect ? Set(profile.patches) : requested
         guard !selected.isEmpty, selected.isSubset(of: Set(profile.patches)) else {
             throw PatchError("Выберите подходящие модификации для \(profile.title).")
@@ -203,7 +212,7 @@ public enum Pipeline {
         decodeArgs.append(input.path)
         _ = try run(tools.apktool, decodeArgs, 1)
         event(1, "Поиск \(selected.count) категорий правил…")
-        let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources) { scanned, matches, message in
+        var report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources) { scanned, matches, message in
             activity(message, scanned: scanned, matches: matches)
         }
         progress(Event(step: completed, total: total, message: report.diagnosticLines.joined(separator: "\n"), kind: .output))
@@ -227,12 +236,17 @@ public enum Pipeline {
             let bytes = removedARM32.reduce(UInt64(0)) { $0 + (inventory.entries[$1]?.size ?? 0) }
             activity("ARM64: исключено \(removedARM32.count) библиотек ARM32 · \(bytes / 1_048_576) МиБ распакованных данных. ARM64 сохранён.")
         }
+        if let nativePlan {
+            activity("2ГИС: проверка SHA-256 и точечных ARM64-инструкций…")
+            try nativePlan.apply(root: decoded)
+            activity("2ГИС: изменено \(nativePlan.edits.count) ARM64-инструкций. SHA-256 соответствует плану.")
+        }
         let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
         let rawCommand = tools.bundledJavaCheck() != nil ? "--raw-build" : "b"
         _ = try run(tools.apktool, [rawCommand, "--jobs", String(jobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
         guard try APKInspector.readManifest(unsigned) == expectedManifest else { throw PatchError("Пересборка изменила бинарный манифест.") }
         activity("Проверка сохранности файлов и DEX после пересборки…")
-        try inventory.verifyRebuilt(APKArchive.read(unsigned), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true, removedARM32: removedARM32)
+        try inventory.verifyRebuilt(APKArchive.read(unsigned), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true, removedARM32: removedARM32, nativePlan: nativePlan)
         let rebuiltIdentity = try APKInspector.identify(unsigned)
         guard rebuiltIdentity == identity else { throw PatchError("После пересборки изменились пакет, версия или split-статус APK.") }
         event(3, "Пересборка завершена. Выравнивание…")
@@ -255,8 +269,15 @@ public enum Pipeline {
         _ = try run(tools.zipalign, ["-c", "-P", "16", "4", signed.path], 8)
         activity("Проверка CRC всех записей готового APK…")
         _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
-        try inventory.verifyRebuilt(APKArchive.read(signed), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true, removedARM32: removedARM32)
+        try inventory.verifyRebuilt(APKArchive.read(signed), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true, removedARM32: removedARM32, nativePlan: nativePlan)
         guard try APKInspector.readManifest(signed) == expectedManifest, try APKInspector.identify(signed) == identity else { throw PatchError("Проверка итогового манифеста не пройдена.") }
+        if let nativePlan {
+            activity("2ГИС: проверка SHA-256 библиотеки в подписанном APK…")
+            try nativePlan.verifyAPK(signed, temporary: root.appendingPathComponent("native-verify.so"))
+            report.gisNativeOptions = nativePlan.options
+            activity("2ГИС: итоговый SHA-256 нативной библиотеки подтверждён: \(nativePlan.sha)")
+        }
+        if !removedARM32.isEmpty { report.arm64Only = true }
         activity("Сохранность содержимого подтверждена. APK подписан локальным ключом; обновление оригинала с другой подписью невозможно.")
         // Publish only after verification. Move a staged file within the destination directory.
         activity("Сохранение проверенного APK…")

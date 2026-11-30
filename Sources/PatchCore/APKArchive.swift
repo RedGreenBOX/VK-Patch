@@ -122,17 +122,29 @@ struct APKArchive {
         return remove
     }
 
-    func verifyRebuilt(_ rebuilt: APKArchive, preserveResources: Bool, allowManifestChange: Bool = false, removedARM32: Set<String> = []) throws {
+    func verifyRebuilt(_ rebuilt: APKArchive, preserveResources: Bool, allowManifestChange: Bool = false, removedARM32: Set<String> = [], nativePlan: GISNativePlan? = nil) throws {
         if !removedARM32.isEmpty {
             guard removedARM32 == (try arm64Removal()), removedARM32.isDisjoint(with: rebuilt.entries.keys) else {
                 throw PatchError("ARM64: итоговый набор ABI не соответствует плану.")
             }
+        }
+        if let nativePlan {
+            guard !removedARM32.isEmpty else { throw PatchError("Нативные изменения требуют ARM64-only APK.") }
+            try nativePlan.validateOriginal(self)
+            try nativePlan.validateResult(rebuilt)
         }
         guard dex == rebuilt.dex, dex.allSatisfy({ rebuilt.entries[$0].map { $0.size > 0 } == true }) else {
             throw PatchError("После пересборки изменился набор DEX-файлов.")
         }
         for (name, entry) in entries where !Self.isDex(name) && !Self.isSignature(name) {
             if removedARM32.contains(name) { continue }
+            if nativePlan != nil && name == GISNativePlan.path {
+                // Keep the original compression requirement as well as exact CRC and size.
+                guard entry.method != 0 || rebuilt.entries[name]?.method == 0 else {
+                    throw PatchError("Изменённая нативная библиотека стала сжатой.")
+                }
+                continue
+            }
             if allowManifestChange && name == "AndroidManifest.xml" { continue }
             if !preserveResources && (name == "AndroidManifest.xml" || name == "resources.arsc" || name.hasPrefix("res/")) { continue }
             guard let actual = rebuilt.entries[name], actual.size == entry.size, actual.crc == entry.crc else {
