@@ -1,3 +1,9 @@
+# 0.29.0
+- Preflight APK archive layout, case collisions, unsafe entries, disk estimate and tool paths.
+- Verify original file inventory, DEX set, manifest identity, CRC and native library compression after rebuild and signing.
+- Use adaptive JVM heap and explicit bounded Apktool jobs; classify common tool failures without duplicate logs.
+- Restore API 36 smoke platform after SDK manager rejected API 37; retain Build Tools 37.0.0.
+
 # 0.28.0
 - Accept the exact escaped apostrophe spelling of the SAK SQL literal.
 - Use Apktool-patched AAPT2 for full reconstruction; preserve raw resources automatically when manifest changes are not selected.

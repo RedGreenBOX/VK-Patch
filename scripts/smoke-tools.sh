@@ -15,7 +15,7 @@ trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"
 mkdir -p "$HOME" "$T/framework"
 cat > "$T/AndroidManifest.xml" <<'EOF'
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.vkpatchsmoke"><uses-sdk android:minSdkVersion="28" android:targetSdkVersion="37"/><application android:label="Smoke"/></manifest>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.vkpatchsmoke"><uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/><application android:label="Smoke"/></manifest>
 EOF
 mkdir -p "$T/res/values"
 printf '%s\n' '<resources><string name="app_name">Smoke</string></resources>' > "$T/res/values/strings.xml"

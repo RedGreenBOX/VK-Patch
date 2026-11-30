@@ -94,13 +94,22 @@ public enum Pipeline {
         while drain() {}
         if let text = buffer.receive(Data(), final: true), !text.isEmpty { onOutput(text) }
         let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
-        guard process.terminationStatus == 0, process.terminationReason == .exit else { throw PatchError("\(URL(fileURLWithPath: path).lastPathComponent): код \(process.terminationStatus)\n\(text.suffix(5000))") }
+        guard process.terminationStatus == 0, process.terminationReason == .exit else {
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            let reason = process.terminationReason == .uncaughtSignal ? "сигнал" : "код"
+            let hint = ToolDiagnostics.hint(text).map { "\n" + $0 } ?? ""
+            // Complete subprocess output has already been streamed; don't
+            // duplicate thousands of characters in the UI error.
+            throw PatchError("\(name): \(reason) \(process.terminationStatus). Подробности в журнале." + hint)
+        }
         return text
     }
     public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
+        let inventory = try APKArchive.read(input)
         let identity = try APKInspector.identify(input)
+        progress(Event(step: 0, total: total, message: "Структура APK: \(inventory.entries.count) файлов · \(inventory.dex.count) DEX · \(inventory.expandedSize / 1_048_576) МиБ распакованных данных.", kind: .activity))
         guard !identity.isSplit else { throw PatchError("Нужен самостоятельный APK, а не split APK.") }
         guard let profile = identity.profile else { throw PatchError("Неподдерживаемое приложение: \(identity.package).") }
         let selected = autoSelect ? Set(profile.patches) : requested
@@ -113,6 +122,24 @@ public enum Pipeline {
         func activity(_ message: String, scanned: Int? = nil, matches: Int? = nil) {
             progress(Event(step: completed, total: total, message: message, kind: .activity, scanned: scanned, matches: matches))
         }
+        let required = analysis ? inventory.estimatedWorkspaceBytes - inventory.archiveSize * 3 : inventory.estimatedWorkspaceBytes
+        try APKArchive.checkSpace(fm.temporaryDirectory, required: required)
+        if let output {
+            let folder = output.deletingLastPathComponent()
+            guard fm.isWritableFile(atPath: folder.path),
+                  (try? fm.destinationOfSymbolicLink(atPath: output.path)) == nil else {
+                throw PatchError("Нет доступа к выходному каталогу или имя занято символьной ссылкой.")
+            }
+            try APKArchive.checkSpace(folder, required: inventory.archiveSize * 2)
+        }
+        let requiredTools = analysis ? [tools.apktool] : [tools.apktool, tools.zipalign, tools.apksigner, tools.keytool]
+        for path in requiredTools {
+            guard path.hasPrefix("/"), fm.isExecutableFile(atPath: path) else {
+                throw PatchError("Отсутствует исполняемый инструмент: \(path.isEmpty ? "пустой путь" : path)")
+            }
+        }
+        let jobs = ScanConcurrency.workers(requested: scanWorkers)
+        activity("Параллельная обработка: \(jobs) потоков. Оценка рабочего места: \(required / 1_048_576) МиБ.")
         activity("Проверка оставшихся рабочих каталогов…")
         let cleanup = Workspace.sweep()
         activity("Автоочистка: удалено старых каталогов \(cleanup.removed), ошибок \(cleanup.failed).")
@@ -165,7 +192,7 @@ public enum Pipeline {
             activity("Изменение AndroidManifest: полная декомпиляция ресурсов, совместимый AAPT2 Apktool.")
         }
         event(0, "Декомпиляция APK…")
-        var decodeArgs = ["d", "-p", framework.path, "-o", decoded.path]
+        var decodeArgs = ["d", "--jobs", String(jobs), "-p", framework.path, "-o", decoded.path]
         if preserveResources { decodeArgs.append("--no-res") }
         decodeArgs.append(input.path)
         _ = try run(tools.apktool, decodeArgs, 1)
@@ -178,7 +205,11 @@ public enum Pipeline {
             report.canPublish ? "Пересборка APK · \(report.appliedPatches?.count ?? 0) из \(report.selected.count) категорий…" : "Совместимость не подтверждена. APK не создан.")
         guard let output, report.canPublish else { return report }
         let unsigned = root.appendingPathComponent("unsigned.apk"), aligned = root.appendingPathComponent("aligned.apk"), signed = root.appendingPathComponent("signed.apk")
-        _ = try run(tools.apktool, ["b", "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
+        _ = try run(tools.apktool, ["b", "--jobs", String(jobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
+        activity("Проверка сохранности файлов и DEX после пересборки…")
+        try inventory.verifyRebuilt(APKArchive.read(unsigned), preserveResources: preserveResources)
+        let rebuiltIdentity = try APKInspector.identify(unsigned)
+        guard rebuiltIdentity == identity else { throw PatchError("После пересборки изменились пакет, версия или split-статус APK.") }
         event(3, "Пересборка завершена. Выравнивание…")
         _ = try run(tools.zipalign, ["-P", "16", "-f", "4", unsigned.path, aligned.path], 4)
         event(4, "Подготовка локального тестового ключа…")
@@ -197,6 +228,11 @@ public enum Pipeline {
         event(6, "Проверка подписи и выравнивания…")
         _ = try run(tools.apksigner, ["verify", "--verbose", signed.path], 7)
         _ = try run(tools.zipalign, ["-c", "-P", "16", "4", signed.path], 8)
+        activity("Проверка CRC всех записей готового APK…")
+        _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
+        try inventory.verifyRebuilt(APKArchive.read(signed), preserveResources: preserveResources)
+        guard try APKInspector.identify(signed) == identity else { throw PatchError("Проверка итогового манифеста не пройдена.") }
+        activity("Сохранность содержимого подтверждена. APK подписан локальным ключом; обновление оригинала с другой подписью невозможно.")
         // Publish only after verification. Move a staged file within the destination directory.
         activity("Сохранение проверенного APK…")
         let staged = output.deletingLastPathComponent().appendingPathComponent(".vkpatch-" + UUID().uuidString + ".apk")

@@ -66,6 +66,14 @@ cat > "$ROOT/bin/apktool" <<'EOF'
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
+memory="$(/usr/sbin/sysctl -n hw.memsize 2>/dev/null || echo 8589934592)"
+if [[ ! "$memory" =~ ^[0-9]+$ ]]; then memory=8589934592; fi
+heap=3g
+if (( memory > 34359738368 )); then heap=8g
+elif (( memory > 17179869184 )); then heap=6g
+elif (( memory > 8589934592 )); then heap=4g
+fi
+echo "Apktool: JVM heap limit $heap" >&2
 if [[ "${1:-}" == b || "${1:-}" == build ]]; then
   # Apktool calls setExecutable on aapt2. App Translocation and mounted
   # DMGs are read-only; never ask it to mutate the signed app bundle.
@@ -75,10 +83,10 @@ if [[ "${1:-}" == b || "${1:-}" == build ]]; then
   cp "$here/aapt2-apktool" "$work/aapt2"
   chmod 700 "$work/aapt2"
   echo "Apktool: using a private writable aapt2 copy (Apktool patched compiler)" >&2
-  "$here/../jdk/bin/java" -Djava.awt.headless=true -Xmx4g "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@" --aapt "$work/aapt2"
+  "$here/../jdk/bin/java" -Djava.awt.headless=true "-Xmx$heap" "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@" --aapt "$work/aapt2"
   exit $?
 fi
-exec "$here/../jdk/bin/java" -Djava.awt.headless=true -Xmx4g "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@"
+exec "$here/../jdk/bin/java" -Djava.awt.headless=true "-Xmx$heap" "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@"
 EOF
 cat > "$ROOT/bin/apksigner" <<'EOF'
 #!/bin/bash
