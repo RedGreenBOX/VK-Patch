@@ -9,7 +9,7 @@ public struct APKPresentation: Sendable {
     public init(input: URL, identity: APKIdentity, tools: Tools) throws {
         let archive = try APKArchive.read(input, requireCaseInsensitivePaths: false)
         let knownLibrary = GISNativePlan.matchesOriginal(archive)
-        canRemoveARM32 = identity.profile == .gis && (identity.knownBuild || knownLibrary) &&
+        canRemoveARM32 = identity.profile == .gis &&
             (try? archive.arm64Removal()) != nil
         hasSupportedNativeLibrary = canRemoveARM32 && knownLibrary
 

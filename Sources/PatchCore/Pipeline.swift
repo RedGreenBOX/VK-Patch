@@ -105,7 +105,7 @@ public enum Pipeline {
         }
         return text
     }
-    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         let inventory = try APKArchive.read(input)
@@ -113,6 +113,11 @@ public enum Pipeline {
         progress(Event(step: 0, total: total, message: "Структура APK: \(inventory.entries.count) файлов · \(inventory.dex.count) DEX · \(inventory.expandedSize / 1_048_576) МиБ распакованных данных.", kind: .activity))
         guard !identity.isSplit else { throw PatchError("Нужен самостоятельный APK, а не split APK.") }
         guard let profile = identity.profile else { throw PatchError("Неподдерживаемое приложение: \(identity.package).") }
+        if dynamicNativeSHA != nil {
+            guard !analysis, profile == .gis, arm64Only, !nativeOptions.isEmpty else {
+                throw PatchError("2ГИС: динамический режим требует выбранных нативных патчей и ARM64-only APK.")
+            }
+        }
         let removedARM32: Set<String>
         if arm64Only && !analysis {
             guard profile == .gis else {
@@ -120,19 +125,21 @@ public enum Pipeline {
             }
             // An unknown APK version may reuse the exact audited library.
             // Check archive identity here and verify its full digest after decode.
-            if !identity.knownBuild {
+            if !identity.knownBuild && dynamicNativeSHA == nil {
                 try GISNativePlan(GISNativeOptions(rawValue: 63)).validateOriginal(inventory)
             }
             removedARM32 = try inventory.arm64Removal()
         } else { removedARM32 = [] }
-        let nativePlan: GISNativePlan?
+        var nativePlan: GISNativePlan?
         if !nativeOptions.isEmpty {
             guard !analysis, profile == .gis, !removedARM32.isEmpty else {
-                throw PatchError("Нативные патчи 2ГИС требуют точной известной библиотеки и режима «Только ARM64».")
+                throw PatchError("Нативные патчи 2ГИС требуют режима «Только ARM64».")
             }
-            let plan = try GISNativePlan(nativeOptions)
-            try plan.validateOriginal(inventory)
-            nativePlan = plan
+            if dynamicNativeSHA == nil {
+                let plan = try GISNativePlan(nativeOptions)
+                try plan.validateOriginal(inventory)
+                nativePlan = plan
+            } else { nativePlan = nil }
         } else { nativePlan = nil }
         let selected = autoSelect ? Set(profile.patches) : requested
         guard !selected.isEmpty, selected.isSubset(of: Set(profile.patches)) else {
@@ -216,9 +223,15 @@ public enum Pipeline {
         if preserveResources { decodeArgs.append("--no-res") }
         decodeArgs.append(input.path)
         _ = try run(tools.apktool, decodeArgs, 1)
-        if !identity.knownBuild && !removedARM32.isEmpty {
+        if !identity.knownBuild && !removedARM32.isEmpty && dynamicNativeSHA == nil {
             activity("2ГИС: неизвестная версия APK; проверка SHA-256 исходной библиотеки…")
             _ = try GISNativePlan.verifiedSource(root: decoded)
+        }
+        if let dynamicNativeSHA {
+            activity("2ГИС: повторная проверка динамических сигнатур и исходного SHA-256…")
+            nativePlan = try GISDynamicNative.prepare(root: decoded, inventory: inventory, options: nativeOptions,
+                approvedSHA: dynamicNativeSHA, temporary: root.appendingPathComponent("native-expected.so"))
+            activity("2ГИС: рассчитан экспериментальный план. Совпадение сигнатур не подтверждает работу Android.")
         }
         event(1, "Поиск в Smali: \(selected.count) категорий · \(RuleCatalog.entries.filter { selected.contains($0.patch) }.count) правил…")
         var report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources) { scanned, matches, message in
@@ -291,6 +304,9 @@ public enum Pipeline {
             activity("2ГИС: проверка SHA-256 библиотеки в подписанном APK…")
             try nativePlan.verifyAPK(signed, temporary: root.appendingPathComponent("native-verify.so"))
             report.gisNativeOptions = nativePlan.options
+            report.gisNativeVerification = GISNativeVerification(dynamic: nativePlan.dynamic,
+                sourceSHA256: nativePlan.sourceSHA, resultSHA256: nativePlan.sha,
+                instructionCount: nativePlan.edits.count)
             activity("2ГИС: итоговый SHA-256 нативной библиотеки подтверждён: \(nativePlan.sha)")
         }
         if !removedARM32.isEmpty { report.arm64Only = true }

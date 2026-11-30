@@ -1,7 +1,7 @@
 import Foundation
 
-/// A proposal for review, bound to the exact input digest. This type has no
-/// write or import path; it cannot authorize changes to an unknown library.
+/// A proposal for review, bound to the exact input digest. Serialized proposals
+/// are never imported or trusted to authorize a write; the builder rescans.
 public struct GISNativeProposal: Codable, Sendable {
     public struct Change: Codable, Sendable, Identifiable {
         public var id: UInt64 { originalOffset }
@@ -68,7 +68,7 @@ enum GISNativeProposalBuilder {
                 guard let entries = byOriginal[edit.offset], entries.count == 1,
                       let match = entries.first, match.unique, let offset = match.offsets.first,
                       byTarget[offset] == 1, data.count >= 4,
-                      offset <= UInt64(data.count - 4) else {
+                      offset % 4 == 0, offset <= UInt64(data.count - 4) else {
                     unresolved.append(edit.offset); continue
                 }
                 let candidate = data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in

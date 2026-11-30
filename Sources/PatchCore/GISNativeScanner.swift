@@ -21,6 +21,13 @@ public struct GISNativeAudit: Codable, Sendable {
     public let signatures: [GISNativeSignatureMatch]?
     public let relocationSignatures: [GISNativeRelocationMatch]?
     public let proposal: GISNativeProposal?
+    public let validatedExecutableSections: Bool?
+    public var dynamicEligible: Bool {
+        guard error == nil, !knownLibrary, validatedExecutableSections == true,
+              let proposal, let matches = relocationSignatures else { return false }
+        return matches.count == 22 && matches.allSatisfy(\.unique) &&
+            proposal.expected == 22 && proposal.resolved == 22 && proposal.completeGroups == 6
+    }
     public var uniqueRelocations: Int { (relocationSignatures ?? []).filter(\.unique).count }
     public var uniqueSignatures: Int { (signatures ?? []).filter(\.unique).count }
     public let sdkCandidates: [String]
@@ -35,7 +42,7 @@ public struct GISNativeAudit: Codable, Sendable {
         else {
             result.append("Ключи: \(found)/\(features.count) · Со ссылками: \(referenced)/\(features.count)")
             result.append(knownLibrary ? "Известная библиотека: \(matchedInstructions)/\(expectedInstructions) исходных инструкций совпали." :
-                          "Неизвестная библиотека: автоматическое нативное патчирование запрещено.")
+                          (dynamicEligible ? "Неизвестная библиотека: доступен экспериментальный режим после согласия." : "Неизвестная библиотека: запись запрещена."))
             if let signatures {
                 result.append("Сигнатуры: \(uniqueSignatures)/\(signatures.count) однозначных · \(signatures.filter { $0.offsets.count > 1 }.count) неоднозначных")
             }
@@ -247,14 +254,15 @@ enum GISNativeScanner {
             let signatures = try GISNativeSignatures.scan(data)
             let relocationSignatures = try GISNativeRelocation.scan(data)
             let proposal = try GISNativeProposalBuilder.build(data, sha: digest, matches: relocationSignatures)
+            let validated = sectionRanges(data, loads: try segments(data)) != nil
             return GISNativeAudit(sha256: digest, knownLibrary: exact && matched == expected,
                                   matchedInstructions: matched, expectedInstructions: expected,
-                                  features: features, signatures: signatures, relocationSignatures: relocationSignatures, proposal: proposal, sdkCandidates: candidates,
+                                  features: features, signatures: signatures, relocationSignatures: relocationSignatures, proposal: proposal, validatedExecutableSections: validated, sdkCandidates: candidates,
                                   sdkInventoryTruncated: truncated, error: nil)
         } catch {
             return GISNativeAudit(sha256: sha, knownLibrary: false,
                                   matchedInstructions: 0, expectedInstructions: expected,
-                                  features: [], signatures: nil, relocationSignatures: nil, proposal: nil, sdkCandidates: candidates, sdkInventoryTruncated: truncated,
+                                  features: [], signatures: nil, relocationSignatures: nil, proposal: nil, validatedExecutableSections: nil, sdkCandidates: candidates, sdkInventoryTruncated: truncated,
                                   error: error.localizedDescription)
         }
     }

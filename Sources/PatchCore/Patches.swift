@@ -133,6 +133,7 @@ public struct Report: Codable, Sendable {
     public internal(set) var appliedPatches: [Patch]? = nil
     public internal(set) var gisNativeOptions: GISNativeOptions? = nil
     public internal(set) var gisNativeAudit: GISNativeAudit? = nil
+    public internal(set) var gisNativeVerification: GISNativeVerification? = nil
     public internal(set) var arm64Only: Bool? = nil
     public var canApply: Bool {
         guard !selected.isEmpty, !hits.isEmpty else { return false }

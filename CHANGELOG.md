@@ -1,3 +1,9 @@
+# 0.48.0
+
+- Add opt-in dynamic 2GIS ARM64 plan execution after full analysis of all 22 sites and validated ELF sections; re-scan against the approved source digest, never import JSON plans.
+- Independently compute expected patched CRC32/SHA-256 from a streaming overlay; validate actual rewrite and signed APK using the resulting size and digests.
+- Add native verification metadata and regression tests; preserve fixed-library path and ABI/DEX checks. Android runtime and SDK deletion remain pending.
+
 # 0.47.0
 
 - Disambiguate three identical native Boolean constructors by their exact configuration-key references and validated instruction prefix.

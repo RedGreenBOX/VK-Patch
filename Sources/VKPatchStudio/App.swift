@@ -27,6 +27,10 @@ import PatchCore
     private var presentationTask: Task<Void, Never>?
     @Published var selected = Set<Patch>()
     @Published var gisARM64Only = false
+    @Published var gisDynamicNative = false
+    @Published private(set) var gisDynamicSHA: String?
+    var gisFixedARM64: Bool { identity?.knownBuild == true || apkPresentation?.hasSupportedNativeLibrary == true }
+    var gisCanUseARM64: Bool { apkPresentation?.canRemoveARM32 == true && (gisFixedARM64 || gisDynamicSHA != nil) }
     @Published var gisAdStories = false
     @Published var gisSaluteFlag = false
     @Published var gisBrandedBanners = false
@@ -131,6 +135,7 @@ import PatchCore
     }
     func load(_ url: URL) {
         guard !busy, !checkingTools else { return }
+        gisDynamicNative = false; gisDynamicSHA = nil
         gisARM64Only = false; gisAdStories = false; gisSaluteFlag = false; gisBrandedBanners = false; gisZvukFlags = false; gisCommercialMarkers = false; gisNavigationAds = false
         presentationTask?.cancel()
         input = url; identity = nil; selected = []; report = nil; output = nil
@@ -167,6 +172,19 @@ import PatchCore
     }
     func start(analysis: Bool, chooseDestination: Bool = false, compatibleOnly: Bool = false) {
         guard let input, profile != nil, !busy, !checkingTools, !selected.isEmpty else { return }
+        if analysis {
+            gisDynamicNative = false
+            gisDynamicSHA = nil
+            if !gisFixedARM64 { gisARM64Only = false }
+        }
+        if !analysis && profile == .gis && gisARM64Only && !gisCanUseARM64 {
+            failed = true; status = "2ГИС: выполните анализ совместимости ARM64."
+            return
+        }
+        if !analysis && profile == .gis && gisARM64Only && !gisFixedARM64 && !gisDynamicNative {
+            failed = true; status = "2ГИС: подтвердите экспериментальный динамический режим."
+            return
+        }
         var destination: URL? = nil
         if !analysis {
             let suggested = OutputNaming.next(to: input)
@@ -183,9 +201,9 @@ import PatchCore
             }
         }
         let settings = tools, patches = selected, target = destination
-        let arm64Only = profile == .gis && apkPresentation?.canRemoveARM32 == true && gisARM64Only && !analysis
+        let arm64Only = profile == .gis && gisCanUseARM64 && gisARM64Only && !analysis
         var requestedNative: GISNativeOptions = []
-        if arm64Only && apkPresentation?.hasSupportedNativeLibrary == true {
+        if arm64Only && (apkPresentation?.hasSupportedNativeLibrary == true || gisDynamicNative) {
             if gisAdStories { requestedNative.insert(.adStories) }
             if gisSaluteFlag { requestedNative.insert(.saluteFlag) }
             if gisBrandedBanners { requestedNative.insert(.brandedBanners) }
@@ -194,6 +212,11 @@ import PatchCore
             if gisNavigationAds { requestedNative.insert(.navigationAds) }
         }
         let nativeOptions = requestedNative
+        let dynamicNativeSHA = arm64Only && gisDynamicNative ? gisDynamicSHA : nil
+        if arm64Only && gisDynamicNative && (dynamicNativeSHA == nil || nativeOptions.isEmpty) {
+            failed = true; status = "2ГИС: нужен полный анализ и хотя бы одна нативная категория."
+            return
+        }
         let workers: Int? = preferences.workers == 0 ? nil : preferences.workers
         let revealResult = preferences.revealResult
         busy = true; failed = false; step = 0; total = Pipeline.totalStages(analysis: analysis); report = nil; output = nil; status = "Запуск…"
@@ -206,13 +229,18 @@ import PatchCore
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     defer { continuation.finish() }
-                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions) { event in
+                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA) { event in
                         continuation.yield(event)
                     }
                 }.value
                 await consumer.value
                 report = result
-                if analysis { status = "Анализ завершён · " + result.analysisSummary }
+                if analysis {
+                    if let audit = result.gisNativeAudit, audit.dynamicEligible {
+                        gisDynamicSHA = audit.sha256
+                    }
+                    status = "Анализ завершён · " + result.analysisSummary
+                }
                 else if !result.canPublish { status = "APK не создан: \(result.compatiblePatches.count) из \(result.selected.count) категорий совместимы. Подробности в журнале." }
                 else {
                     output = target
@@ -386,14 +414,20 @@ struct ContentView: View {
                     showPatches = true
                 }
             }.disabled(model.busy || model.checkingTools)
-            if model.apkPresentation?.canRemoveARM32 == true {
+            if model.gisCanUseARM64 {
                 Divider()
                 Toggle("Только ARM64", isOn: $model.gisARM64Only)
                     .toggleStyle(.switch).font(.caption)
                     .disabled(model.busy || model.checkingTools)
                 Text("Экспериментально: исключить ARM32. Только для 64-битных устройств. Исходный APK сохранится.")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if model.gisARM64Only && model.apkPresentation?.hasSupportedNativeLibrary == true {
+                if model.gisARM64Only && model.gisDynamicSHA != nil {
+                    Toggle("Динамические нативные патчи (экспериментально)", isOn: $model.gisDynamicNative)
+                        .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                    Text("Требуются 22/22 уникальных сигнатур и повторная проверка исходного SHA-256. Возможны сбои на Android.")
+                        .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
+                }
+                if model.gisARM64Only && (model.apkPresentation?.hasSupportedNativeLibrary == true || model.gisDynamicNative) {
                     Divider()
                     Text("Нативные патчи · экспериментально").font(.caption.weight(.semibold))
                     Toggle("Отключить рекламные и FMCG-истории", isOn: $model.gisAdStories).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
@@ -402,7 +436,7 @@ struct ContentView: View {
                     Toggle("Отключить коммерческие метки, окраску и рекламу по краям карты", isOn: $model.gisCommercialMarkers).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                     Toggle("Отключить брендированную рекламу в навигации", isOn: $model.gisNavigationAds).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                     Toggle("Отключить интеграцию и промо «Звук» (без удаления SDK)", isOn: $model.gisZvukFlags).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
-                    Text("Поддержка определяется по SHA-256 нативной библиотеки. Шесть экспериментальных опций применяются при сборке.")
+                    Text("Шесть экспериментальных опций применяются при сборке. SDK не удаляется.")
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -615,6 +649,12 @@ struct ContentView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                if let verification = report.gisNativeVerification {
+                    Text("ARM64: \(verification.instructionCount) инструкций · \(verification.dynamic ? "динамический" : "фиксированный") план · SHA-256 проверен")
+                        .font(.caption).foregroundStyle(Color.secondary)
+                    Text("SHA-256 результата: " + verification.resultSHA256)
+                        .font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if let audit = report.gisNativeAudit {
@@ -626,7 +666,7 @@ struct ContentView: View {
                                     if let error = audit.error {
                                         Text(error).font(.caption).foregroundStyle(Color.orange)
                                     } else {
-                                        Text(audit.knownLibrary ? "Известная библиотека: \(audit.matchedInstructions)/\(audit.expectedInstructions) инструкций" : "Неизвестная библиотека: только диагностика")
+                                        Text(audit.knownLibrary ? "Известная библиотека: \(audit.matchedInstructions)/\(audit.expectedInstructions) инструкций" : (audit.dynamicEligible ? "Доступен экспериментальный динамический режим" : "Неизвестная библиотека: только диагностика"))
                                             .font(.caption).foregroundStyle(audit.knownLibrary ? Color.green : Color.orange)
                                         Text("Найдено: \(audit.found)/\(audit.features.count) ключей · Со ссылками: \(audit.referenced)")
                                             .font(.caption).monospacedDigit()
@@ -663,7 +703,7 @@ struct ContentView: View {
                                         }
                                         if let proposal = audit.proposal {
                                             DisclosureGroup("План-кандидат: \(proposal.resolved)/\(proposal.expected) · \(proposal.completeGroups)/\(proposal.groups.count) групп") {
-                                                Text("Только диагностика. Запись неизвестной библиотеки запрещена.").font(.caption2)
+                                                Text("JSON-план только для диагностики. При сборке выполняется новый поиск по исходному SHA-256.").font(.caption2)
                                                 ForEach(proposal.groups) { group in
                                                     DisclosureGroup("\(group.title) · \(group.changes.count)/\(group.expected)") {
                                                         ForEach(group.changes) { change in
@@ -694,7 +734,7 @@ struct ContentView: View {
                                             }
                                         }
                                     }
-                                    Text("Кандидаты не являются проверенными патчами.").font(.caption2).foregroundStyle(Color.secondary)
+                                    Text("Кандидаты не подтверждают работоспособность Android.").font(.caption2).foregroundStyle(Color.secondary)
                                     DisclosureGroup("Файлы SDK: \(audit.sdkCandidates.count)" + (audit.sdkInventoryTruncated ? "+" : "")) {
                                         Text("Поиск по именам; не доказательство отсутствия зависимостей.").font(.caption2)
                                         ForEach(audit.sdkCandidates, id: \.self) { path in

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Deliberately separate from the DEX catalog: native changes require the
-/// exact original library and an explicitly requested ARM64-only output.
+/// an explicitly requested ARM64-only output and validated source bytes.
 public struct GISNativeOptions: OptionSet, Codable, Sendable {
     public let rawValue: UInt8
     public init(rawValue: UInt8) { self.rawValue = rawValue }
@@ -27,8 +27,16 @@ struct GISNativePlan {
     let edits: [Edit]
     let crc: UInt32
     let sha: String
+    let sourceLength: UInt64
+    let sourceCRC: UInt32
+    let sourceSHA: String
+    let dynamic: Bool
 
     init(_ options: GISNativeOptions) throws {
+        self.sourceLength = Self.length
+        self.sourceCRC = Self.originalCRC
+        self.sourceSHA = Self.originalSHA
+        self.dynamic = false
         self.options = options
         let ad = [
             Edit(offset: 0x0e88629c, old: 0x36000460, new: 0xd503201f),
@@ -150,19 +158,34 @@ struct GISNativePlan {
         crc = value.0; sha = value.1
     }
 
+    // Only the internal dynamic builder can produce this independently
+    // calculated result. No decoded JSON proposal is accepted by the pipeline.
+    init(dynamicOptions options: GISNativeOptions, edits: [Edit], sourceLength: UInt64,
+         sourceCRC: UInt32, sourceSHA: String, crc: UInt32, sha: String) {
+        self.options = options
+        self.edits = edits
+        self.sourceLength = sourceLength
+        self.sourceCRC = sourceCRC
+        self.sourceSHA = sourceSHA
+        self.crc = crc
+        self.sha = sha
+        self.dynamic = true
+    }
+
     static func matchesOriginal(_ archive: APKArchive) -> Bool {
         guard let entry = archive.entries[path] else { return false }
         return entry.size == length && entry.crc == originalCRC
     }
 
     func validateOriginal(_ archive: APKArchive) throws {
-        guard Self.matchesOriginal(archive) else {
+        guard let entry = archive.entries[Self.path], entry.size == sourceLength,
+              entry.crc == sourceCRC else {
             throw PatchError("2ГИС: нативная библиотека отличается от исследованной версии. Снимите экспериментальные нативные патчи.")
         }
     }
 
     func validateResult(_ archive: APKArchive) throws {
-        guard let entry = archive.entries[Self.path], entry.size == Self.length, entry.crc == crc else {
+        guard let entry = archive.entries[Self.path], entry.size == sourceLength, entry.crc == crc else {
             throw PatchError("2ГИС: контрольная сумма нативной библиотеки после сборки не совпадает с планом.")
         }
     }
@@ -219,7 +242,7 @@ struct GISNativePlan {
             }
         } catch { try? output.close(); throw error }
         let size = try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize
-        guard size == Int(Self.length), try Self.digestFile(temporary) == sha else {
+        guard size == Int(sourceLength), try Self.digestFile(temporary) == sha else {
             throw PatchError("2ГИС: SHA-256 итоговой библиотеки не совпадает с ожидаемым.")
         }
     }
@@ -244,20 +267,20 @@ struct GISNativePlan {
         try file.synchronize()
     }
 
-    static func verifiedSource(root: URL) throws -> URL {
+    static func verifiedSource(root: URL, length: UInt64 = Self.length, sha: String = Self.originalSHA) throws -> URL {
         let url = root.appendingPathComponent(Self.path)
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true,
-              values.fileSize == Int(Self.length),
+              values.fileSize == Int(length),
               url.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().appendingPathComponent(Self.path).path,
-              try Self.digestFile(url) == Self.originalSHA else {
+              try Self.digestFile(url) == sha else {
             throw PatchError("2ГИС: SHA-256 исходной библиотеки не совпадает. Нативные изменения отменены.")
         }
         return url
     }
 
     func apply(root: URL) throws {
-        let url = try Self.verifiedSource(root: root)
+        let url = try Self.verifiedSource(root: root, length: sourceLength, sha: sourceSHA)
         let file = try FileHandle(forUpdating: url)
         do { try Self.rewrite(file, edits: edits); try file.close() }
         catch { try? file.close(); throw error }
