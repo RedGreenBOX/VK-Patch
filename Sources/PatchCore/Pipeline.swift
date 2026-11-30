@@ -30,7 +30,8 @@ public struct Event: Sendable {
     public let message: String
 }
 public enum Pipeline {
-    static func command(_ path: String, _ args: [String], log: URL) throws -> String {
+    public static func cleanupStaleWorkspaces() -> CleanupResult { Workspace.sweep() }
+    static func command(_ path: String, _ args: [String], log: URL, temporaryDirectory: URL? = nil) throws -> String {
         let fm = FileManager.default
         guard !path.isEmpty, path.hasPrefix("/"), fm.isExecutableFile(atPath: path) else { throw PatchError("Не найден исполняемый инструмент: \(path.isEmpty ? "пустой путь" : path)") }
         _ = fm.createFile(atPath: log.path, contents: nil)
@@ -38,6 +39,7 @@ public enum Pipeline {
         let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = args
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = (env["PATH"] ?? "") + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        if let temporaryDirectory { env["TMPDIR"] = temporaryDirectory.path }
         process.environment = env; process.standardOutput = handle; process.standardError = handle; process.standardInput = FileHandle.nullDevice
         defer { try? handle.close() }
         try process.run(); process.waitUntilExit(); try handle.synchronize()
@@ -49,19 +51,31 @@ public enum Pipeline {
         let fm = FileManager.default, analysis = output == nil, total = analysis ? 2 : 7
         guard input.pathExtension.lowercased() == "apk", !selected.isEmpty else { throw PatchError("Выберите APK и хотя бы одну модификацию.") }
         if let output { guard input.resolvingSymlinksInPath().standardizedFileURL != output.resolvingSymlinksInPath().standardizedFileURL, output.pathExtension.lowercased() == "apk", !fm.fileExists(atPath: output.path) else { throw PatchError("Выходной APK должен иметь новое имя и не существовать.") } }
-        let root = fm.temporaryDirectory.appendingPathComponent("vkpatch-" + UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]); defer { try? fm.removeItem(at: root) }
-        func run(_ path: String, _ args: [String], _ step: Int) throws -> String { try command(path, args, log: root.appendingPathComponent("step-\(step).log")) }
+        let cleanup = Workspace.sweep()
+        progress(Event(step: 0, total: total, message: "Автоочистка: удалено старых каталогов \(cleanup.removed), ошибок \(cleanup.failed)."))
+        let workspace = try Workspace()
+        let root = workspace.root
+        defer {
+            let ok = workspace.cleanup()
+            // Cleanup is independent of the operation result.
+            if !ok { progress(Event(step: 0, total: total, message: "Не удалось очистить рабочий каталог; повторная очистка при следующем запуске.")) }
+        }
+        let framework = root.appendingPathComponent("framework")
+        let temp = root.appendingPathComponent("tmp")
+        for dir in [framework, temp] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        }
+        func run(_ path: String, _ args: [String], _ step: Int) throws -> String { try command(path, args, log: root.appendingPathComponent("step-\(step).log"), temporaryDirectory: temp) }
         func event(_ step: Int, _ message: String) { progress(Event(step: step, total: total, message: message)) }
         let decoded = root.appendingPathComponent("decoded")
         event(0, "Декомпиляция APK…")
-        _ = try run(tools.apktool, ["d", "-o", decoded.path, input.path], 1)
+        _ = try run(tools.apktool, ["d", "-p", framework.path, "-o", decoded.path, input.path], 1)
         event(1, "Поиск \(selected.count) категорий правил…")
         let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis)
         event(2, "Совпадений: \(report.hits.count). Без совпадений: \(report.missing.count).")
         guard let output, report.canApply else { return report }
         let unsigned = root.appendingPathComponent("unsigned.apk"), aligned = root.appendingPathComponent("aligned.apk"), signed = root.appendingPathComponent("signed.apk")
-        _ = try run(tools.apktool, ["b", "-o", unsigned.path, decoded.path], 3)
+        _ = try run(tools.apktool, ["b", "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
         event(3, "Пересборка завершена. Выравнивание…")
         _ = try run(tools.zipalign, ["-P", "16", "-f", "4", unsigned.path, aligned.path], 4)
         event(4, "Подготовка локального тестового ключа…")

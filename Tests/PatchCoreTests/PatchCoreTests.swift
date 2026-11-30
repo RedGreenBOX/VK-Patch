@@ -686,3 +686,23 @@ extension PatchCoreTests {
         XCTAssertTrue(output.contains(".method public untouched()V\n    .locals 0\n    return-void\n.end method\n"))
     }
 }
+
+extension PatchCoreTests {
+    func testWorkspaceCleanupAndStaleSweepProtectLiveAndForeignFiles() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let live = try Workspace(base: base)
+        let stale = base.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let foreign = base.appendingPathComponent("keep.apk")
+        try Data("keep".utf8).write(to: foreign)
+        let old = Date(timeIntervalSinceNow: -7200)
+        for dir in [live.root, stale] { try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: dir.path) }
+        let result = Workspace.sweep(base: base, olderThan: 3600)
+        XCTAssertEqual(result.removed, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: live.root.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: foreign.path))
+        XCTAssertTrue(live.cleanup())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: live.root.path))
+    }
+}

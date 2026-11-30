@@ -1,3 +1,7 @@
+# 0.16.0 — automatic cleanup
+- Isolate per-run framework and temporary caches; clean on success/failure, sweep old unlocked private workspaces.
+- Add cleanup regression test.
+
 # 0.16.0
 - Stage aapt2 in a private writable temporary directory for APK rebuilds, preserving the signed bundle.
 - Extend smoke test with staging and original binary integrity checks.

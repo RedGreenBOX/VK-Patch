@@ -18,6 +18,14 @@ import PatchCore
     @Published var report: Report?
     @Published var output: URL?
     @Published var failed = false
+    init() {
+        Task {
+            let result = await Task.detached(priority: .utility) { Pipeline.cleanupStaleWorkspaces() }.value
+            if !busy, input == nil, result.removed > 0 {
+                status = "Автоочистка: удалено старых рабочих каталогов \(result.removed). Выберите APK."
+            }
+        }
+    }
     func choose() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]; panel.allowsMultipleSelection = false; panel.canChooseDirectories = false
         if panel.runModal() == .OK { input = panel.url; report = nil; output = nil; step = 0; total = 0; failed = false; status = "APK выбран." }

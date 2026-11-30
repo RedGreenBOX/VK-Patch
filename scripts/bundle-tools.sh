@@ -52,15 +52,16 @@ unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
 if [[ "${1:-}" == b || "${1:-}" == build ]]; then
   # Apktool calls setExecutable on aapt2. App Translocation and mounted
   # DMGs are read-only; never ask it to mutate the signed app bundle.
-  work="$(mktemp -d "$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)vkpatch-aapt.XXXXXXXX")"
+  temp_root="$(cd "${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" && pwd -P)"
+  work="$(mktemp -d "$temp_root/vkpatch-aapt.XXXXXXXX")"
   trap 'rm -rf "$work"' EXIT
   cp "$here/aapt2" "$work/aapt2"
   chmod 700 "$work/aapt2"
   echo "Apktool: using a private writable aapt2 copy" >&2
-  "$here/../jdk/bin/java" -Xmx4g -jar "$here/../lib/apktool.jar" "$@" --aapt "$work/aapt2"
+  "$here/../jdk/bin/java" -Xmx4g "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@" --aapt "$work/aapt2"
   exit $?
 fi
-exec "$here/../jdk/bin/java" -Xmx4g -jar "$here/../lib/apktool.jar" "$@"
+exec "$here/../jdk/bin/java" -Xmx4g "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@"
 EOF
 cat > "$ROOT/bin/apksigner" <<'EOF'
 #!/bin/bash
