@@ -2,6 +2,7 @@
 set -euo pipefail
 APP="$1"
 BIN="$APP/Contents/Resources/Toolchain/bin"
+bash "$(dirname "$0")/check-oracle-jdk.sh" "$APP/Contents/Resources/Toolchain/jdk"
 SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
 PLATFORM="$SDK/platforms/android-36/android.jar"
 test -f "$PLATFORM"

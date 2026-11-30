@@ -1,3 +1,9 @@
+# 0.26.0
+- Replace bundled Temurin 21 with Oracle JDK 27.0.1.1 ARM64, released November 17, 2026.
+- Verify official SHA-256, exact version, vendor, architecture and bundled legal notices; preserve entire JDK Home.
+- Build on macOS 26; verify bundled Java and APK toolchain before publishing.
+- Document Oracle NFTC and certified macOS configurations.
+
 # 0.25.0
 - Keep full operation journal with lazy animated rows, follow/pause, timestamps, severity and complete export.
 - Preserve long UTF-8 lines and CRLF across tool output chunks.

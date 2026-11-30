@@ -4,14 +4,15 @@ APP="$1"
 ROOT="$APP/Contents/Resources/Toolchain"
 SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
 BT="$SDK/build-tools/36.0.0"
-: "${JAVA_HOME:?Set JAVA_HOME to an ARM64 Temurin JDK 21}"
-test -x "$JAVA_HOME/bin/keytool"
+: "${JAVA_HOME:?Set JAVA_HOME to Oracle JDK 27.0.1.1 ARM64}"
+bash "$(dirname "$0")/check-oracle-jdk.sh" "$JAVA_HOME"
 test -x "$BT/zipalign"
 test -x "$BT/aapt2"
 test -f "$BT/lib/apksigner.jar"
 test -f "$BT/NOTICE.txt"
 mkdir -p "$ROOT/bin" "$ROOT/lib" "$ROOT/licenses"
 ditto "$JAVA_HOME" "$ROOT/jdk"
+bash "$(dirname "$0")/check-oracle-jdk.sh" "$ROOT/jdk"
 cp "$BT/zipalign" "$BT/aapt2" "$ROOT/bin/"
 cp "$BT/lib/apksigner.jar" "$ROOT/lib/"
 cp "$BT/NOTICE.txt" "$ROOT/licenses/android-build-tools-NOTICE.txt"
@@ -34,9 +35,12 @@ cp "$JAR" "$ROOT/lib/apktool.jar"
 printf '%s  %s\n' "$APKTOOL_DIGEST" "$ROOT/lib/apktool.jar" | shasum -a 256 -c -
 curl -fL --retry 3 --connect-timeout 20 -o "$ROOT/licenses/apktool-LICENSE" 'https://raw.githubusercontent.com/iBotPeaches/Apktool/v3.0.3/LICENSE.md'
 cat > "$ROOT/licenses/SOURCES.txt" <<'EOF'
-Eclipse Temurin JDK 21: GPL-2.0 with Classpath Exception; see jdk/legal and jdk/release.
-https://github.com/adoptium/temurin21-binaries/releases
-https://github.com/adoptium/jdk21u
+Oracle JDK 27.0.1.1 ARM64: Oracle No-Fee Terms and Conditions (NFTC).
+Redistribution is permitted under NFTC without fees; the complete JDK Home and legal notices are retained.
+https://www.oracle.com/downloads/licenses/no-fee-license.html
+https://www.oracle.com/java/technologies/downloads/
+https://www.oracle.com/java/technologies/javase/27all-relnotes.html
+See jdk/legal and jdk/release. Do not remove or modify Oracle JDK files or notices.
 Apktool 3.0.3 (Apache 2.0): https://github.com/iBotPeaches/Apktool/tree/v3.0.3
 AOSP zipalign/aapt2/apksigner (Apache 2.0 and included third-party notices):
 https://android.googlesource.com/platform/build/+/refs/heads/main/tools/zipalign/
