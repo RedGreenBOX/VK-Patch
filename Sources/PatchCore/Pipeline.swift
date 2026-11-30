@@ -42,10 +42,13 @@ struct LiveOutputBuffer {
     mutating func receive(_ data: Data, final: Bool = false) -> String? {
         pending.append(data)
         let count: Int
-        if final || pending.count > 65_536 { count = pending.count }
-        else if let last = pending.lastIndex(where: { $0 == 10 || $0 == 13 }) {
-            count = pending.distance(from: pending.startIndex, to: last) + 1
-        } else { return nil }
+        if final { count = pending.count }
+        else {
+            let end = pending.last == 13 ? pending.index(before: pending.endIndex) : pending.endIndex
+            if let last = pending[..<end].lastIndex(where: { $0 == 10 || $0 == 13 }) {
+                count = pending.distance(from: pending.startIndex, to: last) + 1
+            } else { return nil }
+        }
         guard count > 0 else { return nil }
         let text = String(decoding: pending.prefix(count), as: UTF8.self)
         pending.removeFirst(count)

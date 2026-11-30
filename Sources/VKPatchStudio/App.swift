@@ -22,16 +22,15 @@ import PatchCore
     @Published var output: URL?
     @Published var failed = false
     @Published var activity = ""
-    @Published var log = ""
+    @Published var operationJournal = OperationJournal()
     @Published var scanned: Int?
     @Published var matches: Int?
     @Published var startedAt: Date?
     @Published var lastMessageAt: Date?
     @Published var endedAt: Date?
 
-    private func appendLog(_ text: String) {
-        log += text.hasSuffix("\n") ? text : text + "\n"
-        if log.count > 50_000 { log = String(log.suffix(50_000)) }
+    private func appendLog(_ text: String, level: JournalLine.Level = .info) {
+        operationJournal.append(text, level: level)
     }
 
     private func accept(_ event: Event) {
@@ -39,12 +38,12 @@ import PatchCore
         switch event.kind {
         case .stage:
             step = max(step, event.step); total = event.total
-            status = event.message; activity = ""; appendLog(event.message)
+            status = event.message; activity = ""; appendLog(event.message, level: event.step == event.total ? .success : .stage)
         case .activity:
             activity = event.message
             if let n = event.scanned { scanned = n }
             if let n = event.matches { matches = n }
-            if event.scanned == nil { appendLog(event.message) }
+            appendLog(event.message)
         case .output:
             appendLog(event.message)
             if let line = event.message.split(separator: "\n").last { activity = String(line) }
@@ -54,7 +53,7 @@ import PatchCore
         let panel = NSSavePanel(); panel.nameFieldStringValue = "vkpatch-log.txt"
         panel.allowedContentTypes = [.plainText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try log.write(to: url, atomically: true, encoding: .utf8) }
+        do { try operationJournal.text.write(to: url, atomically: true, encoding: .utf8) }
         catch { failed = true; status = error.localizedDescription }
     }
     init() {
@@ -73,7 +72,7 @@ import PatchCore
     func load(_ url: URL) {
         guard !busy else { return }
         input = url; identity = nil; selected = []; report = nil; output = nil
-        step = 0; total = 0; failed = false; activity = ""; log = ""
+        step = 0; total = 0; failed = false; activity = ""; operationJournal = OperationJournal()
         scanned = nil; matches = nil; startedAt = nil; endedAt = nil; lastMessageAt = nil
         busy = true; status = "Распознавание APK…"
         Task {
@@ -114,7 +113,7 @@ import PatchCore
         }
         let settings = tools, patches = selected, target = destination
         busy = true; failed = false; step = 0; total = Pipeline.totalStages(analysis: analysis); report = nil; output = nil; status = "Запуск…"
-        activity = ""; log = ""; scanned = nil; matches = nil
+        activity = ""; operationJournal = OperationJournal(); scanned = nil; matches = nil
         if let target { appendLog("Результат: " + target.path) }
         startedAt = Date(); lastMessageAt = Date(); endedAt = nil
         let (events, continuation) = AsyncStream<Event>.makeStream()
@@ -139,7 +138,8 @@ import PatchCore
                 if (analysis || result.canPublish) && step < total {
                     status += " Очистка не завершена полностью."
                 }
-            } catch { await consumer.value; failed = true; status = error.localizedDescription; appendLog(status) }
+            } catch { await consumer.value; failed = true; status = error.localizedDescription; appendLog(status, level: .error) }
+            if !failed { appendLog(status, level: step == total && (analysis || output != nil) ? .success : .warning) }
             endedAt = Date(); busy = false
         }
     }
@@ -297,24 +297,15 @@ struct ContentView: View {
                 Text("Журнал выполнения").font(.headline)
                 Spacer()
                 if model.busy { ProgressView().controlSize(.small) }
+                Text("\(model.operationJournal.lines.count) строк").font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                 Button { model.exportLog() } label: { Image(systemName: "square.and.arrow.down") }
-                    .help("Сохранить журнал").accessibilityLabel("Сохранить журнал").disabled(model.log.isEmpty)
+                    .help("Сохранить полный журнал").accessibilityLabel("Сохранить полный журнал").disabled(model.operationJournal.lines.isEmpty)
             }
             if !model.activity.isEmpty {
                 Text(model.activity).font(.caption).lineLimit(2).truncationMode(.middle)
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(model.log.isEmpty ? "Готов к работе. Выберите APK и начните обработку." : model.log)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(model.log.isEmpty ? Color.secondary : Color.primary)
-                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                        Color.clear.frame(height: 1).id("end")
-                    }.padding(12)
-                }.onChange(of: model.log) { _ in proxy.scrollTo("end", anchor: .bottom) }
-            }
+            StudioJournalView(lines: model.operationJournal.lines)
             .frame(minHeight: 75, maxHeight: .infinity)
             .background(Color(nsColor: .textBackgroundColor).opacity(0.72), in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.12)))

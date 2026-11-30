@@ -713,8 +713,8 @@ extension PatchCoreTests {
         let bytes = Array("Привет\n".utf8)
         XCTAssertNil(buffer.receive(Data(bytes.prefix(1))))
         XCTAssertEqual(buffer.receive(Data(bytes.dropFirst(1))), "Привет\n")
-        XCTAssertEqual(buffer.receive(Data("progress\r".utf8)), "progress\n")
-        XCTAssertNil(buffer.receive(Data("last".utf8)))
+        XCTAssertNil(buffer.receive(Data("progress\r".utf8)))
+        XCTAssertEqual(buffer.receive(Data("last".utf8)), "progress\n")
         XCTAssertEqual(buffer.receive(Data(), final: true), "last")
     }
     func testCommandStreamsAndReturnsFinalOutput() throws {
@@ -1074,5 +1074,26 @@ extension PatchCoreTests {
         let analysis = try Engine.inspect(root: root, selected: selection, analysisOnly: true, compatibleOnly: true)
         XCTAssertFalse(analysis.canPublish)
         XCTAssertNil(analysis.appliedPatches)
+    }
+}
+
+extension PatchCoreTests {
+    func testJournalKeepsCompleteOutputAndClassifiesErrors() {
+        var journal = OperationJournal()
+        let long = String(repeating: "тест", count: 20_000)
+        journal.append("start\n" + long + "\n\nW: warning\nE: error\n")
+        journal.append("finished", level: .success)
+        XCTAssertEqual(journal.lines.count, 6)
+        XCTAssertEqual(journal.lines[1].text, long)
+        XCTAssertEqual(journal.lines[3].level, .warning)
+        XCTAssertEqual(journal.lines[4].level, .error)
+        XCTAssertEqual(journal.text, "start\n" + long + "\n\nW: warning\nE: error\nfinished\n")
+    }
+    func testLiveOutputPreservesLongUTF8AndSplitCRLF() {
+        var buffer = LiveOutputBuffer()
+        let first = Data(String(repeating: "x", count: 70_000).utf8) + Data([0xd0])
+        XCTAssertNil(buffer.receive(first))
+        XCTAssertNil(buffer.receive(Data([0xb0, 13])))
+        XCTAssertEqual(buffer.receive(Data([10])), String(repeating: "x", count: 70_000) + "а\n")
     }
 }
