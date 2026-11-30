@@ -16,6 +16,7 @@ enum PrivacyProfile {
         case sequenceSender
         case sakWrite
         case sakRead
+        case guardedClearBanner
     }
     struct Rule {
         let patch: Patch
@@ -81,6 +82,7 @@ enum PrivacyProfile {
         r.append(contentsOf: SequenceTelemetryProfile.rules)
         r.append(contentsOf: AnalyticsDispatchProfile.rules)
         r.append(contentsOf: SAKDatabaseProfile.rules)
+        r.append(contentsOf: VKVideo57043Profile.rules)
         return r
     }()
     // Duplicate declarations must fail preflight, not crash the Swift process.
@@ -120,6 +122,10 @@ enum PrivacyProfile {
         case .sakWrite, .sakRead:
             guard !isStatic, let prefix = SAKDatabaseProfile.prefix(rule: rule, registers: parsed.registers, code: instructions) else { return nil }
             replacement = [parsed.registers] + parsed.metadata + prefix + parsed.code
+        case .guardedClearBanner:
+            guard !isStatic, signature == "b(Ljava/lang/String;Ljava/lang/String;)V",
+                  let replacementBody = VKVideo57043Profile.clearBanner(owner: cls, instructions: instructions) else { return nil }
+            replacement = ["    .locals 0"] + parsed.metadata + replacementBody
         case .sequenceQueue, .sequenceSender:
             guard !isStatic, let instructions = SequenceTelemetryProfile.replacement(rule: rule, code: instructions) else { return nil }
             replacement = Array(instructions.prefix(1)) + parsed.metadata + Array(instructions.dropFirst())
@@ -131,7 +137,10 @@ enum PrivacyProfile {
                   markers.allSatisfy({ marker in instructions.contains(where: { line in
                       guard line.hasPrefix("invoke-"), let range = line.range(of: "}, ") else { return false }
                       let reference = String(line[range.upperBound...])
-                      return marker.hasSuffix("(") ? reference.hasPrefix(marker) : reference == marker
+                      if marker.hasSuffix("(") ? reference.hasPrefix(marker) : reference == marker { return true }
+                      return rule.patch == .measurementTelemetry &&
+                          cls == NativeTelemetryProfile.measurement &&
+                          VKVideo57043Profile.measurementAlternatives[marker] == reference
                   }) }) else { return nil }
             replacement = ["    .locals 0"] + parsed.metadata + ["    return-void"]
         case let .vpnPrimitiveWrite(register, total):

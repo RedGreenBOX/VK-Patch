@@ -47,9 +47,9 @@ do {
     let source = URL(fileURLWithPath: args[1])
     let report: Report
     if args[0] == "decoded" {
-        report = try Engine.inspect(root: source, selected: patches, analysisOnly: true)
+        report = try Engine.inspect(root: source, selected: patches, analysisOnly: true, autoSelect: args.count == 2)
     } else {
-        report = try Pipeline.run(input: source, output: nil, selected: patches, tools: Tools.discover()) { event in
+        report = try Pipeline.run(input: source, output: nil, selected: patches, tools: Tools.discover(), autoSelect: args.count == 2) { event in
             FileHandle.standardError.write(Data(("[\(event.step)/\(event.total)] \(event.message)\n").utf8))
         }
     }

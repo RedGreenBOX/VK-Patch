@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -30,6 +30,11 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .measurementDispatch: return "Внутренняя отправка событий Google Measurement"
     case .vkTrackerDispatch: return "Финальная рассылка событий VkMainTracker"
     case .sakDatabasePrivacy: return "Очередь статистики SAK и statEvents"
+    case .videoSportAds: return "VK Видео: реклама спортивных трансляций"
+    case .videoBannerRequests: return "VK Видео: загрузка нижнего баннера"
+    case .videoMyTracker: return "VK Видео: события MyTracker"
+    case .videoMyTrackerConfig: return "VK Видео: автоматический сбор MyTracker"
+    case .videoVKTracker: return "VK Видео: внутренние трекеры событий"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -55,6 +60,11 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .measurementDispatch: return "Блокирует передачу событий и рекламных показов в интерфейс Measurement; сохраняет очистку и инициализацию"
     case .vkTrackerDispatch: return "Блокирует рассылку объектов Event зарегистрированным трекерам; не отключает общую очередь"
     case .sakDatabasePrivacy: return "Не записывает события в шесть известных таблиц аналитики и возвращает пустой набор при чтении; регистрация и транспорт не изменяются"
+    case .videoSportAds: return "Очищает список рекламных наложений спортивных трансляций"
+    case .videoBannerRequests: return "Вместо рекламного запроса вызывает штатную очистку состояния нижнего баннера"
+    case .videoMyTracker: return "Отключает 18 подтверждённых входов событий и принудительной отправки MyTracker"
+    case .videoMyTrackerConfig: return "Отключает пять внутренних флагов автосбора; инициализация SDK сохраняется"
+    case .videoVKTracker: return "Блокирует два входа VkMainTracker и отправку событий MailMyTracker"
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {
@@ -266,7 +276,7 @@ public enum Engine {
         walk(root)
         return (hits.isEmpty ? source : doc.xmlString, hits)
     }
-    public static func inspect(root: URL, selected: Set<Patch>, analysisOnly: Bool, strict: Bool = true, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
+    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
         progress?(0, 0, "Проверка каталога правил и манифеста…")
         try RuleCatalog.validate()
         let root = root.resolvingSymlinksInPath().standardizedFileURL
@@ -276,7 +286,15 @@ public enum Engine {
             throw PatchError("AndroidManifest.xml должен быть обычным файлом.")
         }
         let manifest = try XMLDocument(contentsOf: manifestURL, options: [])
-        guard let element = manifest.rootElement(), let package = element.attribute(forName: "package")?.stringValue, package == "com.vkontakte.android" else { throw PatchError("Поддерживается только APK com.vkontakte.android.") }
+        guard let element = manifest.rootElement(), let package = element.attribute(forName: "package")?.stringValue,
+              let profile = ApplicationProfile(rawValue: package) else {
+            throw PatchError("Поддерживаются APK ВКонтакте (com.vkontakte.android) и VK Видео (com.vk.vkvideo).")
+        }
+        let selected = autoSelect ? Set(profile.patches) : requested
+        let incompatible = selected.subtracting(Set(profile.patches))
+        guard incompatible.isEmpty else {
+            throw PatchError("Выбранные модификации не относятся к \(profile.title). Выберите правильный профиль приложения.")
+        }
         let android = "http://schemas.android.com/apk/res/android"
         if element.attribute(forName: "split") != nil || (try? manifest.nodes(forXPath: "//uses-split").isEmpty) == false || (try? manifest.nodes(forXPath: "//application").compactMap { ($0 as? XMLElement)?.attribute(forLocalName: "isSplitRequired", uri: android)?.stringValue }.contains("true")) == true { throw PatchError("Нужен самостоятельный universal APK, а не split APK.") }
         let fm = FileManager.default

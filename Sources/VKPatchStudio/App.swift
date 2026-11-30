@@ -9,7 +9,8 @@ import PatchCore
 }
 @MainActor final class Model: ObservableObject {
     @Published var input: URL?
-    @Published var selected = Set([Patch.music, .video, .feed, .clips, .banners])
+    @Published var profile = ApplicationProfile.vk
+    @Published var selected = ApplicationProfile.vk.recommended
     @Published var tools = Tools.discover()
     @Published var busy = false
     @Published var step = 0
@@ -113,12 +114,20 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack { VStack(alignment: .leading) { Text("VK Patch Studio").font(.largeTitle.bold()); Text("Локальный модификатор Android APK").foregroundStyle(.secondary) }; Spacer(); Button("Инструменты") { showTools.toggle() }.disabled(model.busy) }
             GroupBox("Исходное приложение") { HStack { Image(systemName: "shippingbox").font(.title2); Text(model.input?.lastPathComponent ?? "APK не выбран").lineLimit(1).truncationMode(.middle); Spacer(); Button("Выбрать APK…") { model.choose() }.disabled(model.busy) }.padding(8) }.frame(maxWidth: .infinity)
+            Picker("Профиль APK", selection: $model.profile) {
+                ForEach(ApplicationProfile.allCases) { profile in Text(profile.title).tag(profile) }
+            }.pickerStyle(.segmented).disabled(model.busy)
+                .onChange(of: model.profile) { profile in
+                    model.selected = profile.recommended
+                    model.report = nil
+                    model.output = nil
+                }
             GroupBox("Модификации и приватность (экспериментальные)") {
                 ScrollView { VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Patch.allCases) { patch in
+                    ForEach(model.profile.patches) { patch in
                         Toggle(isOn: Binding(get: { model.selected.contains(patch) }, set: { enabled in if enabled { model.selected.insert(patch) } else { model.selected.remove(patch) } })) { VStack(alignment: .leading, spacing: 2) { Text(patch.title); Text(patch.detail).font(.caption).foregroundStyle(.secondary) } }.toggleStyle(.checkbox)
                     }
-                    HStack { Button("Выбрать все") { model.selected = Set(Patch.allCases) }; Button("Снять все") { model.selected.removeAll() }; Spacer(); Text("Выбрано: \(model.selected.count) из \(Patch.allCases.count)").foregroundStyle(.secondary) }
+                    HStack { Button("Выбрать все") { model.selected = Set(model.profile.patches) }; Button("Снять все") { model.selected.removeAll() }; Spacer(); Text("Выбрано: \(model.selected.count) из \(model.profile.patches.count)").foregroundStyle(.secondary) }
                 }.padding(8) }.frame(maxHeight: model.busy ? 150 : 260).disabled(model.busy)
             }
             HStack { Button("Только анализ") { model.start(analysis: true) }; Button("Модифицировать APK…") { model.start(analysis: false) }.buttonStyle(.borderedProminent); Spacer(); if model.busy { ProgressView().controlSize(.small) } }.disabled(model.busy || model.input == nil || model.selected.isEmpty)

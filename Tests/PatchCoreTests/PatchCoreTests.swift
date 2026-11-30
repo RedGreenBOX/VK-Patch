@@ -610,11 +610,11 @@ extension PatchCoreTests {
 }
 
 extension PatchCoreTests {
-    func testWholeCatalogHas119DistinctRulesAcross23Categories() throws {
+    func testWholeCatalogHas147DistinctRulesAcross28Categories() throws {
         try RuleCatalog.validate()
-        XCTAssertEqual(RuleCatalog.entries.count, 119)
-        XCTAssertEqual(Set(RuleCatalog.entries.map(\.ruleID)).count, 119)
-        XCTAssertEqual(Set(RuleCatalog.entries.map(\.patch)).count, 23)
+        XCTAssertEqual(RuleCatalog.entries.count, 147)
+        XCTAssertEqual(Set(RuleCatalog.entries.map(\.ruleID)).count, 147)
+        XCTAssertEqual(Set(RuleCatalog.entries.map(\.patch)).count, 28)
         XCTAssertEqual(PrivacyProfile.byID.count, PrivacyProfile.rules.count)
     }
     func testCatalogRejectsCrossCategoryCollisionAndMissingCategory() {
@@ -724,5 +724,78 @@ extension PatchCoreTests {
         let result = try Pipeline.command("/bin/sh", ["-c", "printf 'first\\n'; sleep 0.3; printf 'last'"], log: log) { received += $0 }
         XCTAssertEqual(result, "first\nlast")
         XCTAssertEqual(received, result)
+    }
+}
+
+extension PatchCoreTests {
+    func testApplicationProfilesKeepVKAndVideoIndependent() {
+        XCTAssertEqual(ApplicationProfile.vk.patches.count, 23)
+        XCTAssertEqual(ApplicationProfile.video.patches.count, 11)
+        XCTAssertTrue(ApplicationProfile.video.patches.contains(.videoBannerRequests))
+        XCTAssertFalse(ApplicationProfile.vk.patches.contains(.videoBannerRequests))
+        XCTAssertFalse(ApplicationProfile.video.patches.contains(.reporterTelemetry))
+        XCTAssertEqual(ApplicationProfile.video.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 45)
+    }
+    func testVideoTrackerTargetsRequireExactInvocation() {
+        for rule in VKVideo57043Profile.rules {
+            guard case let .guardedNoReport(isStatic, markers) = rule.action else { continue }
+            let lines = ["    .locals 0"] + markers.map { "    invoke-virtual {p0}, " + $0 } + ["    return-void"]
+            var input = smali(rule.owner, rule.signature, body: lines.joined(separator: "\n"))
+            if isStatic { input = input.replacingOccurrences(of: ".method public ", with: ".method public static ") }
+            let (output, hits) = Engine.transformSmali(input, selected: [rule.patch], file: "x", structuralOnly: true)
+            XCTAssertEqual(hits.map(\.ruleID), [rule.id], rule.id)
+            XCTAssertFalse(output.contains("invoke-virtual"))
+            let wrong = input.replacingOccurrences(of: markers[0], with: "Lx/Other;->a()V")
+            XCTAssertEqual(Engine.transformSmali(wrong, selected: [rule.patch], file: "x").0, wrong)
+        }
+    }
+    func testVideoMyTrackerConfigChecksExactField() {
+        for rule in VKVideo57043Profile.rules where rule.patch == .videoMyTrackerConfig {
+            guard case let .vpnGetter(field, false) = rule.action else { XCTFail("unexpected action"); continue }
+            let body = "    .locals 1\n    iget-boolean v0, p0, \(rule.owner)->\(field):Z\n    return v0"
+            let input = smali(rule.owner, rule.signature, body: body)
+            let (output, hits) = Engine.transformSmali(input, selected: [.videoMyTrackerConfig], file: "x", structuralOnly: true)
+            XCTAssertEqual(hits.map(\.ruleID), [rule.id])
+            XCTAssertTrue(output.contains("const/4 v0, 0x0"))
+            let wrong = input.replacingOccurrences(of: "->\(field):Z", with: "->other:Z")
+            XCTAssertEqual(Engine.transformSmali(wrong, selected: [.videoMyTrackerConfig], file: "x").0, wrong)
+        }
+    }
+    func testVideoBannerClearsStateWithoutNetworkRequest() {
+        let rule = VKVideo57043Profile.rules.first { $0.patch == .videoBannerRequests }!
+        var lines = ["    .locals 1"]
+        for literal in ["request_id", "video_id", "device_id", "user_id"] { lines.append("    const-string v0, \"\(literal)\"") }
+        for call in VKVideo57043Profile.bannerCalls { lines.append("    invoke-virtual {p0}, " + call) }
+        lines.append("    return-void")
+        let input = smali(rule.owner, rule.signature, body: lines.joined(separator: "\n"))
+        let (output, hits) = Engine.transformSmali(input, selected: [.videoBannerRequests], file: "x")
+        XCTAssertEqual(hits.map(\.ruleID), [rule.id])
+        XCTAssertTrue(output.contains("invoke-virtual {p0}, \(rule.owner)->a()V"))
+        XCTAssertFalse(output.contains("Lnp/b;"))
+        let wrong = input.replacingOccurrences(of: "device_id", with: "other")
+        XCTAssertEqual(Engine.transformSmali(wrong, selected: [.videoBannerRequests], file: "x").0, wrong)
+    }
+    func testVideoMeasurementAlternateDelegateAndSportAds() {
+        for rule in NativeTelemetryProfile.rules where rule.patch == .measurementTelemetry {
+            guard case let .guardedNoReport(_, markers) = rule.action,
+                  let marker = VKVideo57043Profile.measurementAlternatives[markers[0]] else { XCTFail("missing marker"); continue }
+            let input = smali(rule.owner, rule.signature, body: "    .locals 0\n    invoke-virtual {p0}, \(marker)\n    return-void")
+            XCTAssertEqual(Engine.transformSmali(input, selected: [.measurementTelemetry], file: "x").1.map(\.ruleID), [rule.id])
+        }
+        let cls = "Lcom/vk/api/generated/video/dto/VideoVideoAdsSportSectionsDto;"
+        let input = smali(cls, "b()Ljava/util/List;", body: "    .locals 1\n    iget-object v0, p0, \(cls)->overlay:Ljava/util/List;\n    return-object v0")
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.videoSportAds], file: "x").1.count, 1)
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.video], file: "x").0, input)
+    }
+    func testVideoManifestSelectsCorrectProfile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manifest = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.vk.vkvideo\"><application/></manifest>"
+        try manifest.write(to: root.appendingPathComponent("AndroidManifest.xml"), atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try Engine.inspect(root: root, selected: [.music], analysisOnly: true))
+        let report = try Engine.inspect(root: root, selected: Set(Patch.allCases), analysisOnly: true, autoSelect: true)
+        XCTAssertEqual(report.package, ApplicationProfile.video.rawValue)
+        XCTAssertEqual(Set(report.selected), Set(ApplicationProfile.video.patches))
     }
 }

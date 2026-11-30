@@ -1,3 +1,8 @@
+# 0.17.0
+- Add independent VK Video application profile, 28 new guarded rules and 17 shared rules.
+- Block lower-banner ad requests while preserving original state cleanup; add sports overlay and MyTracker/VK event rules.
+- Profile-aware selection and manifest validation, six regression tests.
+
 # 0.16.0 — live execution status
 - Stream command output and scan counters; elapsed/last-message timers and exportable bounded log.
 - Report automatic cleanup in the activity log.

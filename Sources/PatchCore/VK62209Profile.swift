@@ -7,7 +7,8 @@ enum VK62209Profile {
         "Lcom/vk/api/generated/audio/dto/AudioAdsConfigDto;": (.music, ["sections", "typesAllowed"]),
         "Lcom/vk/api/generated/video/dto/VideoAdsDto;": (.video, ["midrollPercents", "sections"]),
         "Lcom/vk/api/generated/video/dto/VideoVideoAdsInstreamSectionsDto;": (.video, ["preroll", "midroll", "postroll"]),
-        "Lcom/vk/api/generated/video/dto/VideoVideoAdsBannersDto;": (.video, ["overlay"])
+        "Lcom/vk/api/generated/video/dto/VideoVideoAdsBannersDto;": (.video, ["overlay"]),
+        "Lcom/vk/api/generated/video/dto/VideoVideoAdsSportSectionsDto;": (.videoSportAds, ["overlay"])
     ]
     static func instructions(_ body: [String]) -> [String] {
         return body.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter {
