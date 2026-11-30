@@ -76,6 +76,9 @@ struct NativeJournalView: NSViewRepresentable {
         scroll.documentView = text
 
         let coordinator = context.coordinator
+        // The text system owns its layout chain from the storage downward.
+        // Keep the storage alive for the lifetime of the representable.
+        coordinator.storage = storage
         coordinator.text = text
         coordinator.scroll = scroll
         coordinator.onManualReview = onManualReview
@@ -101,6 +104,7 @@ struct NativeJournalView: NSViewRepresentable {
     }
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+        var storage: NSTextStorage?
         weak var text: NSTextView?
         weak var scroll: NSScrollView?
         var onManualReview: (() -> Void)?
@@ -137,6 +141,7 @@ struct NativeJournalView: NSViewRepresentable {
             liveScrollObserver = nil
             clearHighlight()
             text?.delegate = nil
+            storage = nil
         }
 
         func update(_ parent: NativeJournalView) {
@@ -170,7 +175,7 @@ struct NativeJournalView: NSViewRepresentable {
                 storage.endEditing()
                 if append {
                     // Insertion at EOF must not expand the user's selection.
-                    text.selectedRanges = selection
+                    if text.selectedRanges != selection { text.selectedRanges = selection }
                 } else {
                     text.setSelectedRange(NSRange(location: 0, length: 0))
                 }
@@ -241,7 +246,9 @@ struct NativeJournalView: NSViewRepresentable {
             // mutate the document, selection, text metrics or copy contents.
             clearHighlight()
             let length = min(range.length, 8192)
-            let tail = NSRange(location: NSMaxRange(range) - length, length: length)
+            guard let storage else { return }
+            let tail = (storage.string as NSString).rangeOfComposedCharacterSequences(for:
+                NSRange(location: NSMaxRange(range) - length, length: length))
             highlighted = tail
             text?.layoutManager?.addTemporaryAttribute(.backgroundColor,
                 value: NSColor.systemBlue.withAlphaComponent(0.15), forCharacterRange: tail)
