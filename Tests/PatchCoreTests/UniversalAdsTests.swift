@@ -61,6 +61,38 @@ final class UniversalAdsTests: XCTestCase {
         let sdk = fixture.replacingOccurrences(of:"Lexample/Main;",with:"Lio/appmetrica/analytics/Internal;")
         XCTAssertEqual(try UniversalAds.inspect(sdk,file:"Internal.smali",apply:true,categories:Set(UniversalModification.allCases)).output,sdk)
     }
+    func testSDKPrivacySettersKeepCallerRegistersAndUseCorrectBoolean() throws {
+        let fixture = """
+        .class public Lexample/Main;
+        .super Ljava/lang/Object;
+        .method public f()V
+            .locals 4
+            const/4 v1, 0x1
+            invoke-static {v1}, Lio/appmetrica/analytics/AppMetrica;->setLocationTracking(Z)V
+            invoke-virtual/range {v0 .. v1}, Lcom/appsflyer/AppsFlyerLib;->setDisableAdvertisingIdentifiers(Z)V
+            invoke-virtual {v0, v1}, Lcom/google/firebase/analytics/FirebaseAnalytics;->setAnalyticsCollectionEnabled(Z)V
+            invoke-static {v1}, Lexample/Other;->setLocationTracking(Z)V
+            invoke-static {v1}, Lio/appmetrica/analytics/AppMetrica;->setLocationTracking(Z)V
+            return-void
+        .end method
+        """
+        let preview = try UniversalAds.inspect(fixture,file:"Main.smali",apply:false,categories:Set(UniversalModification.allCases))
+        XCTAssertEqual(preview.patchable,4)
+        XCTAssertEqual(preview.available[.sdkLocation],2)
+        let result = try UniversalAds.inspect(fixture,file:"Main.smali",apply:true,categories:[.sdkLocation,.sdkIdentifiers])
+        XCTAssertEqual(result.patchable,3)
+        XCTAssertEqual(result.output.components(separatedBy: ".method private static vkpatch$privacy$").count-1,2)
+        XCTAssertTrue(result.output.contains("const/4 v1, 0x1"))
+        XCTAssertTrue(result.output.contains("invoke-static/range {v0 .. v1}, Lexample/Main;->vkpatch$privacy$"))
+        XCTAssertTrue(result.output.contains("const/4 v0, 0x0\n    invoke-static {v0}, Lio/appmetrica/analytics/AppMetrica;->setLocationTracking(Z)V"))
+        XCTAssertTrue(result.output.contains("const/4 v0, 0x1\n    invoke-virtual {p0, v0}, Lcom/appsflyer/AppsFlyerLib;->setDisableAdvertisingIdentifiers(Z)V"))
+        XCTAssertTrue(result.output.contains("FirebaseAnalytics;->setAnalyticsCollectionEnabled(Z)V"))
+        XCTAssertTrue(result.output.contains("Lexample/Other;->setLocationTracking(Z)V"))
+        XCTAssertEqual(try UniversalAds.inspect(result.verificationSource,file:"Main.smali",apply:false,categories:[.sdkLocation,.sdkIdentifiers]).patchable,0)
+        XCTAssertEqual(try UniversalAds.inspect(result.output,file:"Main.smali",apply:true,categories:[.sdkLocation,.sdkIdentifiers]).output,result.output)
+        let iface = fixture.replacingOccurrences(of:".class public ",with:".class public interface abstract ")
+        XCTAssertEqual(try UniversalAds.inspect(iface,file:"Main.smali",apply:true,categories:[.sdkLocation,.sdkIdentifiers]).output,iface)
+    }
     func testRejectsWrongOpcodeAndRegisterCountAndSDKInternals() throws {
         XCTAssertFalse(UniversalAds.validRegisters("v0", opcode: "invoke-virtual", expected: 2))
         XCTAssertFalse(UniversalAds.validRegisters("v0 .. p1", opcode: "invoke-virtual/range", expected: 2))

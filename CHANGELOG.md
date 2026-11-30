@@ -1,3 +1,9 @@
+# 0.67.0
+
+- Add 10 opt-in SDK boolean privacy setters and four additional selectable categories (location collection, collection/sending, identifiers, network operator data).
+- Redirect exact existing calls through private static helpers that pass documented opt-out values without clobbering caller registers. Preserve unselected calls and reject interface/helper collisions. Add structural regression tests.
+- Existing calls only; no new startup hooks or blanket changes to Android APIs. Runtime behavior and SDK coverage remain limited.
+
 # 0.66.0
 
 - Add MAX targeted DEX declaration inventory and post-signature verification of selected exact void stubs, access flags and preserved method/class declarations for known rule owners and named Tracer/OneLog components.

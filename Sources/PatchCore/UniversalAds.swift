@@ -87,6 +87,7 @@ enum UniversalAds {
         let review: Int
         let findings: [UniversalAdReport.Finding]
         let available: [UniversalModification:Int]
+        let verificationSource: String
     }
     static func inspect(_ source: String, file: String, apply: Bool, findingLimit: Int = 300,
                         categories: Set<UniversalModification> = [.banners]) throws -> Inspection {
@@ -98,6 +99,13 @@ enum UniversalAds {
         var lines = source.components(separatedBy: "\n")
         var owner: String?, inMethod = false
         var sdkInternal = false
+        var supportsHelpers = false
+        var helpers: [String:String] = [:]
+        // Never introduce a helper into a class that already uses the reserved prefix.
+        let hasHelperDeclaration = lines.contains { line in
+            let s = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            return s.hasPrefix(".method") && s.contains(UniversalModificationRules.helperPrefix)
+        }
         var methodEvidence = UniversalPrivacy.MethodEvidence()
         var names = Set<String>(), findings: [UniversalAdReport.Finding] = []
         var patchable = 0, review = 0
@@ -109,6 +117,8 @@ enum UniversalAds {
                       cls.hasPrefix("L"), cls.hasSuffix(";") else { throw invalid }
                 owner = String(cls)
                 sdkInternal = UniversalModificationRules.isSDKInternal(String(cls))
+                let flags = line.split(whereSeparator: \.isWhitespace)
+                supportsHelpers = !flags.contains("interface") && !flags.contains("annotation") && !hasHelperDeclaration
                 if let name = sdk(String(cls)) { names.insert(name) }
                 if privacy != nil { privacy?.record(UniversalPrivacy.classSignals(String(cls)), file:file,line:i+1,target:String(cls)) }
             }
@@ -148,10 +158,14 @@ enum UniversalAds {
             if let knownSDK { names.insert(knownSDK) }
             guard owner != nil, !sdkInternal else { continue }
             let rule = UniversalModificationRules.rule(target)
-            let recognized = rule.map { validRegisters(String(line[regs]), opcode: opcode, expected: $0.registers, baseOpcode: $0.opcode) } ?? false
+            let helper = rule.flatMap { UniversalModificationRules.helper(target, rule:$0) }
+            let recognized = rule.map {
+                validRegisters(String(line[regs]), opcode: opcode, expected: $0.registers, baseOpcode: $0.opcode) &&
+                ($0.forcedBoolean == nil || (supportsHelpers && helper != nil))
+            } ?? false
             if recognized, let rule { available[rule.category, default: 0] += 1 }
             let actionable = recognized && rule.map { categories.contains($0.category) } == true
-            let diagnostic = adNames.contains(method) ||
+            let diagnostic = rule != nil || adNames.contains(method) ||
                 (knownSDK != nil && ["load","show","display","request","initialize"].contains(method))
             guard recognized || diagnostic else { continue }
             if actionable {
@@ -160,7 +174,14 @@ enum UniversalAds {
                     let indent = lines[i].prefix(while: { $0 == " " || $0 == "\t" })
                     let end = lines[i].hasSuffix("\r") ? "\r" : ""
                     // Keep an instruction at branch and try boundaries.
-                    lines[i] = String(indent) + "nop # VKPatch: " + (rule?.category.rawValue ?? "call") + " disabled" + end
+                    if let helper, let owner, rule?.forcedBoolean != nil {
+                        helpers[helper.signature] = helper.body
+                        let replacementOpcode = opcode.hasSuffix("/range") ? "invoke-static/range" : "invoke-static"
+                        lines[i] = String(indent) + replacementOpcode + " {" + String(line[regs]) + "}, " +
+                            owner + "->" + helper.signature + " # VKPatch: SDK privacy setting" + end
+                    } else {
+                        lines[i] = String(indent) + "nop # VKPatch: " + (rule?.category.rawValue ?? "call") + " disabled" + end
+                    }
                 }
             } else if !recognized { review += 1 }
             if findings.count < findingLimit {
@@ -170,8 +191,12 @@ enum UniversalAds {
             }
         }
         guard let owner, !inMethod else { throw invalid }
-        return .init(owner: owner, output: apply ? lines.joined(separator: "\n") : source,
-                     sdkNames: names, patchable: patchable, review: review, findings: findings, available: available)
+        let rewritten = apply ? lines.joined(separator: "\n") : source
+        let generated = helpers.keys.sorted().compactMap { helpers[$0] }.joined(separator: "\n\n")
+        let output = generated.isEmpty ? rewritten : rewritten + "\n\n" + generated + "\n"
+        return .init(owner: owner, output: output,
+                     sdkNames: names, patchable: patchable, review: review, findings: findings, available: available,
+                     verificationSource: rewritten)
     }
 
     static func expected(apk: URL, archive: APKArchive) throws -> [String: Int] {
@@ -260,8 +285,13 @@ enum UniversalAds {
                 if apply && result.patchable > 0 {
                     guard plannedBytes <= 64 * 1024 * 1024 - size, patchable <= 10_000 else { throw invalid }
                     plannedBytes += size
-                    let verified = try inspect(result.output, file: relative, apply: false, findingLimit: 0, categories: categories)
-                    guard verified.owner == result.owner, verified.patchable == 0 else { throw invalid }
+                    // Verify the original method bodies after rewriting. Appended helpers
+                    // deliberately invoke the original API with the privacy value.
+                    let verified = try inspect(result.verificationSource, file: relative, apply: false, findingLimit: 0, categories: categories)
+                    guard verified.owner == result.owner, verified.patchable == 0,
+                          UniversalModification.allCases.filter({ !categories.contains($0) }).allSatisfy({
+                              verified.available[$0, default: 0] == result.available[$0, default: 0]
+                          }) else { throw invalid }
                     changes.append((file, source, result.output))
                 }
                 count += 1; scanned += 1

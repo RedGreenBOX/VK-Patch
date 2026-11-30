@@ -1,4 +1,4 @@
-# VK Patch Studio 0.66.0
+# VK Patch Studio 0.67.0
 
 Экспериментальный локальный модификатор Android APK ВКонтакте для macOS 13+ на SwiftUI / Swift Package Manager. Неофициальный проект.
 
@@ -362,3 +362,9 @@ Apktool получает приватную временную копию aapt2 
 ## MAX: проверка объявлений DEX (0.66.0)
 
 Добавлен автономный аудит `VKPatchAudit max-methods original.apk` и проверка итогового подписанного DEX при применении пресета MAX к самостоятельному APK. Сверяются объявления и флаги методов известных владельцев правил и компонентов Tracer/OneLog; для выбранных семи void-правил проверяется точное тело return-void (все семь только при выборе всех соответствующих категорий). Для частичных правил проверяется наличие объявлений, не смысл изменённых инструкций. Непредвиденное появление/исчезновение void-заглушки и потеря объявления останавливают публикацию. Проверка не доказывает сохранность семантики или работу Android. Общие Tracer/Logger и SamplingProfilerInitializer остаются без изменений; обнаружен отдельный SampleUploadWorker, но его протокол результата и очистки файлов требует исследования.
+
+## Штатные переключатели приватности SDK (0.67.0)
+
+Добавлено 10 точных boolean-сигнатур: AppMetrica location tracking и отправка статистики (включая прежнее имя метода), Firebase Analytics/Crashlytics, AppsFlyer Android ID/IMEI/OAID/рекламные ID и данные оператора. Выбор из 10 категорий отключения. Вместо подавления вызова используется приватный статический вспомогательный метод с тем же набором аргументов: он передаёт документированное значение отключения, не изменяя регистры вызывающего метода. Интерфейсы и классы с уже существующим зарезервированным именем helper исключены. Меняются только существующие точные вызовы; отсутствующие настройки не внедряются, порядок запуска SDK не меняется. Не изменяются системные Location/PackageManager/идентификаторы, VPN или авторизация. Полный запрет сбора и Android-совместимость не подтверждены.
+
+Справочники: https://appmetrica.yandex.com/docs/en/sdk/android/analytics/android-operations.html ; https://appmetrica.yandex.com/docs/en/sdk/android/analytics/migration-io-6-0-0 ; https://firebase.google.com/docs/reference/android/com/google/firebase/analytics/FirebaseAnalytics ; https://firebase.google.com/docs/reference/android/com/google/firebase/crashlytics/FirebaseCrashlytics ; https://dev.appsflyer.com/hc/docs/android-sdk-reference-appsflyerlib .
