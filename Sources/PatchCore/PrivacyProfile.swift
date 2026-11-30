@@ -20,6 +20,7 @@ enum PrivacyProfile {
         case videoEmptyAdResponse
         case videoEmptyAdTracking
         case gisReturn(Bool, [String], [String], String)
+        case gisCrashCollection
     }
     struct Rule {
         let patch: Patch
@@ -160,6 +161,9 @@ enum PrivacyProfile {
         let isStatic = modifiers.contains("static")
         var replacement: [String]
         switch rule.action {
+        case .gisCrashCollection:
+            guard !isStatic, let prefix = GIS282010641Profile.crashCollectionPrefix(registers: parsed.registers, instructions: instructions) else { return nil }
+            replacement = [parsed.registers] + parsed.metadata + prefix + parsed.code
         case let .gisReturn(expectedStatic, calls, literals, result):
             guard expectedStatic == isStatic,
                   let code = GIS282010641Profile.replacement(rule: rule, instructions: instructions,

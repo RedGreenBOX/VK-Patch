@@ -7,7 +7,7 @@ enum GIS282010641Profile {
     static let my = "Lru/dublgis/statistic/providers/MyTrackerProvider;"
     static let cs = "Lru/dublgis/statistic/providers/ClickstreamProvider;"
     static let options = "Lru/dublgis/qsdk/V4options;->contains(Landroid/content/Context;Ljava/lang/String;)Z"
-    static let rules: [PrivacyProfile.Rule] = baseRules + huaweiRules + additionalRules
+    static let rules: [PrivacyProfile.Rule] = baseRules + huaweiRules + additionalRules + crashRules
     private static let baseRules: [PrivacyProfile.Rule] = [
         .init(patch: .gisAppsFlyer, owner: apps, signature: "isDisabled(Landroid/content/Context;)Z",
               action: .gisReturn(true, [options], ["--gatest"], "true")),
@@ -96,6 +96,58 @@ enum GIS282010641Profile {
                 "Lru/dublgis/ai/agent/api/IAgent;->launch(Ljava/lang/String;Ljava/lang/String;)V"
               ], ["Failed to launch assistant"], "false"))
     ]
+
+    // The obfuscated Firebase core is specific to 282010641. Do not reuse
+    // VK's public Crashlytics rules, or disable shared obfuscated executors.
+    private static let crashRules: [PrivacyProfile.Rule] = [
+        .init(patch: .gisCrashlytics, owner: "Lf43;", signature: "d(Ljava/lang/Boolean;)V",
+              action: .gisCrashCollection),
+        .init(patch: .gisCrashlytics, owner: "Lf43;", signature: "e(Ljava/lang/String;Ljava/lang/String;)V",
+              action: .guardedNoReport(false, [
+                "Lq1f;-><init>(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;I)V",
+                "Lq53;->b(Ljava/lang/Runnable;)Lcom/google/android/gms/tasks/Task;"
+              ])),
+        .init(patch: .gisNativeCrashlytics, owner: "Lcom/google/firebase/crashlytics/ndk/b;", signature: "a()V",
+              action: .guardedNoReport(false, [
+                "Lcom/google/firebase/crashlytics/internal/persistence/FileStore;->b(Ljava/lang/String;)Ljava/io/File;",
+                "Lcom/google/firebase/crashlytics/ndk/JniNativeApi;->b(Landroid/content/res/AssetManager;Ljava/lang/String;)Z",
+                "Ls53;->d(JLjava/lang/String;Ljava/lang/String;)V",
+                "Ls53;->e(Ljava/lang/String;Lyx0;)V",
+                "Ls53;->h(Ljava/lang/String;Lay0;)V",
+                "Ls53;->f(Ljava/lang/String;Lzx0;)V"
+              ]))
+    ]
+
+    static func crashCollectionPrefix(registers: String, instructions: [String]) -> [String]? {
+        // Keep the original persistence and TaskCompletionSource transitions.
+        // Force only the supplied opt-in argument; never touch global Firebase.
+        let declaration = registers.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard [".registers 5", ".locals 3"].contains(declaration) else { return nil }
+        let calls = Set(instructions.compactMap { line -> String? in
+            guard line.hasPrefix("invoke-"), let range = line.range(of: "}, ") else { return nil }
+            return String(line[range.upperBound...])
+        })
+        let expected: Set<String> = [
+            "Ldd3;->h(Landroid/content/Context;)Ljava/lang/Boolean;",
+            "Ljava/lang/Boolean;->booleanValue()Z",
+            "Landroid/content/SharedPreferences$Editor;->putBoolean(Ljava/lang/String;Z)Landroid/content/SharedPreferences$Editor;",
+            "Landroid/content/SharedPreferences$Editor;->remove(Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;",
+            "Landroid/content/SharedPreferences$Editor;->apply()V",
+            "Ldd3;->i()Z",
+            "Lcom/google/android/gms/tasks/TaskCompletionSource;->trySetResult(Ljava/lang/Object;)Z"
+        ]
+        let assignment = "sget-object p1, Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;"
+        guard expected.isSubset(of: calls),
+              instructions.contains(where: {
+                  ($0.hasPrefix("const-string ") || $0.hasPrefix("const-string/jumbo ")) &&
+                  $0.hasSuffix(", \"firebase_crashlytics_collection_enabled\"")
+              }),
+              instructions.contains(where: { $0.hasPrefix("iget-object ") && $0.hasSuffix(", Lf43;->b:Ldd3;") }),
+              instructions.contains(where: { $0.hasPrefix("iput-object ") && $0.hasSuffix(", Ldd3;->h:Ljava/lang/Object;") }),
+              !instructions.contains(assignment),
+              instructions.contains("return-void") else { return nil }
+        return ["    " + assignment]
+    }
 
     static func replacement(rule: PrivacyProfile.Rule, instructions: [String], calls: [String],
                             literals: [String], result: String) -> [String]? {

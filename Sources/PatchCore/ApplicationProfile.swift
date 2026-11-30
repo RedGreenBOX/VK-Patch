@@ -8,7 +8,7 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
     case gis = "ru.dublgis.dgismobile"
     public var id: String { rawValue }
     public var title: String { switch self { case .vk: return "ВКонтакте"; case .video: return "VK Видео"; case .gis: return "2ГИС" } }
-    private static let gisOnly: Set<Patch> = [.gisAppsFlyer, .gisMyTracker, .gisClickstream, .gisAdvertisingID, .gisTracer, .gisAIAnalytics, .gisHuaweiAnalytics, .gisAnalyticsMaster, .gisAssistant]
+    private static let gisOnly: Set<Patch> = [.gisAppsFlyer, .gisMyTracker, .gisClickstream, .gisAdvertisingID, .gisTracer, .gisAIAnalytics, .gisHuaweiAnalytics, .gisAnalyticsMaster, .gisAssistant, .gisCrashlytics, .gisNativeCrashlytics]
 
     private static let videoOnly: Set<Patch> = [
         .videoSportAds, .videoBannerRequests, .videoMyTracker, .videoMyTrackerConfig, .videoVKTracker, .videoNetworkAds, .videoAdStats, .videoUsageStats

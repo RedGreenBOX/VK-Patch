@@ -4,8 +4,8 @@ import XCTest
 final class GISProfileTests: XCTestCase {
     func testProfilesRemainIndependent() throws {
         try RuleCatalog.validate()
-        XCTAssertEqual(ApplicationProfile.gis.patches.count, 10)
-        XCTAssertEqual(ApplicationProfile.gis.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 28)
+        XCTAssertEqual(ApplicationProfile.gis.patches.count, 12)
+        XCTAssertEqual(ApplicationProfile.gis.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 31)
         XCTAssertEqual(ApplicationProfile.vk.patches.count, 23)
         XCTAssertEqual(ApplicationProfile.video.patches.count, 14)
         XCTAssertEqual(Set(ApplicationProfile.vk.patches).intersection(ApplicationProfile.gis.patches), [.manifestPrivacy])

@@ -1,3 +1,8 @@
+# 0.37.0
+- Add exact 2GIS Crashlytics collection argument guard, custom-key suppression, optional NDK session suppression.
+- Preserve Firebase state transitions and common executors; add regression tests.
+- Document native advertising/Salute investigation and unresolved runtime coverage.
+
 # 0.36.0
 - Add exact guarded AnalyticsTracker disabled path for 2GIS.
 - Optional AgentBridge initialization/launch refusal using existing false-return paths.
