@@ -288,6 +288,7 @@ enum UniversalAds {
                 let result = try inspect(source, file: relative, apply: apply, findingLimit: max(0,300-findings.count), privacy: &privacy, categories: categories)
                 guard owners.insert(result.owner).inserted else { throw invalid }
                 forwarding.collect(source,owner:result.owner)
+                privacy?.jniIndex.collect(source,owner:result.owner,file:relative)
                 flowFiles.append((file,relative,size))
                 names.formUnion(result.sdkNames); findings += result.findings
                 patchable += result.patchable; review += result.review

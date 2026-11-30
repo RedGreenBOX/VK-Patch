@@ -472,6 +472,7 @@ enum UniversalPrivacy {
         var controlFlow: UniversalControlFlowAudit?
         var storageFlow: UniversalStorageAudit?
         var nativeELF: UniversalNativeAudit?
+        var jniIndex = UniversalJNIBridge.Index()
         mutating func record(_ signals: [Signal], file: String, line: Int, target: String) {
             for s in signals {
                 counts[s.category, default: [:]][s.kind, default: 0] += 1
@@ -561,6 +562,7 @@ enum UniversalPrivacy {
                 }
                 nativeScanned += 1
             }
+            elf.bridge = jniIndex.correlate(elf)
             nativeELF = elf
         }
         func report() -> UniversalPrivacyAudit {

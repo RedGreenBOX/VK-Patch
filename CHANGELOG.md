@@ -1,3 +1,9 @@
+# 0.77.0
+
+- Correlate original Smali native declarations with bounded ARM64 JNI export names (short and long mangled forms) and candidate registration tables (name/descriptor only).
+- Report ambiguity, competing implementations, missing coverage and bounded examples with declaration file/line and native VA. Preserve unknown registration owners; no automatic modifications.
+- Add regression fixtures for overloaded names and unknown-owner tables.
+
 # 0.76.2
 
 - Add an isolated, reproducible cold/warm SwiftPM benchmark with complete test execution, per-pass logs and JSON timings. Optional existing-cache measurement.

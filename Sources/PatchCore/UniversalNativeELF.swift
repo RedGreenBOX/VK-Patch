@@ -8,12 +8,18 @@ public struct UniversalNativeAudit: Codable, Sendable {
         public let relocationSlots: [UInt64]
         public let relocationCount: Int
     }
+    public struct ExportSymbol: Codable, Sendable {
+        public let name: String
+        public let functionVA: UInt64
+    }
     public struct Library: Codable, Sendable {
         public let path: String
         public let dynamicSymbols: Int
         public let importedFunctions: Int
         public let jniExports: Int
         public let jniExamples: [String]
+        public let exportSymbols: [ExportSymbol]?
+        public let exportSymbolsLimited: Bool?
         public let imports: [Import]
         public let xrefCandidates: Int
         public let xrefFeatures: [GISNativeAudit.Feature]?
@@ -25,6 +31,7 @@ public struct UniversalNativeAudit: Codable, Sendable {
     public var expectedARM64 = 0
     public var libraries: [Library] = []
     public var skipped: [String] = []
+    public var bridge: UniversalJNIBridgeAudit?
     public var lines: [String] {
         let parsed = libraries.filter { $0.error == nil }
         var result = ["ELF ARM64: разобрано \(parsed.count)/\(expectedARM64) библиотек, ошибок \(libraries.count-parsed.count), пропущено \(skipped.count).",
@@ -39,6 +46,7 @@ public struct UniversalNativeAudit: Codable, Sendable {
                 result.append("  " + feature.key + ": " + String(feature.references.count) + " кандидатов ADRP/ADD" + (feature.truncated ? " (лимит)" : ""))
             }
         }
+        result.append(contentsOf:bridge?.lines ?? [])
         for path in skipped.prefix(32) { result.append("  ELF пропущен: " + path) }
         return result
     }
@@ -53,6 +61,7 @@ enum UniversalNativeELF {
     static let maxXrefBytes = 32 * 1024 * 1024
     static let totalXrefBytes = 64 * 1024 * 1024
     static let maxLibraries = 256
+    static let maxExports = 4096
     private static let invalid = PatchError("ELF64: отсутствует или повреждена поддерживаемая таблица секций/dynsym/RELA.")
     static let functions: [String:PrivacyCategory] = [
         "AAudio_createStreamBuilder":.microphone, "AAudioStreamBuilder_setDirection":.microphone,
@@ -89,7 +98,7 @@ enum UniversalNativeELF {
     static func inspect(_ data: Data, path: String, xrefKeys: [String], scanXrefs: Bool) throws -> UniversalNativeAudit.Library {
         guard data.count >= 64, data.count <= maxBytes else { throw invalid }
         let loads = try GISNativeScanner.segments(data)
-        let parsed = try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> (Int,Int,Int,[String],[UniversalNativeAudit.Import],UniversalNativeJNI.RelativeIndex,Set<UInt64>) in
+        let parsed = try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> (Int,Int,Int,[String],[UniversalNativeAudit.Import],UniversalNativeJNI.RelativeIndex,Set<UInt64>,[UniversalNativeAudit.ExportSymbol]) in
             func u16(_ i: Int) -> UInt16 { UInt16(littleEndian:bytes.loadUnaligned(fromByteOffset:i,as:UInt16.self)) }
             func u32(_ i: Int) -> UInt32 { UInt32(littleEndian:bytes.loadUnaligned(fromByteOffset:i,as:UInt32.self)) }
             func u64(_ i: Int) -> UInt64 { UInt64(littleEndian:bytes.loadUnaligned(fromByteOffset:i,as:UInt64.self)) }
@@ -123,6 +132,7 @@ enum UniversalNativeELF {
                   bytes[strings.offset] == 0 else { throw invalid }
             var nameBudget = 32 * 1024 * 1024
             var jniTargets = Set<UInt64>()
+            var exportSymbols: [UniversalNativeAudit.ExportSymbol] = []
             var imports: [Int:Symbol] = [:], allImports = 0, jniCount = 0, jniExamples: [String] = []
             for i in 0..<n {
                 let at = symbols.offset+i*24
@@ -156,6 +166,7 @@ enum UniversalNativeELF {
                           loads.contains(where:{ $0.flags&1 != 0 && va >= $0.va && va-$0.va < UInt64($0.length) }) else { continue }
                     jniCount += 1
                     jniTargets.insert(va)
+                    if exportSymbols.count < maxExports { exportSymbols.append(.init(name:name,functionVA:va)) }
                     if jniExamples.count < 64 { jniExamples.append(name) }
                 }
             }
@@ -189,7 +200,7 @@ enum UniversalNativeELF {
                 UniversalNativeAudit.Import(name:item.name,category:item.category,symbolOffset:item.offset,
                     relocationSlots:slots[item.index] ?? [],relocationCount:counts[item.index] ?? 0)
             }
-            return (n,allImports,jniCount,jniExamples,result,relative,jniTargets)
+            return (n,allImports,jniCount,jniExamples,result,relative,jniTargets,exportSymbols)
         }
         var references = 0, scanned = false, truncated = false
         var xrefFeatures: [GISNativeAudit.Feature]?
@@ -203,12 +214,12 @@ enum UniversalNativeELF {
         }
         let links = UniversalNativeJNI.inspect(data,loads:loads,relative:parsed.5,exports:parsed.6,scanCode:scanXrefs && data.count <= maxXrefBytes)
         return .init(path:path,dynamicSymbols:parsed.0,importedFunctions:parsed.1,jniExports:parsed.2,
-            jniExamples:parsed.3,imports:parsed.4,xrefCandidates:references,xrefFeatures:xrefFeatures,xrefScanned:scanned,
+            jniExamples:parsed.3,exportSymbols:parsed.7,exportSymbolsLimited:parsed.2 > parsed.7.count,imports:parsed.4,xrefCandidates:references,xrefFeatures:xrefFeatures,xrefScanned:scanned,
             xrefTruncated:truncated,links:links,error:nil)
     }
 
     static func failure(_ path: String,_ error: Error) -> UniversalNativeAudit.Library {
-        .init(path:path,dynamicSymbols:0,importedFunctions:0,jniExports:0,jniExamples:[],imports:[],
+        .init(path:path,dynamicSymbols:0,importedFunctions:0,jniExports:0,jniExamples:[],exportSymbols:nil,exportSymbolsLimited:nil,imports:[],
               xrefCandidates:0,xrefFeatures:nil,xrefScanned:false,xrefTruncated:false,links:nil,error:error.localizedDescription)
     }
 }
