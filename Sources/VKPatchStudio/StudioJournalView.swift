@@ -37,22 +37,25 @@ struct StudioJournalView: View {
     var body: some View {
         let displayed = visible
         VStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) { filters; search; tools }
-                VStack(spacing: 6) {
-                    HStack(spacing: 6) { filters; tools }
-                    search
+            VStack(spacing: 6) {
+                HStack(spacing: 8) {
+                    filters.layoutPriority(1)
+                    Spacer(minLength: 0)
+                    tools
                 }
-            }.padding(7)
+                search
+            }.padding(8)
             Divider()
             HStack(spacing: 8) {
                 Text("\(displayed.count.formatted()) / \(lines.count.formatted()) строк").monospacedDigit()
                 Spacer(minLength: 0)
                 if filter != .all || !query.isEmpty {
-                    Button("Сбросить фильтр") { filter = .all; query = "" }.buttonStyle(.borderless)
+                    Button { filter = .all; query = "" } label: {
+                        Image(systemName: "xmark.circle")
+                    }.buttonStyle(.borderless).help("Сбросить фильтр").accessibilityLabel("Сбросить фильтр")
                 }
                 Circle().fill(following ? Color.green : Color.secondary.opacity(0.65)).frame(width: 6,height: 6)
-                Text(following ? "Прямой эфир" : "Ручной просмотр").lineLimit(1)
+                Text(following ? "Прямой эфир" : "Просмотр").lineLimit(1)
             }.font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 9).padding(.vertical, 6)
             Divider()
             ZStack {
@@ -67,14 +70,17 @@ struct StudioJournalView: View {
                         Text(lines.isEmpty ? "Выберите APK и начните обработку." : "Измените поиск или фильтр.").font(.caption)
                     }.foregroundStyle(.secondary).allowsHitTesting(false)
                 }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity).layoutPriority(10)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped().layoutPriority(10)
             Divider()
             HStack {
-                Text("Выделяйте строки мышью · ⌘C — копировать · ⌘A — выделить всё")
+                Text("⌘C — копировать · ⌘A — всё")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    .truncationMode(.tail)
+                    .help("Выделяйте строки мышью; ⌘C — копировать; ⌘A — выделить всё")
                 Spacer(minLength: 0)
                 if !following && !displayed.isEmpty {
-                    Button("К последней строке") { jumpToLatest() }.buttonStyle(.borderless).font(.caption)
+                    Button { jumpToLatest() } label: { Image(systemName: "arrow.down.to.line") }
+                        .buttonStyle(.borderless).help("К последней строке").accessibilityLabel("К последней строке")
                 }
             }.padding(.horizontal, 9).padding(.vertical, 5)
         }
@@ -95,7 +101,7 @@ struct StudioJournalView: View {
     private var filters: some View {
         Picker("Фильтр журнала", selection: $filter) {
             ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }.labelsHidden().pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
+        }.labelsHidden().pickerStyle(.segmented)
     }
 
     private var search: some View {

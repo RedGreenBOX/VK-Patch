@@ -1,0 +1,162 @@
+import Foundation
+#if os(macOS)
+import CoreGraphics
+import ImageIO
+#endif
+
+/// Resolves only manifest-selected resources, never arbitrary images from APK.
+enum APKIconLookup {
+    enum Value: Equatable {
+        case file(String), reference(UInt32), color(UInt32)
+    }
+    struct Variant: Equatable {
+        let density: Int
+        let value: Value
+    }
+    struct Source {
+        let url: URL
+        let archive: APKArchive
+    }
+    private struct Located {
+        let variant: Variant
+        let source: Int
+    }
+    static func manifestIDs(_ data: Data) throws -> [UInt32] {
+        var application: [UInt32] = [], activity: [UInt32] = []
+        _ = try APKInspector.parse(data) { node in
+            if node.name == "application" && node.depth == 1 {
+                application += ["icon","roundIcon"].compactMap { node.androidReferences[$0] }
+            } else if node.depth == 2 && ["activity","activity-alias"].contains(node.name) {
+                activity += ["icon","roundIcon"].compactMap { node.androidReferences[$0] }
+            }
+        }
+        return application.isEmpty ? Array(activity.prefix(8)) : application
+    }
+
+    static func icons(sources: [Source]) -> [Data] {
+        guard let base = sources.first, sources.count <= 65,
+              let manifest = try? APKInspector.readManifest(base.url),
+              let ids = try? manifestIDs(manifest), !ids.isEmpty else { return [] }
+        var table: [UInt32: [Located]] = [:]
+        var tableBytes: UInt64 = 0
+        for (index,source) in sources.enumerated() {
+            guard let size = source.archive.entries["resources.arsc"]?.size,
+                  size <= 32*1024*1024, size <= 128*1024*1024-tableBytes else { continue }
+            tableBytes += size
+            guard let bytes = try? APKInspector.readEntry(source.url, name: "resources.arsc", maxBytes: Int(size)),
+                  let values = try? GISResourceTable.iconValues(bytes) else { continue }
+            for (id,variants) in values {
+                table[id,default: []] += variants.map { Located(variant: $0, source: index) }
+            }
+        }
+        var reads = 0
+        func read(_ path: String, from preferred: Int) -> Data? {
+            guard reads < 64, path.hasPrefix("res/"),
+                  path.rangeOfCharacter(from: CharacterSet(charactersIn: "*?[]")) == nil else { return nil }
+            let order = [preferred] + sources.indices.filter { $0 != preferred }
+            for index in order {
+                let source = sources[index]
+                guard let size = source.archive.entries[path]?.size, (1...UInt64(4*1024*1024)).contains(size) else { continue }
+                reads += 1
+                if let data = try? APKInspector.readEntry(source.url, name: path, maxBytes: Int(size)),
+                   UInt64(data.count) == size { return data }
+                if reads >= 64 { break }
+            }
+            return nil
+        }
+        var work = 0
+        func resolve(_ id: UInt32, seen: Set<UInt32>) -> [Data] {
+            guard seen.count < 12, !seen.contains(id), work < 256 else { return [] }
+            var next = seen; next.insert(id)
+            var result: [Data] = []
+            let ordered = (table[id] ?? []).sorted { a,b in
+                a.variant.density == b.variant.density ? a.source < b.source : a.variant.density > b.variant.density
+            }
+            for location in ordered.prefix(16) {
+                let images = render(location.variant.value, source: location.source, seen: next)
+                for image in images where !result.contains(image) {
+                    result.append(image)
+                    if result.count >= 8 { return result }
+                }
+            }
+            return result
+        }
+        func render(_ value: Value, source: Int, seen: Set<UInt32>) -> [Data] {
+            guard work < 256 else { return [] }; work += 1
+            switch value {
+            case .reference(let id): return resolve(id, seen: seen)
+            case .color: return []
+            case .file(let path):
+                guard let bytes = read(path, from: source) else { return [] }
+                let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+                if ["png","webp","jpg","jpeg"].contains(ext) { return [bytes] }
+                guard ext == "xml", let layers = try? GISResourceTable.iconXML(bytes) else { return [] }
+                if let bitmap = layers["bitmap"] { return render(bitmap, source: source, seen: seen) }
+                guard let foreground = layers["foreground"], let background = layers["background"] else { return [] }
+                let fg = render(foreground, source: source, seen: seen)
+                guard !fg.isEmpty else { return [] }
+                func color(_ v: Value, visited: Set<UInt32>) -> UInt32? {
+                    switch v {
+                    case .color(let rgba): return rgba
+                    case .reference(let id):
+                        guard visited.count < 12, !visited.contains(id) else { return nil }
+                        var next = visited; next.insert(id)
+                        for variant in (table[id] ?? []).prefix(16) {
+                            if let found = color(variant.variant.value, visited: next) { return found }
+                        }
+                        return nil
+                    case .file: return nil
+                    }
+                }
+                let bg = render(background, source: source, seen: seen)
+                #if os(macOS)
+                if let front = fg.first, let rendered = composite(front: front, back: bg.first, color: color(background, visited: seen)) {
+                    return [rendered]
+                }
+                #endif
+                // A missing background or vector layer is not a complete icon.
+                return []
+            }
+        }
+        var result: [Data] = []
+        for id in ids {
+            for data in resolve(id, seen: []) where !result.contains(data) {
+                result.append(data)
+                if result.count == 8 { return result }
+            }
+        }
+        return result
+    }
+
+    #if os(macOS)
+    private static func composite(front: Data, back: Data?, color: UInt32?) -> Data? {
+        func image(_ data: Data) -> CGImage? {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                            kCGImageSourceThumbnailMaxPixelSize: 512]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }
+        guard let fg = image(front),
+              let context = CGContext(data: nil, width: 256, height: 256, bitsPerComponent: 8,
+                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let bounds = CGRect(x: 0,y: 0,width: 256,height: 256)
+        context.interpolationQuality = .high
+        // Adaptive icons use 108dp layers with a centered 72dp viewport.
+        let layer = CGRect(x: -64,y: -64,width: 384,height: 384)
+        if let back, let bg = image(back) { context.draw(bg, in: layer) }
+        else if let c = color {
+            context.setFillColor(red: CGFloat((c>>16)&255)/255, green: CGFloat((c>>8)&255)/255,
+                                 blue: CGFloat(c&255)/255, alpha: CGFloat((c>>24)&255)/255)
+            context.fill(bounds)
+        } else { return nil }
+        context.draw(fg, in: layer)
+        guard let rendered = context.makeImage() else { return nil }
+        let buffer = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(buffer as CFMutableData, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, rendered, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return buffer as Data
+    }
+    #endif
+}

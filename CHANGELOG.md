@@ -1,3 +1,10 @@
+# 0.67.2
+
+- Fix duplicated empty journal overlay, narrow toolbar layout, text wrapping and native document resizing.
+- Keep welcome and workspace mounted during reduced-motion-aware crossfades; animate recognition and result panels.
+- Resolve manifest icon references directly from resource tables, including aliases and split APKs, and compose supported adaptive raster layers on macOS. Preview universal APKs and reject stale preview results.
+- Retain aapt2/name-based fallback. VectorDrawable and complex XML rendering are not implemented.
+
 # 0.67.1
 
 - Add an explicit opt-in 2GIS Android launch smoke-test helper for an already installed APK; sample process and foreground state, classify target-attributed crash/ANR/linkage/resource errors without exporting raw logs or device identifiers.

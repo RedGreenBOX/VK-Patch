@@ -172,22 +172,22 @@ import PatchCore
                     return (try APKInspector.identify(url), nil)
                 }.value
                 identity = info
-                if let profile = info.profile {
-                    selected = profile.recommended
-                    status = "\(profile.title) распознано. Выберите модификации или запустите анализ."
-                    if isPackageSet {
-                        apkPresentation = packagePreview
-                        applicationIcon = packagePreview?.icons.lazy.compactMap { NSImage(data: $0) }.first
-                        return
-                    }
+                if isPackageSet {
+                    apkPresentation = packagePreview
+                    applicationIcon = packagePreview?.icons.lazy.compactMap { NSImage(data: $0) }.first
+                } else {
                     presentationTask = Task {
                         let preview = await Task.detached(priority: .utility) {
                             try? APKPresentation(input: url, identity: info, tools: settings)
                         }.value
-                        guard !Task.isCancelled else { return }
-                        apkPresentation = preview
-                        applicationIcon = preview?.icons.lazy.compactMap { NSImage(data: $0) }.first
+                        guard !Task.isCancelled, self.input == url else { return }
+                        self.apkPresentation = preview
+                        self.applicationIcon = preview?.icons.lazy.compactMap { NSImage(data: $0) }.first
                     }
+                }
+                if let profile = info.profile {
+                    selected = profile.recommended
+                    status = "\(profile.title) распознано. Выберите модификации или запустите анализ."
                 } else if !info.isSplit && !isPackageSet {
                     universalAdMode = true
                     status = "Универсальный режим: \(info.package). Сначала выполните анализ приватности."
@@ -326,7 +326,9 @@ struct ContentView: View {
     private var ready: Bool { !model.busy && !model.checkingTools && (model.universalAdMode ? model.canUseUniversalAds : model.profile != nil && !model.selected.isEmpty) }
     private var readyToModify: Bool { ready && (!model.universalAdMode || model.approvedAdSHA != nil) }
     private var hasInput: Bool { model.input != nil }
-    private var workspaceAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.26) }
+    private var workspaceAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.32) }
+    private var panelState: Int { model.universalAdMode && model.canUseUniversalAds ? 2 : model.profile != nil ? 1 : 0 }
+    private var summaryState: Bool { model.report != nil && !model.busy }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -335,13 +337,19 @@ struct ContentView: View {
             // The window, header and footer never change identity. After
             // selection the workspace stays mounted through every log event.
             ZStack {
-                if hasInput {
-                    workspace
-                        .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 8)))
-                } else {
-                    welcome
-                        .transition(reduceMotion ? .identity : .opacity)
-                }
+                // Persistent surfaces: do not insert an AppKit view mid-transition.
+                workspace
+                    .opacity(hasInput ? 1 : 0)
+                    .offset(y: !hasInput && !reduceMotion ? 12 : 0)
+                    .allowsHitTesting(hasInput)
+                    .accessibilityHidden(!hasInput)
+                    .zIndex(1)
+                welcome
+                    .opacity(hasInput ? 0 : 1)
+                    .offset(y: hasInput && !reduceMotion ? -8 : 0)
+                    .allowsHitTesting(!hasInput)
+                    .accessibilityHidden(hasInput)
+                    .zIndex(2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
@@ -391,10 +399,11 @@ struct ContentView: View {
                 HStack(alignment: .top, spacing: focusJournal ? 0 : 12) {
                     if !focusJournal {
                         ScrollView {
-                            if model.universalAdMode && model.canUseUniversalAds {
-                                universalPanel
-                            } else if model.profile != nil {
-                                presets
+                            ZStack(alignment: .top) {
+                            if panelState == 2 {
+                                universalPanel.transition(.opacity)
+                            } else if panelState == 1 {
+                                presets.transition(.opacity)
                             } else {
                                 VStack(alignment: .leading, spacing: 10) {
                                     Text("Модификации").font(.headline)
@@ -405,7 +414,10 @@ struct ContentView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(12).modifier(GlassPanel())
+                                .transition(.opacity)
                             }
+                            }
+                            .animation(workspaceAnimation, value: panelState)
                         }
                         .frame(width: min(310, max(240, geometry.size.width * 0.31)))
                         .accessibilityLabel("Модификации")
@@ -423,7 +435,7 @@ struct ContentView: View {
     private var workspaceSummary: some View {
         ZStack {
             if let report = model.report, !model.busy {
-                result(report)
+                result(report).transition(.opacity)
             } else {
                 HStack(spacing: 12) {
                     StudioGlyph(symbol: model.failed ? "exclamationmark.triangle.fill" : model.busy ? "gearshape.2" : "checkmark.shield",
@@ -440,9 +452,12 @@ struct ContentView: View {
                 }
                 .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .modifier(GlassPanel())
+                .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .animation(workspaceAnimation, value: summaryState)
     }
 
     private var contextBar: some View {
@@ -491,6 +506,7 @@ struct ContentView: View {
                 .frame(width: size, height: size)
                 .clipShape(RoundedRectangle(cornerRadius: size * 0.21))
                 .accessibilityHidden(true)
+                .transition(.opacity)
         } else {
             StudioGlyph(symbol: model.identity != nil && model.profile == nil && !model.canUseUniversalAds ? "exclamationmark.triangle.fill" : "doc.zipper",
                         color: model.identity != nil && model.profile == nil && !model.canUseUniversalAds ? .orange : StudioPalette.blue, size: size)
@@ -512,9 +528,10 @@ struct ContentView: View {
             } else {
                 HStack(spacing: 12) {
                     applicationGlyph(size: 40)
+                        .animation(workspaceAnimation, value: model.applicationIcon != nil)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(model.identity?.profile?.title ?? model.identity?.package ?? (model.busy ? "Распознавание…" : "Исходный файл"))
-                            .font(.headline)
+                            .font(.headline).lineLimit(1)
                         Text([model.identity?.versionName, model.identity?.versionCode.map { "сборка \($0)" },
                               model.input?.lastPathComponent].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -724,24 +741,11 @@ struct ContentView: View {
                     Text("Время").font(.caption2).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            ZStack {
-                // Keep the native log view mounted; the placeholder is only
-                // an overlay, not a second journal with reset scroll state.
-                StudioJournalView(lines: model.operationJournal.lines, active: model.busy && model.startedAt != nil && model.endedAt == nil, follow: $model.preferences.followJournal,
-                                  animate: model.preferences.animateJournal, showTimestamps: model.preferences.journalTimestamps)
-                if model.operationJournal.lines.isEmpty {
-                    VStack(spacing: 9) {
-                        Image(systemName: "text.alignleft").font(.system(size: 28, weight: .light))
-                            .foregroundStyle(StudioPalette.blue)
-                        Text("Журнал готов").font(.subheadline.weight(.semibold))
-                        Text("Здесь появятся этапы анализа и сборки APK.")
-                            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    }
-                    .padding(16).allowsHitTesting(false)
-                }
-            }
+            StudioJournalView(lines: model.operationJournal.lines, active: model.busy && model.startedAt != nil && model.endedAt == nil, follow: $model.preferences.followJournal,
+                              animate: model.preferences.animateJournal, showTimestamps: model.preferences.journalTimestamps)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
+            .clipShape(RoundedRectangle(cornerRadius: 9))
             .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.secondary.opacity(0.14)))
             .layoutPriority(10)
         }.padding(10).frame(maxHeight: .infinity).modifier(GlassPanel())

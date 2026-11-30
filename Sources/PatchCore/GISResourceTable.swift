@@ -248,3 +248,123 @@ enum GISResourceTable {
         }
     }
 }
+
+
+// General read-only icon lookup. Unlike the SDK audit, this supports dense,
+// sparse and offset16 tables and does not require the 2GIS resource namespace.
+extension GISResourceTable {
+    static func iconValues(_ data: Data) throws -> [UInt32: [APKIconLookup.Variant]] {
+        guard data.count >= 12, data.count <= maxBytes else { throw invalid }
+        let r = Reader(bytes: data)
+        let root = try r.chunk(0, limit: data.count)
+        guard root.kind == 2, root.header >= 12, root.end == data.count else { throw invalid }
+        let top = try r.children(root)
+        guard let global = top.first(where: { $0.kind == 1 }) else { throw invalid }
+        let strings = try r.pool(global)
+        var result: [UInt32: [APKIconLookup.Variant]] = [:]
+        var budget = 500_000
+        for pkg in top where pkg.kind == 0x200 {
+            guard pkg.header >= 284 else { throw invalid }
+            let packageID = r.w(pkg.start+8)
+            let typeOffset = pkg.header >= 288 ? r.w(pkg.start+284) : 0
+            guard (1...255).contains(packageID), typeOffset <= 254 else { throw invalid }
+            for c in try r.children(pkg) where c.kind == 0x201 {
+                guard c.header >= 24 else { throw invalid }
+                let q = c.start, kind = Int(data[q+8]) + typeOffset, flags = Int(data[q+9])
+                let count = r.w(q+12), start = r.w(q+16), config = r.w(q+20)
+                guard (1...255).contains(kind), count <= 65_536,
+                      config >= 4, config <= c.header-20, flags & ~3 == 0,
+                      flags != 3 else { throw invalid }
+                let stride = flags & 2 != 0 ? 2 : 4
+                guard start >= c.header+stride*count, start <= c.end-q,
+                      count <= budget else { throw invalid }
+                budget -= count
+                let density = config >= 16 ? r.h(q+34) : 0
+                let base = q+start
+                for i in 0..<count {
+                    let pos = q+c.header+i*stride
+                    let index: Int, offset: Int
+                    if flags & 1 != 0 {
+                        index = r.h(pos); offset = r.h(pos+2)*4
+                    } else if flags & 2 != 0 {
+                        let value = r.h(pos)
+                        if value == 0xffff { continue }
+                        index = i; offset = value*4
+                    } else {
+                        let value = r.w(pos)
+                        if value == 0xffffffff { continue }
+                        index = i; offset = value
+                    }
+                    guard offset % 4 == 0, offset <= c.end-base-8 else { throw invalid }
+                    let e = base+offset, size = r.h(e), entryFlags = r.h(e+2)
+                    // Complex bags and compact entries are not file icons.
+                    // Unsupported compact encoding falls back to aapt2.
+                    if entryFlags & 9 != 0 { continue }
+                    guard size == 8, e <= c.end-16, r.h(e+8) == 8, data[e+10] == 0 else { throw invalid }
+                    let valueType = data[e+11], payload = r.w(e+12)
+                    let value: APKIconLookup.Value
+                    switch valueType {
+                    case 1,7:
+                        guard payload != 0 else { continue }
+                        value = .reference(UInt32(payload))
+                    case 3:
+                        guard payload < strings.count else { throw invalid }
+                        let path = strings[payload]
+                        guard path.hasPrefix("res/") else { continue }
+                        value = .file(path)
+                    case 0x1c...0x1f:
+                        value = .color(UInt32(payload))
+                    default: continue
+                    }
+                    let id = UInt32(packageID << 24 | kind << 16 | index)
+                    let variant = APKIconLookup.Variant(density: density, value: value)
+                    if !(result[id] ?? []).contains(variant) {
+                        result[id,default: []].append(variant)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    /// Extract drawable references from binary adaptive-icon/bitmap wrappers.
+    /// No vector/path execution or arbitrary XML expansion.
+    static func iconXML(_ data: Data) throws -> [String: APKIconLookup.Value] {
+        guard data.count >= 8, data.count <= 512*1024 else { throw invalid }
+        let r = Reader(bytes: data)
+        let root = try r.chunk(0, limit: data.count)
+        guard root.kind == 3, root.header == 8, root.end == data.count else { throw invalid }
+        let chunks = try r.children(root)
+        guard let pool = chunks.first(where: { $0.kind == 1 }) else { throw invalid }
+        let strings = try r.pool(pool)
+        var depth = 0, rootName = "", result: [String: APKIconLookup.Value] = [:]
+        for c in chunks {
+            if c.kind == 0x103 { depth -= 1; guard depth >= 0 else { throw invalid }; continue }
+            guard c.kind == 0x102 else { continue }
+            let e = c.start+c.header
+            guard c.header == 16, e <= c.end-20 else { throw invalid }
+            let nodeIndex = r.w(e+4)
+            guard nodeIndex < strings.count else { throw invalid }
+            let node = strings[nodeIndex]
+            if depth == 0 { rootName = node }
+            let start = r.h(e+8), stride = r.h(e+10), count = r.h(e+12)
+            guard start >= 20, stride >= 20, start <= c.end-e, count <= (c.end-e-start)/stride else { throw invalid }
+            if (rootName == "adaptive-icon" && depth == 1 && ["foreground","background"].contains(node)) ||
+                (rootName == "bitmap" && depth == 0) {
+                for i in 0..<count {
+                    let a = e+start+i*stride, name = r.w(a+4)
+                    guard name < strings.count, r.h(a+12) == 8 else { throw invalid }
+                    guard strings[name] == (rootName == "bitmap" ? "src" : "drawable") else { continue }
+                    let type = data[a+15], payload = UInt32(r.w(a+16))
+                    let key = rootName == "bitmap" ? "bitmap" : node
+                    if type == 1 || type == 7 { result[key] = .reference(payload) }
+                    else if (0x1c...0x1f).contains(type) { result[key] = .color(payload) }
+                }
+            }
+            depth += 1
+            guard depth <= 64 else { throw invalid }
+        }
+        guard depth == 0 else { throw invalid }
+        return result
+    }
+}

@@ -23,6 +23,30 @@ private final class JournalTextView: NSTextView {
 
 private final class JournalScrollView: NSScrollView {
     var onManualReview: (() -> Void)?
+    private var sizing = false
+    private var lastWidth: CGFloat = -1
+    override func layout() {
+        super.layout()
+        if abs(contentSize.width - lastWidth) > 0.5 { updateDocumentSize() }
+    }
+
+    func updateDocumentSize() {
+        guard !sizing, let text = documentView as? NSTextView,
+              let container = text.textContainer, let manager = text.layoutManager else { return }
+        sizing = true
+        defer { sizing = false }
+        let width = max(1, contentSize.width)
+        lastWidth = width
+        if abs(text.frame.width - width) > 0.5 {
+            text.setFrameSize(NSSize(width: width, height: text.frame.height))
+        }
+        manager.ensureLayout(for: container)
+        let height = max(contentSize.height, ceil(manager.usedRect(for: container).maxY + 2 * text.textContainerInset.height + 2))
+        if abs(text.frame.height - height) > 0.5 {
+            text.setFrameSize(NSSize(width: width, height: height))
+        }
+    }
+
     override func scrollWheel(with event: NSEvent) {
         if event.scrollingDeltaY != 0 || event.scrollingDeltaX != 0 { onManualReview?() }
         super.scrollWheel(with: event)
@@ -173,6 +197,7 @@ struct NativeJournalView: NSViewRepresentable {
                 if append { storage.append(additions) }
                 else { storage.setAttributedString(additions) }
                 storage.endEditing()
+                (scroll as? JournalScrollView)?.updateDocumentSize()
                 if append {
                     // Insertion at EOF must not expand the user's selection.
                     if text.selectedRanges != selection { text.selectedRanges = selection }
@@ -208,9 +233,11 @@ struct NativeJournalView: NSViewRepresentable {
             let font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
             let strong = NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)
             let paragraph = NSMutableParagraphStyle()
-            paragraph.lineSpacing = 2
-            paragraph.paragraphSpacing = 3
-            paragraph.lineBreakMode = .byWordWrapping
+            paragraph.minimumLineHeight = ceil(max(font.ascender - font.descender + font.leading,
+                                                     strong.ascender - strong.descender + strong.leading))
+            paragraph.lineSpacing = 3
+            paragraph.paragraphSpacing = 4
+            paragraph.lineBreakMode = .byCharWrapping
             let color: NSColor
             let prefix: String
             switch line.level {

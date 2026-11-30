@@ -32,6 +32,14 @@ final class GISResourceTableTests: XCTestCase {
         return Data(chunk(2,12,w(1)+globals+chunk(0x200,288,package+types+keys+table)))
     }
 
+    func testIconLookupResolvesObfuscatedPathsAndAliases() throws {
+        let table = try GISResourceTable.iconValues(fixture())
+        XCTAssertEqual(table[0x7f010000]?.first?.value, .reference(0x7f010001))
+        XCTAssertEqual(table[0x7f010001]?.first?.value, .file("res/a.xml"))
+        XCTAssertEqual(table[0x7f010002]?.first?.value, .file("res/b.xml"))
+        XCTAssertThrowsError(try GISResourceTable.iconValues(Data(fixture().dropLast())))
+    }
+
     func testTableRootsAndRegisteredFiles() throws {
         let data = fixture()
         let report = try GISResourceTable.inspect(data, files: ["res/a.xml":10,"res/b.xml":20,"res/orphan":4])

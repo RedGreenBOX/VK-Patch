@@ -10,7 +10,11 @@ public struct APKPresentation: Sendable {
         try APKPackageSet.withExtracted(input) { package in
             let identity = package.presentationIdentity
             let preview = try? APKPresentation(input: package.base.url, identity: identity, tools: tools)
-            return (identity, preview.map { APKPresentation(packagedIcons: $0.icons) })
+            let sources = ([package.base] + package.configurations).map {
+                APKIconLookup.Source(url: $0.url, archive: $0.inventory)
+            }
+            let native = APKIconLookup.icons(sources: sources)
+            return (identity, APKPresentation(packagedIcons: Array((native + (preview?.icons ?? [])).prefix(8))))
         }
     }
 
@@ -37,6 +41,11 @@ public struct APKPresentation: Sendable {
         let rasterExtensions: Set<String> = ["png", "webp", "jpg", "jpeg"]
         func isRaster(_ path: String) -> Bool {
             rasterExtensions.contains(URL(fileURLWithPath: path).pathExtension.lowercased())
+        }
+        let native = APKIconLookup.icons(sources: [.init(url: input, archive: archive)])
+        if !native.isEmpty {
+            icons = native
+            return
         }
         var candidates: [String] = []
         if let aapt2 = Self.aapt2(tools), let workspace = try? Workspace() {
@@ -104,7 +113,7 @@ public struct APKPresentation: Sendable {
         let lines = manifest.split(whereSeparator: \.isNewline).map {
             $0.trimmingCharacters(in: .whitespaces)
         }
-        guard let application = lines.firstIndex(where: { $0.hasPrefix("E: application ") }) else { return [] }
+        guard let application = lines.firstIndex(where: { $0 == "E: application" || $0.hasPrefix("E: application ") || $0.hasPrefix("E: application(") }) else { return [] }
         let attributes = lines.dropFirst(application + 1).prefix { $0.hasPrefix("A:") }
         return ["icon", "roundIcon"].compactMap { name in
             guard let line = attributes.first(where: { $0.contains("/apk/res/android:" + name + "(") }),

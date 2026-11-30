@@ -72,6 +72,7 @@ public enum APKInspector {
         let attributeCount: Int
         let androidStrings: [String: String]
         var androidIntegers: [String: UInt32] = [:]
+        var androidReferences: [String: UInt32] = [:]
     }
 
     static func parse(_ data: Data, visit: ((ManifestNode) throws -> Void)? = nil) throws -> APKIdentity {
@@ -158,6 +159,7 @@ public enum APKInspector {
                         var seen = Set<String>()
                         var androidStrings: [String: String] = [:]
                         var androidIntegers: [String: UInt32] = [:]
+                        var androidReferences: [String: UInt32] = [:]
                         for i in 0..<count {
                             let a = ext + attrStart + i*attrSize
                             let nsIndex = u32(a), key = try string(u32(a+4)), raw = u32(a+8)
@@ -178,6 +180,9 @@ public enum APKInspector {
                             if visit != nil && ns == android && (type == 0x10 || type == 0x11) {
                                 androidIntegers[key] = UInt32(value)
                             }
+                            if visit != nil && ns == android && (type == 1 || type == 7) && value != 0 {
+                                androidReferences[key] = UInt32(value)
+                            }
                             if isRoot && ns.isEmpty && key == "package" { package = text }
                             if isRoot && ns.isEmpty && key == "split" {
                                 guard let text, !text.isEmpty else { throw invalid }
@@ -196,7 +201,7 @@ public enum APKInspector {
                         if let visit {
                             try visit(ManifestNode(name: name, depth: stack.count, offset: pos, size: size,
                                 namespaceIndex: u32(ext), nameIndex: u32(ext+4), attributeCount: count,
-                                androidStrings: androidStrings, androidIntegers: androidIntegers))
+                                androidStrings: androidStrings, androidIntegers: androidIntegers, androidReferences: androidReferences))
                         }
                     }
                     guard stack.count < 256 else { throw invalid }
