@@ -20,6 +20,7 @@ public struct GISNativeAudit: Codable, Sendable {
     public let features: [Feature]
     public let signatures: [GISNativeSignatureMatch]?
     public let relocationSignatures: [GISNativeRelocationMatch]?
+    public let proposal: GISNativeProposal?
     public var uniqueRelocations: Int { (relocationSignatures ?? []).filter(\.unique).count }
     public var uniqueSignatures: Int { (signatures ?? []).filter(\.unique).count }
     public let sdkCandidates: [String]
@@ -40,6 +41,9 @@ public struct GISNativeAudit: Codable, Sendable {
             }
             if let relocationSignatures {
                 result.append("Маскированные сигнатуры: \(uniqueRelocations)/\(relocationSignatures.count) однозначных · \(relocationSignatures.filter { $0.offsets.count > 1 || $0.searchLimited }.count) неоднозначных или ограниченных")
+            }
+            if let proposal {
+                result.append("План-кандидат: \(proposal.resolved)/\(proposal.expected) инструкций · \(proposal.completeGroups)/\(proposal.groups.count) полных групп · Только диагностика")
             }
             result += features.map { "  \($0.key): \($0.anchors.count) строк, \($0.references.count) кандидатов" + ($0.truncated ? " (лимит)" : "") }
         }
@@ -242,14 +246,15 @@ enum GISNativeScanner {
             let features = try scan(data)
             let signatures = try GISNativeSignatures.scan(data)
             let relocationSignatures = try GISNativeRelocation.scan(data)
+            let proposal = try GISNativeProposalBuilder.build(data, sha: digest, matches: relocationSignatures)
             return GISNativeAudit(sha256: digest, knownLibrary: exact && matched == expected,
                                   matchedInstructions: matched, expectedInstructions: expected,
-                                  features: features, signatures: signatures, relocationSignatures: relocationSignatures, sdkCandidates: candidates,
+                                  features: features, signatures: signatures, relocationSignatures: relocationSignatures, proposal: proposal, sdkCandidates: candidates,
                                   sdkInventoryTruncated: truncated, error: nil)
         } catch {
             return GISNativeAudit(sha256: sha, knownLibrary: false,
                                   matchedInstructions: 0, expectedInstructions: expected,
-                                  features: [], signatures: nil, relocationSignatures: nil, sdkCandidates: candidates, sdkInventoryTruncated: truncated,
+                                  features: [], signatures: nil, relocationSignatures: nil, proposal: nil, sdkCandidates: candidates, sdkInventoryTruncated: truncated,
                                   error: error.localizedDescription)
         }
     }

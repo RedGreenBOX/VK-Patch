@@ -1,3 +1,9 @@
+# 0.47.0
+
+- Disambiguate three identical native Boolean constructors by their exact configuration-key references and validated instruction prefix.
+- Export a digest-bound diagnostic candidate plan, with group completeness, collision detection and recalculated unconditional branch displacements.
+- Add synthetic key-reference and proposal tests; the exact-library write path is unchanged.
+
 # 0.46.0
 
 - Add bounded masked ARM64 signatures and destination context validation for ten TBZ/TBNZ sites; report candidates and ambiguity in JSON/UI.

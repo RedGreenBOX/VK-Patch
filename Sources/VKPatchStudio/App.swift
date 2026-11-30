@@ -661,6 +661,23 @@ struct ContentView: View {
                                                 }
                                             }
                                         }
+                                        if let proposal = audit.proposal {
+                                            DisclosureGroup("План-кандидат: \(proposal.resolved)/\(proposal.expected) · \(proposal.completeGroups)/\(proposal.groups.count) групп") {
+                                                Text("Только диагностика. Запись неизвестной библиотеки запрещена.").font(.caption2)
+                                                ForEach(proposal.groups) { group in
+                                                    DisclosureGroup("\(group.title) · \(group.changes.count)/\(group.expected)") {
+                                                        ForEach(group.changes) { change in
+                                                            Text("0x" + String(change.offset, radix: 16) + ": " + String(change.oldWord, radix: 16) + " → " + String(change.newWord, radix: 16))
+                                                                .font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                                                        }
+                                                        ForEach(group.unresolved, id: \.self) { offset in
+                                                            Text("Не подтверждено: 0x" + String(offset, radix: 16))
+                                                                .font(.caption2).foregroundStyle(Color.orange)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                         ForEach(audit.features) { feature in
                                             DisclosureGroup {
                                                 ForEach(feature.anchors, id: \.self) { offset in

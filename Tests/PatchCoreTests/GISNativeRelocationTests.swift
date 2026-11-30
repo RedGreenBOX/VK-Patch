@@ -47,11 +47,48 @@ final class GISNativeRelocationTests: XCTestCase {
         XCTAssertTrue(GISNativeRelocation.locate(data, ranges: [narrow], patterns: [p])[0].offsets.isEmpty)
     }
 
+    func testConstructorKeysDisambiguateWithNonIdentityMapping() throws {
+        let p = try XCTUnwrap(GISNativeSignatures.patterns.first { $0.offset == 0x0dcec5f0 })
+        let music = try XCTUnwrap(GISNativeSignatures.patterns.first { $0.offset == 0x0dced21c })
+        var data = Data(repeating: 0, count: 512)
+        let code = GISNativeScanner.Segment(flags: 5, offset: 0, va: 0x4000, length: 256)
+        let rodata = GISNativeScanner.Segment(flags: 4, offset: 256, va: 0x2000, length: 256)
+        func put(_ w: UInt32, _ at: Int) {
+            data.replaceSubrange(at..<(at+4), with: GISNativePlan.bytes(w))
+        }
+        func site(_ start: Int, _ add: UInt32, _ pattern: GISNativeSignatures.Pattern) {
+            data.replaceSubrange(start..<(start+36), with: pattern.bytes)
+            let prefix: [UInt32] = [0xd0ffffe1, add, 0xf9401688, 0xf81f83a8, 0x94000001, 0x52800049, 0xa9007e7f]
+            for (i,w) in prefix.enumerated() { put(w, start - 28 + i*4) }
+        }
+        site(64, 0x91004021, p)
+        site(144, 0x9100c021, music)
+        for (pos, text) in [(272, "SALUTE_ENABLED"), (304, "ZVUK_ENABLED")] {
+            let key = Data(text.utf8) + Data([0])
+            data.replaceSubrange(pos..<(pos+key.count), with: key)
+        }
+        func scan() -> [GISNativeRelocationMatch] {
+            GISNativeRelocation.locate(data, ranges: [code], patterns: [p, music], loads: [code, rodata])
+        }
+        XCTAssertEqual(scan().map(\.offsets), [[80], [160]])
+        data[272] = 0
+        XCTAssertEqual(scan().map(\.offsets), [[], [160]])
+        put(0x9100c021, 40) // redirect first site to ZVUK_ENABLED
+        XCTAssertEqual(scan().map(\.offsets), [[], [80,160]])
+        XCTAssertFalse(scan()[1].unique)
+    }
+
     func testDirectCallRelocationAndFixedCenter() throws {
         let p = try XCTUnwrap(GISNativeSignatures.patterns.first { $0.offset == 0x0dcec5f0 })
         var data = Data(repeating: 0, count: 256)
         data.replaceSubrange(64..<100, with: p.bytes)
         data.replaceSubrange(84..<88, with: GISNativePlan.bytes(0x94000001))
+        let prefix: [UInt32] = [0x90000001, 0x91030021, 0xf9401688, 0xf81f83a8, 0x94000001, 0x52800049, 0xa9007e7f]
+        for (i, w) in prefix.enumerated() {
+            data.replaceSubrange((36+i*4)..<(40+i*4), with: GISNativePlan.bytes(w))
+        }
+        let key = Data("SALUTE_ENABLED".utf8) + Data([0])
+        data.replaceSubrange(192..<(192+key.count), with: key)
         let range = GISNativeScanner.Segment(flags: 5, offset: 0, va: 0, length: data.count)
         XCTAssertEqual(GISNativeRelocation.locate(data, ranges: [range], patterns: [p])[0].offsets, [80])
         data[80] ^= 1
