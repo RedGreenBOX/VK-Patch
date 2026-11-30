@@ -1,3 +1,9 @@
+# 0.60.1
+
+- Retain the resource-reference build regression fix integrated in main.
+- Add separate opt-in body compaction instead of physical group deletion for the exact audited 2GIS APK. Only ordinary void methods in eligible isolated groups, preserve all declarations, metadata and register allocation. Cap at 512 methods.
+- Decode declared DEX methods via class_data_item; verify method identity/access flags and exact return-void stubs before and after signing. No actual APK size or Android runtime verified.
+
 # 0.60.0
 
 - Add separately opted-in guarded suppression of one OneLog UploadService JobScheduler enqueue in MAX 6936; preserve lock/exception handling and other jobs, queue and service lifecycle.

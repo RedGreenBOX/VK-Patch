@@ -105,9 +105,9 @@ public enum Pipeline {
         }
         return text
     }
-    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         if input.pathExtension.lowercased() == "apks" {
-            guard !arm64Only, nativeOptions.isEmpty, dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning, !musicGroupPruning, !universalAds, approvedAdSHA == nil else {
+            guard !arm64Only, nativeOptions.isEmpty, dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning, !musicGroupPruning, !musicCompactOnly, !universalAds, approvedAdSHA == nil else {
                 throw PatchError("Оптимизация ARM64 и нативные патчи доступны для самостоятельного APK.")
             }
             return try runPackageSet(input: input, output: output, selected: requested, tools: tools,
@@ -115,13 +115,13 @@ public enum Pipeline {
         }
         return try runAPK(input: input, output: output, selected: requested, tools: tools,
             autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers,
-            arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, universalAds: universalAds, approvedAdSHA: approvedAdSHA, progress: progress)
+            arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, universalAds: universalAds, approvedAdSHA: approvedAdSHA, progress: progress)
     }
 
     private static func runAPK(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools,
                                autoSelect: Bool, compatibleOnly: Bool, scanWorkers: Int?, arm64Only: Bool = false,
                                nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil,
-                               musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, allowSplitBase: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+                               musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, allowSplitBase: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         let inventory = try APKArchive.read(input, requireCaseInsensitivePaths: false)
@@ -135,7 +135,7 @@ public enum Pipeline {
         let adSHA: String?
         if universalAds {
             guard !identity.isSplit, requested.isEmpty, !autoSelect, !arm64Only, nativeOptions.isEmpty,
-                  dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning, !musicGroupPruning else {
+                  dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning, !musicGroupPruning, !musicCompactOnly else {
                 throw PatchError("Универсальный режим используется отдельно от пресетов и только для самостоятельного APK.")
             }
             let digest = try GISNativePlan.digestFile(input)
@@ -145,6 +145,7 @@ public enum Pipeline {
             guard profile != nil, approvedAdSHA == nil else { throw PatchError("Неподдерживаемое приложение: \(identity.package). Используйте универсальный режим.") }
             adSHA = nil
         }
+        if musicCompactOnly && !musicGroupPruning { throw PatchError("2ГИС: сокращение кода требует групповой изоляции SDK.") }
         if musicGroupPruning && !musicPruning {
             throw PatchError("2ГИС: групповое удаление требует пробного удаления SDK.")
         }
@@ -345,7 +346,7 @@ public enum Pipeline {
         var pruneSource: GISMusicPruning.Snapshot?
         var pruneBinary: GISMusicBinaryAudit?
         if musicPruning {
-            pruneSource = try GISMusicPruning.snapshot(apk: input, archive: inventory)
+            pruneSource = try GISMusicPruning.snapshot(apk: input, archive: inventory, collectMethods: musicCompactOnly)
             pruneBinary = GISMusicBinaryScanner.scan(root: decoded, archive: inventory) { done, total in
                 activity("Звук: проверка нативных файлов и ресурсов \(done)/\(total)")
             }
@@ -391,11 +392,15 @@ public enum Pipeline {
             let extraRoots = musicGroupPruning ? try GISMusicGroupPruning.additionalRoots(apk: input, archive: inventory,
                 candidates: Set(original.classes.filter(GISMusicGroupPruning.allowed))) : []
             let result = try GISMusicPruning.apply(root: decoded, original: original, binary: binary,
-                grouped: musicGroupPruning, extraRoots: extraRoots) { count in
+                grouped: musicGroupPruning, extraRoots: extraRoots, compactOnly: musicCompactOnly) { count in
                 activity("Звук: повторно проверено \(count)/\(original.classes.count) классов")
             }
             report.gisMusicPruning = result
-            activity("Звук: удалено \(result.removed.count)/\(result.considered) классов, сохранено \(result.retained.count); групп \(result.groups?.count ?? 0).")
+            if let compact = result.compaction {
+                activity("Звук: сокращено \(compact.methods.count) методов в \(compact.changedClasses) классах; сохранены все объявления. Экономия Smali: \(compact.smaliBytesSaved) байт.")
+            } else {
+                activity("Звук: удалено \(result.removed.count)/\(result.considered) классов, сохранено \(result.retained.count); групп \(result.groups?.count ?? 0).")
+            }
         }
         let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
         let rawCommand = tools.bundledJavaCheck() != nil ? "--raw-build" : "b"
@@ -404,8 +409,11 @@ public enum Pipeline {
         activity("Проверка сохранности файлов и DEX после пересборки…")
         try inventory.verifyRebuilt(APKArchive.read(unsigned, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let result = report.gisMusicPruning, let original = pruneSource {
-            let rebuilt = try GISMusicPruning.snapshot(apk: unsigned, archive: APKArchive.read(unsigned, requireCaseInsensitivePaths: false))
+            let rebuilt = try GISMusicPruning.snapshot(apk: unsigned, archive: APKArchive.read(unsigned, requireCaseInsensitivePaths: false), collectMethods: musicCompactOnly)
             try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed), grouped: result.groups != nil)
+            if let compact = result.compaction {
+                try GISMusicCompaction.verify(original: original.methods, actual: rebuilt.methods, changed: compact.methods, groups: result.groups ?? [])
+            }
             if result.groups != nil {
                 let resourceTable = GISResourceTable.audit(apk: unsigned, archive: inventory)
                 report.gisResourceAudit = resourceTable
@@ -441,8 +449,11 @@ public enum Pipeline {
         _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
         try inventory.verifyRebuilt(APKArchive.read(signed, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let result = report.gisMusicPruning, let original = pruneSource {
-            let rebuilt = try GISMusicPruning.snapshot(apk: signed, archive: APKArchive.read(signed, requireCaseInsensitivePaths: false))
+            let rebuilt = try GISMusicPruning.snapshot(apk: signed, archive: APKArchive.read(signed, requireCaseInsensitivePaths: false), collectMethods: musicCompactOnly)
             try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed), grouped: result.groups != nil)
+            if let compact = result.compaction {
+                try GISMusicCompaction.verify(original: original.methods, actual: rebuilt.methods, changed: compact.methods, groups: result.groups ?? [])
+            }
             activity("2ГИС: подтверждён точный набор оставшихся классов и отсутствие удалённых типов в DEX.")
         }
         let signedManifest = try APKInspector.readManifest(signed)

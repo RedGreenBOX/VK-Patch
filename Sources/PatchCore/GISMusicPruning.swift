@@ -6,6 +6,7 @@ public struct GISMusicPruningResult: Codable, Sendable {
     public let retained: [String]
     public let smaliBytesRemoved: UInt64
     public let groups: [[String]]?
+    public let compaction: GISMusicCompactionResult?
 }
 
 enum GISMusicPruning {
@@ -19,9 +20,10 @@ enum GISMusicPruning {
     struct Snapshot {
         var classes = Set<String>()
         var types = Set<String>()
+        var methods: [String: GISMusicCompaction.Method] = [:]
     }
 
-    static func snapshot(apk: URL, archive: APKArchive) throws -> Snapshot {
+    static func snapshot(apk: URL, archive: APKArchive, collectMethods: Bool = false) throws -> Snapshot {
         var result = Snapshot()
         let names = archive.dex.sorted()
         guard !names.isEmpty, names.count <= 32 else { throw invalid }
@@ -29,11 +31,15 @@ enum GISMusicPruning {
             let data = try APKInspector.readEntry(apk, name: name, maxBytes: GISMusicDEX.maxDexBytes)
             guard UInt64(data.count) == archive.entries[name]?.size else { throw invalid }
             var duplicate = false
+            let visitor: ((String, GISMusicCompaction.Method) throws -> Void)? = collectMethods ? { key, method in
+                guard result.methods.updateValue(method, forKey: key) == nil,
+                      result.methods.count <= 100_000 else { throw invalid }
+            } : nil
             _ = try GISMusicDEX.inspect(data, name: name, visitClass: {
                 if !result.classes.insert($0).inserted { duplicate = true }
             }, visitType: {
                 result.types.insert(String($0.drop(while: { $0 == "[" })))
-            })
+            }, visitMethod: visitor)
             guard !duplicate, result.classes.count <= 200_000 else { throw invalid }
         }
         return result
@@ -86,8 +92,9 @@ enum GISMusicPruning {
     }
 
     static func apply(root: URL, original: Snapshot, binary: GISMusicBinaryAudit,
-                      grouped: Bool = false, extraRoots: Set<String> = [],
+                      grouped: Bool = false, extraRoots: Set<String> = [], compactOnly: Bool = false,
                       progress: (Int) -> Void) throws -> GISMusicPruningResult {
+        guard !compactOnly || (grouped && !original.methods.isEmpty) else { throw invalid }
         guard binary.error == nil, binary.nativeScanned == binary.nativeExpected,
               binary.resourceScanned == binary.resourceExpected,
               binary.nativeEvidence.allSatisfy({ $0.jniSymbols.isEmpty }),
@@ -158,6 +165,25 @@ enum GISMusicPruning {
             groups = nil
             removed = candidates.subtracting(state.protected).sorted()
         }
+        if compactOnly {
+            var changed: [String] = [], classes = 0, bytes: UInt64 = 0
+            // Prepare each replacement in the private workspace. A failure
+            // prevents publication; no class is deleted in this mode.
+            for owner in removed {
+                guard let file = groupFiles[owner] else { throw invalid }
+                let source = try String(contentsOf: file, encoding: .utf8)
+                let (updated, methods) = try GISMusicCompaction.transform(source, owner: owner, methods: original.methods,
+                    budget: GISMusicCompaction.maxMethods - changed.count)
+                if !methods.isEmpty {
+                    guard updated.utf8.count < source.utf8.count else { throw invalid }
+                    try updated.write(to: file, atomically: true, encoding: .utf8)
+                    changed += methods; classes += 1
+                    bytes += UInt64(source.utf8.count - updated.utf8.count)
+                }
+            }
+            return .init(considered: scope.count, removed: [], retained: scope.sorted(), smaliBytesRemoved: 0,
+                groups: groups, compaction: .init(methods: changed, changedClasses: classes, smaliBytesSaved: bytes))
+        }
         var removedBytes: UInt64 = 0
         // All preflight scans complete before the first deletion. Workspace is
         // private and discarded on error; nothing is published before DEX verification.
@@ -173,6 +199,6 @@ enum GISMusicPruning {
             removedBytes += UInt64(size)
         }
         return .init(considered: scope.count, removed: removed,
-                     retained: scope.subtracting(removed).sorted(), smaliBytesRemoved: removedBytes, groups: groups)
+                     retained: scope.subtracting(removed).sorted(), smaliBytesRemoved: removedBytes, groups: groups, compaction: nil)
     }
 }

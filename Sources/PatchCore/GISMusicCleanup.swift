@@ -129,7 +129,8 @@ enum GISMusicDEX {
     // Class definitions, inheritance/interface links and member ID tables.
     // IDs are not runtime calls, and may refer to other DEX files.
     static func inspect(_ data: Data, name: String, visitClass: ((String) -> Void)? = nil,
-                        visitType: ((String) -> Void)? = nil) throws -> GISMusicInventory.Dex {
+                        visitType: ((String) -> Void)? = nil,
+                        visitMethod: ((String, GISMusicCompaction.Method) throws -> Void)? = nil) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
             func u32(_ i: Int) -> Int { Int(UInt32(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt32.self))) }
@@ -217,6 +218,66 @@ enum GISMusicDEX {
             let members = GISMusicInventory.MemberReferences(sdkTypeIDs: types.indices.filter(isSDKType).count,
                 sdkMethodIDs: sdkMethods, sdkFieldIDs: sdkFields, externalMethodSignatures: externalMethods,
                 externalFieldSignatures: externalFields)
+            // The optional declaration pass decodes class_data_item, not the
+            // reference table. Only used for exact-APK compaction verification.
+            func leb(_ pos: inout Int) throws -> Int {
+                var value = 0
+                for shift in stride(from: 0, through: 28, by: 7) {
+                    guard pos < data.count else { throw invalid }
+                    let n = Int(b[pos]); pos += 1
+                    guard shift != 28 || n <= 15 else { throw invalid }
+                    value |= (n & 127) << shift
+                    if n & 128 == 0 { return value }
+                }
+                throw invalid
+            }
+            func memberName(_ index: Int) throws -> String {
+                guard index < stringCount else { throw invalid }
+                var pos = u32(stringOffset+4*index)
+                guard pos >= 112, pos < data.count else { throw invalid }
+                _ = try leb(&pos)
+                let start = pos, limit = min(data.count,pos+4096)
+                while pos < limit && b[pos] != 0 { pos += 1 }
+                guard pos < limit, pos > start else { throw invalid }
+                return String(decoding: b[start..<pos], as: UTF8.self)
+            }
+            func declaredMethods(_ owner: Int, at start: Int,
+                                 visit: (String, GISMusicCompaction.Method) throws -> Void) throws {
+                if start == 0 { return }
+                guard start >= 112, start < data.count else { throw invalid }
+                var p = start
+                let sf = try leb(&p), inf = try leb(&p), dm = try leb(&p), vm = try leb(&p)
+                guard sf + inf <= fieldCount, dm + vm <= methodCount else { throw invalid }
+                for _ in 0..<(sf+inf) { _ = try leb(&p); _ = try leb(&p) }
+                var seen = Set<Int>()
+                for count in [dm,vm] {
+                    var index = 0
+                    for _ in 0..<count {
+                        index += try leb(&p)
+                        let flags = try leb(&p), code = try leb(&p)
+                        guard index < methodCount, seen.insert(index).inserted else { throw invalid }
+                        let m = methodOffset+8*index
+                        guard u16(m) == owner else { throw invalid }
+                        let proto = protoOffset+12*u16(m+2)
+                        let params = u32(proto+8)
+                        var signature = try memberName(u32(m+4)) + "("
+                        if params != 0 {
+                            let n = u32(params)
+                            guard n <= 255 else { throw invalid }
+                            for j in 0..<n { signature += types[u16(params+4+j*2)] }
+                        }
+                        signature += ")" + types[u32(proto+4)]
+                        var units = 0, stub = false
+                        if code != 0 {
+                            guard code >= 112, code % 4 == 0, code <= data.count-16 else { throw invalid }
+                            units = u32(code+12)
+                            guard units > 0, units <= (data.count-code-16)/2 else { throw invalid }
+                            stub = units == 1 && u16(code+6) == 0 && u16(code+16) == 0x000e
+                        } else { guard flags & 0x500 != 0 else { throw invalid } }
+                        try visit(types[owner] + "->" + signature, .init(flags: flags, codeUnits: units, returnVoidOnly: stub))
+                    }
+                }
+            }
             var sdk = 0, integration = 0, edges = 0, owners = 0
             var seen = Set<Int>(), examples: [String] = []
             for i in 0..<classCount {
@@ -225,6 +286,9 @@ enum GISMusicDEX {
                 guard index < types.count, seen.insert(index).inserted else { throw invalid }
                 let owner = types[index]
                 visitClass?(owner)
+                if let visitMethod, GISMusicGroupPruning.allowed(owner) {
+                    try declaredMethods(index, at: u32(p+24), visit: visitMethod)
+                }
                 guard owner.hasPrefix("L"), owner.hasSuffix(";") else { throw invalid }
                 let isSDK = owner.hasPrefix(sdkPrefix)
                 if isSDK { sdk += 1 }
