@@ -3,7 +3,9 @@
 
 Git checkout changes mtimes even when content is identical. Restore timestamps
 only for byte-identical tracked compiler inputs from a successful cached build.
-Never reuse the build graph after source-list or package-manifest changes.
+Only additive Swift sources inside existing targets can retain intermediates.
+CI always replans the build graph; removed/renamed files or package changes
+still require a cold build.
 """
 import argparse
 import hashlib
@@ -81,9 +83,15 @@ def restore(root, key):
         current = inputs(root)
         if record["schema"] != SCHEMA or record["toolchain"] != key:
             raise ValueError("compiler/SDK mismatch")
-        if set(previous) != set(current):
-            raise ValueError("compiler input list changed")
-        for name in current:
+        removed = set(previous) - set(current)
+        added = set(current) - set(previous)
+        def existing_target(name):
+            parts = Path(name).parts
+            return len(parts) >= 3 and parts[0] in ("Sources", "Tests") and any(
+                Path(old).parts[:2] == parts[:2] for old in previous)
+        if removed or any(not name.endswith(".swift") or not existing_target(name) for name in added):
+            raise ValueError("incompatible compiler input list changed")
+        for name in set(previous) & set(current):
             old = previous[name]
             stamp = old["mtime_ns"]
             if not isinstance(stamp, int) or stamp <= 0 or stamp > time.time_ns():
@@ -95,6 +103,8 @@ def restore(root, key):
         return
     identical = 0
     for name, now in current.items():
+        if name not in previous:
+            continue
         old = previous[name]
         path = root / name
         if now["sha256"] == old["sha256"]:
@@ -104,7 +114,7 @@ def restore(root, key):
             # Force changed bytes to be noticed even on a timestamp collision.
             os.utime(path, ns=(path.stat().st_atime_ns, max(time.time_ns(), old["mtime_ns"] + 1)))
     print(f"SwiftPM cache: {identical}/{len(current)} byte-identical inputs; "
-          f"{len(current)-identical} changed. Build and tests still run.")
+          f"{len(current)-identical} changed/new ({len(added)} added). Build and tests still run.")
 
 
 def snapshot(root, key):

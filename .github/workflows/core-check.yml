@@ -43,7 +43,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p diagnostics
-          time swift test 2>&1 | tee diagnostics/swift-test.log
+          time swift test --disable-build-manifest-caching 2>&1 | tee diagnostics/swift-test.log
           swift run --skip-build VKPatchAudit catalog > diagnostics/catalog.json
       - name: Record successful compiler inputs
         run: python3 scripts/ci_swift_cache.py snapshot --key "${{ steps.swift-key.outputs.id }}"

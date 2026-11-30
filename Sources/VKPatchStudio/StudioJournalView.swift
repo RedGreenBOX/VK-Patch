@@ -51,7 +51,7 @@ struct StudioJournalView: View {
                 Spacer(minLength: 0)
                 if filter != .all || !query.isEmpty {
                     Button { filter = .all; query = "" } label: {
-                        Image(systemName: "xmark.circle")
+                        Image(systemName: "xmark.circle").studioIconHitArea()
                     }.buttonStyle(.borderless).help("Сбросить фильтр").accessibilityLabel("Сбросить фильтр")
                 }
                 Circle().fill(following ? Color.green : Color.secondary.opacity(0.65)).frame(width: 6,height: 6)
@@ -79,7 +79,7 @@ struct StudioJournalView: View {
                     .help("Выделяйте строки мышью; ⌘C — копировать; ⌘A — выделить всё")
                 Spacer(minLength: 0)
                 if !following && !displayed.isEmpty {
-                    Button { jumpToLatest() } label: { Image(systemName: "arrow.down.to.line") }
+                    Button { jumpToLatest() } label: { Image(systemName: "arrow.down.to.line").studioIconHitArea() }
                         .buttonStyle(.borderless).help("К последней строке").accessibilityLabel("К последней строке")
                 }
             }.padding(.horizontal, 9).padding(.vertical, 5)
@@ -109,7 +109,7 @@ struct StudioJournalView: View {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Поиск по журналу", text: $query).textFieldStyle(.plain)
             if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").studioIconHitArea() }.buttonStyle(.plain)
                     .accessibilityLabel("Очистить поиск")
             }
         }.padding(5).background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
@@ -123,7 +123,7 @@ struct StudioJournalView: View {
                 Button("Обычный (12)") { storedFontSize = 12 }
                 Button("Крупный (14)") { storedFontSize = 14 }
                 Button("Очень крупный (16)") { storedFontSize = 16 }
-            } label: { Image(systemName: "textformat.size") }
+            } label: { Image(systemName: "textformat.size").studioIconHitArea() }
                 .menuStyle(.borderlessButton).fixedSize().help("Размер шрифта журнала")
             Button {
                 if following { paused = true }
@@ -131,6 +131,7 @@ struct StudioJournalView: View {
             } label: {
                 Image(systemName: following ? "pause.circle" : "arrow.down.to.line")
                     .foregroundStyle(following ? Color.accentColor : Color.secondary)
+                    .studioIconHitArea()
             }.buttonStyle(.borderless)
                 .help(following ? "Остановить автопрокрутку" : "К последней строке")
                 .accessibilityLabel(following ? "Остановить автопрокрутку" : "К последней строке")

@@ -13,10 +13,10 @@ class CacheTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        (self.root / "Sources").mkdir()
+        (self.root / "Sources/Core").mkdir(parents=True)
         (self.root / "Package.swift").write_text("manifest")
-        self.a = self.root / "Sources/a.swift"
-        self.b = self.root / "Sources/b.swift"
+        self.a = self.root / "Sources/Core/a.swift"
+        self.b = self.root / "Sources/Core/b.swift"
         self.a.write_text("unchanged")
         self.b.write_text("before")
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
@@ -41,9 +41,27 @@ class CacheTests(unittest.TestCase):
         cache.restore(self.root, self.key)
         self.assertFalse((self.root / ".build").exists())
 
-    def test_new_source_discards_cache(self):
-        (self.root / "Sources/c.swift").write_text("new")
-        subprocess.run(["git", "add", "Sources/c.swift"], cwd=self.root, check=True)
+    def test_new_source_in_existing_target_retains_cache(self):
+        old = self.a.stat().st_mtime_ns
+        added = self.a.parent / "c.swift"
+        added.write_text("new")
+        new_time = added.stat().st_mtime_ns
+        subprocess.run(["git", "add", str(added)], cwd=self.root, check=True)
+        cache.restore(self.root, self.key)
+        self.assertTrue((self.root / ".build").exists())
+        self.assertEqual(self.a.stat().st_mtime_ns, old)
+        self.assertEqual(added.stat().st_mtime_ns, new_time)
+
+    def test_removed_source_discards_cache(self):
+        subprocess.run(["git", "rm", "-f", str(self.b)], cwd=self.root, check=True)
+        cache.restore(self.root, self.key)
+        self.assertFalse((self.root / ".build").exists())
+
+    def test_new_target_discards_cache(self):
+        new = self.root / "Sources/Other"
+        new.mkdir()
+        (new / "c.swift").write_text("new")
+        subprocess.run(["git", "add", str(new)], cwd=self.root, check=True)
         cache.restore(self.root, self.key)
         self.assertFalse((self.root / ".build").exists())
 

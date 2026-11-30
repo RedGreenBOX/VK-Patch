@@ -121,7 +121,8 @@ struct StudioSettingsView: View {
                         StudioGlyph(symbol: item.symbol, color: item.tint, size: 25)
                         Text(item.title).font(.subheadline.weight(section == item ? .semibold : .regular))
                         Spacer(minLength: 0)
-                    }.padding(8)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
                         .background(section == item ? StudioPalette.blue.opacity(0.13) : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 9))
                         .contentShape(Rectangle())
@@ -155,7 +156,7 @@ struct StudioSettingsView: View {
                 Text(title).font(.subheadline.weight(.medium))
                 Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity, alignment: .leading)
-        }.toggleStyle(.switch)
+        }.toggleStyle(StudioRowToggleStyle(switchAppearance: true))
     }
 
     private var general: some View {
@@ -327,7 +328,7 @@ struct StudioSettingsView: View {
                     set: { enabled in
                         model.preferences.customTools = enabled ? Tools.discover() : nil
                         model.resetToolChecks()
-                    })).toggleStyle(.switch)
+                    })).toggleStyle(StudioRowToggleStyle(switchAppearance: true))
                 Text("Автоматический режим заново определяет расположение встроенного комплекта при каждом запуске. Ручной режим предназначен для опытных пользователей.")
                     .font(.caption).foregroundStyle(.secondary)
                 if model.preferences.customTools != nil {

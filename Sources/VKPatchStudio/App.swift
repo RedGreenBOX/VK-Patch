@@ -477,17 +477,18 @@ struct ContentView: View {
             Button { showAndroid = true } label: {
                 Image(systemName: "iphone.and.arrow.forward")
                     .font(.system(size: 13, weight: .medium))
+                    .studioIconHitArea()
             }
             .buttonStyle(.borderless)
             .help("Проверка установленного 2ГИС на Android")
             .accessibilityLabel("Диагностика Android")
             .disabled(model.busy || model.checkingTools)
             if #available(macOS 14.0, *) {
-                SettingsLink { Image(systemName: "gearshape").font(.system(size: 15, weight: .medium)) }
+                SettingsLink { Image(systemName: "gearshape").font(.system(size: 15, weight: .medium)).studioIconHitArea() }
                     .buttonStyle(.borderless)
                     .help("Настройки").accessibilityLabel("Настройки")
             } else {
-                Button { showTools = true } label: { Image(systemName: "gearshape").font(.system(size: 15, weight: .medium)) }
+                Button { showTools = true } label: { Image(systemName: "gearshape").font(.system(size: 15, weight: .medium)).studioIconHitArea() }
                     .buttonStyle(.borderless)
                     .help("Настройки").accessibilityLabel("Настройки")
             }
@@ -586,9 +587,12 @@ struct ContentView: View {
                                 if enabled { model.universalCategories.insert(item.category) }
                                 else { model.universalCategories.remove(item.category) }
                             })) {
-                                Text(item.category.title + " · " + String(item.available)).font(.caption)
-                            }.disabled(item.available == 0 || model.busy || model.report?.analysisOnly != true)
-                            Text(item.category.detail).font(.caption2).foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.category.title + " · " + String(item.available)).font(.caption)
+                                    Text(item.category.detail).font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }.toggleStyle(StudioRowToggleStyle())
+                                .disabled(item.available == 0 || model.busy || model.report?.analysisOnly != true)
                         }
                     }
                     let selectedCount = categories.filter { model.universalCategories.contains($0.category) }.reduce(0) { $0 + $1.available }
@@ -639,54 +643,54 @@ struct ContentView: View {
             if model.gisCanUseARM64 {
                 Divider()
                 Toggle("Только ARM64", isOn: $model.gisARM64Only)
-                    .toggleStyle(.switch).font(.caption)
+                    .toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption)
                     .disabled(model.busy || model.checkingTools)
                 Text("Экспериментально: исключить ARM32. Только для 64-битных устройств. Исходный APK сохранится.")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if model.gisARM64Only && model.gisDynamicSHA != nil {
                     Toggle("Динамические нативные патчи (экспериментально)", isOn: $model.gisDynamicNative)
-                        .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                        .toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption).disabled(model.busy || model.checkingTools)
                     Text("Требуются 22/22 уникальных сигнатур и повторная проверка исходного SHA-256. Возможны сбои на Android.")
                         .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
                 }
                 if model.gisARM64Only && (model.apkPresentation?.hasSupportedNativeLibrary == true || model.gisDynamicNative) {
                     Divider()
                     Text("Нативные патчи · экспериментально").font(.caption.weight(.semibold))
-                    Toggle("Отключить рекламные и FMCG-истории", isOn: $model.gisAdStories).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
-                    Toggle("Отключить доступность Салюта и его интеграцию", isOn: $model.gisSaluteFlag).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
-                    Toggle("Отключить баннеры, саморекламу и e-commerce рекламу", isOn: $model.gisBrandedBanners).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
-                    Toggle("Отключить коммерческие метки, окраску и рекламу по краям карты", isOn: $model.gisCommercialMarkers).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
-                    Toggle("Отключить брендированную рекламу в навигации", isOn: $model.gisNavigationAds).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
-                    Toggle("Отключить интеграцию и промо «Звук» (без удаления SDK)", isOn: $model.gisZvukFlags).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                    Toggle("Отключить рекламные и FMCG-истории", isOn: $model.gisAdStories).toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption).disabled(model.busy || model.checkingTools)
+                    Toggle("Отключить доступность Салюта и его интеграцию", isOn: $model.gisSaluteFlag).toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption).disabled(model.busy || model.checkingTools)
+                    Toggle("Отключить баннеры, саморекламу и e-commerce рекламу", isOn: $model.gisBrandedBanners).toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption).disabled(model.busy || model.checkingTools)
+                    Toggle("Отключить коммерческие метки, окраску и рекламу по краям карты", isOn: $model.gisCommercialMarkers).toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption).disabled(model.busy || model.checkingTools)
+                    Toggle("Отключить брендированную рекламу в навигации", isOn: $model.gisNavigationAds).toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption).disabled(model.busy || model.checkingTools)
+                    Toggle("Отключить интеграцию и промо «Звук» (без удаления SDK)", isOn: $model.gisZvukFlags).toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption).disabled(model.busy || model.checkingTools)
                     if model.gisZvukFlags {
                         Toggle("Изолировать музыкальный интерфейс и ссылки", isOn: $model.gisMusicIsolation)
-                            .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                            .toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption).disabled(model.busy || model.checkingTools)
                         Text("Экспериментально: четыре метода «Звук»; объявления JNI и инициализация сохраняются. Android не проверен.")
                             .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
                         Toggle("Отключить автозапуск и очистить отладочные строки SDK", isOn: $model.gisMusicCleanup)
-                            .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                            .toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption).disabled(model.busy || model.checkingTools)
                         Text("Экспериментально: классы, сервис и ресурсы остаются. Возможны сбои при прямом запуске плеера.")
                             .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
                         if model.gisMusicIsolation && model.gisMusicCleanup && model.identity?.knownBuild == true && !model.gisDynamicNative {
                             Toggle("Не запускать SDK и плеер", isOn: $model.gisMusicBlockStartup)
-                                .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                                .toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption).disabled(model.busy || model.checkingTools)
                             Text("Экспериментально: только исследованная сборка. JNI не получает ложное уведомление об успехе. Возможен сбой или ожидание инициализации.")
                                 .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
                             if model.gisMusicBlockStartup {
                                 Toggle("Пробное удаление пустых интерфейсов SDK (до 9)", isOn: $model.gisMusicPruning)
-                                    .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                                    .toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption).disabled(model.busy || model.checkingTools)
                                 Text("Требуется точный исходный APK. Ссылки проверяются повторно. Экономия минимальна, Android не проверен.")
                                     .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
                                 if model.gisMusicPruning {
                                     Toggle("Расширенное удаление групп SDK (до 128 классов)", isOn: $model.gisMusicGroupPruning)
-                                        .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                                        .toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption).disabled(model.busy || model.checkingTools)
                                     Text("Заменяет режим 9 интерфейсов. Группы до 64 классов; сохраняются внешние и динамические зависимости, обнаруженные статически. Возможны сбои Android.")
                                         .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
                                     if model.gisMusicGroupPruning {
                                         Toggle("Вместо удаления — сокращать тела методов", isOn: $model.gisMusicCompactOnly)
-                                            .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools || model.gisMusicMembersOnly)
+                                            .toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption).disabled(model.busy || model.checkingTools || model.gisMusicMembersOnly)
                                         Toggle("Вместо удаления классов — удалить приватные члены", isOn: $model.gisMusicMembersOnly)
-                                            .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools || model.gisMusicCompactOnly)
+                                            .toggleStyle(StudioRowToggleStyle(switchAppearance: true)).font(.caption).disabled(model.busy || model.checkingTools || model.gisMusicCompactOnly)
                                         Text("До 64 простых приватных полей и методов без прямых ссылок. Сохраняются классы и конструкторы; Android не проверен.")
                                             .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
                                         Text("Только void-методы из изолированных групп, до 512 замен. Все классы и сигнатуры сохраняются. Экспериментально.")
@@ -719,6 +723,7 @@ struct ContentView: View {
                 if active { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor).font(.caption) }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(7)
                 .background(active ? StudioPalette.blue.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle())
         }.buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
@@ -730,12 +735,12 @@ struct ContentView: View {
                 Text("Журнал выполнения").font(.headline)
                 Spacer(minLength: 4)
                 if model.busy { ProgressView().controlSize(.small) }
-                Button { model.exportLog() } label: { Image(systemName: "square.and.arrow.down") }
+                Button { model.exportLog() } label: { Image(systemName: "square.and.arrow.down").studioIconHitArea() }
                     .help("Сохранить полный журнал").accessibilityLabel("Сохранить полный журнал").disabled(model.operationJournal.lines.isEmpty)
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(model.operationJournal.text, forType: .string)
-                } label: { Image(systemName: "doc.on.doc") }
+                } label: { Image(systemName: "doc.on.doc").studioIconHitArea() }
                     .help("Копировать полный журнал").accessibilityLabel("Копировать полный журнал").disabled(model.operationJournal.lines.isEmpty)
             }
             HStack(spacing: 8) {
@@ -888,7 +893,7 @@ struct ContentView: View {
                                 Text(patch.title).font(.subheadline.weight(.medium))
                                 Text(patch.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }.frame(maxWidth: .infinity, alignment: .leading)
-                        }.toggleStyle(.checkbox)
+                        }.toggleStyle(StudioRowToggleStyle())
                     }
                 }.padding(4)
             }.frame(height: 340)

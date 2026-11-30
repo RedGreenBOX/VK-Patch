@@ -77,9 +77,9 @@ struct GISAndroidSheet: View {
                         Picker("Наблюдение", selection: $duration) {
                             ForEach([10,30,60,120], id: \.self) { Text("\($0) сек").tag($0) }
                         }.pickerStyle(.segmented)
-                        Toggle("Измерять время запуска, память и CPU", isOn: $measurePerformance)
-                        Toggle("Проверить сворачивание и возврат", isOn: $exerciseLifecycle)
-                        Toggle("Измерять сетевой трафик по UID", isOn: $measureNetwork)
+                        Toggle("Измерять время запуска, память и CPU", isOn: $measurePerformance).toggleStyle(StudioRowToggleStyle())
+                        Toggle("Проверить сворачивание и возврат", isOn: $exerciseLifecycle).toggleStyle(StudioRowToggleStyle())
+                        Toggle("Измерять сетевой трафик по UID", isOn: $measureNetwork).toggleStyle(StudioRowToggleStyle())
                         Text("Сетевой замер опрашивает системную статистику. Вместе с проверкой сворачивания добавляет 10 секунд фонового наблюдения.")
                             .font(.caption).foregroundStyle(.secondary)
                         Text("Дополнительный сценарий отправит HOME и повторно откроет приложение. Замеры увеличивают нагрузку; используйте одинаковые условия.")

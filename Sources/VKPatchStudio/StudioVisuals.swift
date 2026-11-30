@@ -138,12 +138,72 @@ struct StudioPrimaryStyle: ButtonStyle {
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.white)
             .padding(.horizontal, 18).padding(.vertical, 11)
+            .contentShape(Rectangle())
             .background(StudioPalette.gradient, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.white.opacity(0.20)))
             .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.40)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
             .shadow(color: StudioPalette.blue.opacity(enabled ? 0.24 : 0), radius: 7, y: 3)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+/// Make icon-only controls clickable in the whole padded area, not only
+/// where the SF Symbol has painted pixels.
+extension View {
+    func studioIconHitArea() -> some View {
+        self.frame(minWidth: 26, minHeight: 26)
+            .contentShape(Rectangle())
+    }
+}
+
+/// A single semantic control for the entire row, including wrapped labels,
+/// descriptions and empty space. The native switch/checkbox is visual only;
+/// the outer Button is the only mouse/keyboard action (no double toggles).
+struct StudioRowToggleStyle: ToggleStyle {
+    var switchAppearance = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(alignment: .center, spacing: 8) {
+                if !switchAppearance { indicator(configuration) }
+                configuration.label
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if switchAppearance { indicator(configuration) }
+            }
+            .padding(.vertical, 4)
+            .padding(.horizontal, 2)
+            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation {
+            if switchAppearance {
+                Toggle(isOn: configuration.$isOn) { configuration.label }
+                    .toggleStyle(.switch)
+            } else {
+                Toggle(isOn: configuration.$isOn) { configuration.label }
+                    .toggleStyle(.checkbox)
+            }
+        }
+    }
+
+    @ViewBuilder private func indicator(_ configuration: Configuration) -> some View {
+        if switchAppearance {
+            Toggle("", isOn: configuration.$isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        } else {
+            Toggle("", isOn: configuration.$isOn)
+                .labelsHidden()
+                .toggleStyle(.checkbox)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 }
 

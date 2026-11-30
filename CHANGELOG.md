@@ -1,3 +1,8 @@
+# 0.75.1
+
+- Use explicit rectangular hit areas for modification rows, primary buttons and compact icon controls; native visual switches/checkboxes are driven by a single full-row semantic action, including settings and Android diagnostic toggles.
+- Preserve SwiftPM intermediates when adding Swift sources in existing targets, force build graph replanning and retain conservative invalidation for removals, new targets and package changes. Extend cache regression tests.
+
 # 0.75.0
 
 - Add strict local MAX 6936 CLI rebuild and independent signed APK verification with explicit profile-scoped category selection and exact original SHA-256.
