@@ -1,3 +1,9 @@
+# 0.50.0
+
+- Extend DEX SDK diagnostics to member IDs and external method/field signatures, including array and prototype parameter types.
+- Build a bounded conservative Smali reference graph, count external invoke/field source sites, calculate transitive reachability from manifest and external classes, and report a manual-review queue only for a complete scan.
+- Add graph regression tests and JSON/UI reporting. No class/resource deletion or runtime claims.
+
 # 0.49.0
 
 - Add bounded DEX inventory of named Zvuk classes and direct external inheritance/interface links, plus manifest component inventory.

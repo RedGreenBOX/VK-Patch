@@ -246,7 +246,12 @@ public enum Pipeline {
             activity("2ГИС: поиск нативных ключей конфигурации и ссылок ARM64…")
             report.gisNativeAudit = GISNativeScanner.audit(root: decoded, inventory: inventory)
             activity("2ГИС: инвентаризация классов и прямых зависимостей SDK «Звук»…")
-            report.gisMusicInventory = GISMusicDEX.inventory(apk: input, archive: inventory)
+            let music = GISMusicDEX.inventory(apk: input, archive: inventory)
+            report.gisMusicInventory = music
+            activity("2ГИС: граф ссылок SDK по всем Smali-файлам…")
+            report.gisMusicGraph = GISMusicGraphScanner.scan(root: decoded, inventory: music) { count in
+                activity("Звук: проверено \(count)/\(music.dex.reduce(0) { $0 + $1.classCount }) классов")
+            }
             if let audit = report.gisNativeAudit {
                 activity(audit.error == nil ? "2ГИС: найдено \(audit.found)/\(audit.features.count) ключей, \(audit.referenced) со ссылками." : "2ГИС: нативная диагностика не завершена. Подробности в отчёте.")
             }

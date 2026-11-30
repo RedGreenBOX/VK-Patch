@@ -676,6 +676,12 @@ struct ContentView: View {
                                         DisclosureGroup("\(dex.name): \(dex.sdkClasses)/\(dex.classCount)") {
                                             Text("Классы интеграции: \(dex.integrationClasses) · внешние связи: \(dex.externalEdges)")
                                                 .font(.caption2)
+                                            if let refs = dex.memberReferences {
+                                                Text("SDK: \(refs.sdkMethodIDs) method_id · \(refs.sdkFieldIDs) field_id")
+                                                    .font(.caption2)
+                                                Text("Внешние сигнатуры: \(refs.externalMethodSignatures) методов · \(refs.externalFieldSignatures) полей")
+                                                    .font(.caption2)
+                                            }
                                             ForEach(Array(dex.examples.enumerated()), id: \.offset) { _, edge in
                                                 Text(edge).font(.caption2).textSelection(.enabled)
                                             }
@@ -687,6 +693,27 @@ struct ContentView: View {
                                     if let error = music.error { Text(error).font(.caption2).foregroundStyle(Color.orange) }
                                     Text("Неполный граф: JNI, рефлексия, вызовы и ресурсы могут содержать другие зависимости.")
                                         .font(.caption2).foregroundStyle(Color.secondary)
+                                }
+                            }.font(.subheadline)
+                        }
+                        if let graph = report.gisMusicGraph {
+                            DisclosureGroup("Граф SDK: \(graph.scannedClasses)/\(graph.expectedClasses) классов") {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ForEach(Array(graph.lines.enumerated()), id: \.offset) { _, line in
+                                        Text(line).font(.caption2).textSelection(.enabled)
+                                    }
+                                    DisclosureGroup("Примеры внешних зависимостей") {
+                                        ForEach(Array(graph.examples.enumerated()), id: \.offset) { _, edge in
+                                            Text(edge).font(.caption2).textSelection(.enabled)
+                                        }
+                                    }
+                                    if !graph.candidateExamples.isEmpty {
+                                        DisclosureGroup("Кандидаты только для ручной проверки") {
+                                            ForEach(graph.candidateExamples, id: \.self) { name in
+                                                Text(name).font(.caption2).textSelection(.enabled)
+                                            }
+                                        }
+                                    }
                                 }
                             }.font(.subheadline)
                         }

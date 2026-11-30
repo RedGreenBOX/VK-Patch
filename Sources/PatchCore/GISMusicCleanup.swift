@@ -10,6 +10,14 @@ public struct GISMusicInventory: Codable, Sendable {
         public let externalEdges: Int
         public let externalOwners: Int
         public let examples: [String]
+        public let memberReferences: MemberReferences?
+    }
+    public struct MemberReferences: Codable, Sendable {
+        public let sdkTypeIDs: Int
+        public let sdkMethodIDs: Int
+        public let sdkFieldIDs: Int
+        public let externalMethodSignatures: Int
+        public let externalFieldSignatures: Int
     }
     public let dex: [Dex]
     public let initializerPresent: Bool?
@@ -21,6 +29,11 @@ public struct GISMusicInventory: Codable, Sendable {
     public var lines: [String] {
         var result = ["Звук · классы SDK: \(sdkClasses) · классы интеграции: \(integrationClasses) · внешние связи наследования/интерфейсов: \(externalEdges)"]
         result += dex.map { "  \($0.name): \($0.sdkClasses)/\($0.classCount) классов SDK, \($0.externalEdges) внешних связей" }
+        for file in dex {
+            if let refs = file.memberReferences {
+                result.append("  \(file.name): SDK method_id \(refs.sdkMethodIDs), field_id \(refs.sdkFieldIDs); внешние сигнатуры методов \(refs.externalMethodSignatures), полей \(refs.externalFieldSignatures)")
+            }
+        }
         result += manifestComponents.map { "  Манифест: " + $0 }
         if let error { result.append("Инвентаризация неполная: " + error) }
         result.append("Не полный граф зависимостей: вызовы, JNI, рефлексия и ресурсы могут содержать дополнительные связи. Удаление классов не разрешено.")
@@ -113,8 +126,8 @@ enum GISMusicDEX {
     static let sdkPrefix = "Lcom/zvuk/"
     static let integrationPrefix = "Lru/dublgis/zvuk/"
 
-    // Class definitions and direct inheritance/interface links only.
-    // No claim about method-level reachability.
+    // Class definitions, inheritance/interface links and member ID tables.
+    // IDs are not runtime calls, and may refer to other DEX files.
     static func inspect(_ data: Data, name: String) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
@@ -133,6 +146,9 @@ enum GISMusicDEX {
             let (stringCount,stringOffset) = try table(56, stride: 4, max: 1_000_000)
             let (typeCount,typeOffset) = try table(64, stride: 4, max: 65_536)
             let (classCount,classOffset) = try table(96, stride: 32, max: 65_536)
+            let (protoCount,protoOffset) = try table(72, stride: 12, max: 65_536)
+            let (fieldCount,fieldOffset) = try table(80, stride: 8, max: 65_536)
+            let (methodCount,methodOffset) = try table(88, stride: 8, max: 65_536)
             var types: [String] = []
             types.reserveCapacity(typeCount)
             for i in 0..<typeCount {
@@ -153,6 +169,51 @@ enum GISMusicDEX {
                 guard pos < limit else { throw invalid }
                 types.append(String(decoding: b[start..<pos], as: UTF8.self))
             }
+            func isSDKType(_ index: Int) -> Bool {
+                types[index].drop(while: { $0 == "[" }).hasPrefix(sdkPrefix)
+            }
+            var sdkPrototypes: [Bool] = []
+            var cachedParameters: [Int: Bool] = [:]
+            var parameterBudget = 2_000_000
+            for i in 0..<protoCount {
+                let p = protoOffset+i*12
+                let shorty = u32(p), ret = u32(p+4), params = u32(p+8)
+                guard shorty < stringCount, ret < typeCount else { throw invalid }
+                var usesSDK = false
+                if params != 0 {
+                    if let cached = cachedParameters[params] { usesSDK = cached }
+                    else {
+                        guard params >= 112, params % 4 == 0, params <= data.count-4 else { throw invalid }
+                        let count = u32(params)
+                        guard count <= 65_536, count <= (data.count-params-4)/2,
+                              count <= parameterBudget else { throw invalid }
+                        parameterBudget -= count
+                        for j in 0..<count {
+                            let t = u16(params+4+j*2)
+                            guard t < typeCount else { throw invalid }
+                            if isSDKType(t) { usesSDK = true }
+                        }
+                        cachedParameters[params] = usesSDK
+                    }
+                }
+                sdkPrototypes.append(usesSDK || isSDKType(ret))
+            }
+            var sdkMethods = 0, sdkFields = 0, externalMethods = 0, externalFields = 0
+            for i in 0..<methodCount {
+                let p = methodOffset+i*8, owner = u16(p), proto = u16(p+2)
+                guard owner < typeCount, proto < protoCount, u32(p+4) < stringCount else { throw invalid }
+                if isSDKType(owner) { sdkMethods += 1 }
+                else if sdkPrototypes[proto] { externalMethods += 1 }
+            }
+            for i in 0..<fieldCount {
+                let p = fieldOffset+i*8, owner = u16(p), type = u16(p+2)
+                guard owner < typeCount, type < typeCount, u32(p+4) < stringCount else { throw invalid }
+                if isSDKType(owner) { sdkFields += 1 }
+                else if isSDKType(type) { externalFields += 1 }
+            }
+            let members = GISMusicInventory.MemberReferences(sdkTypeIDs: types.indices.filter(isSDKType).count,
+                sdkMethodIDs: sdkMethods, sdkFieldIDs: sdkFields, externalMethodSignatures: externalMethods,
+                externalFieldSignatures: externalFields)
             var sdk = 0, integration = 0, edges = 0, owners = 0
             var seen = Set<Int>(), examples: [String] = []
             for i in 0..<classCount {
@@ -189,7 +250,7 @@ enum GISMusicDEX {
                 }
             }
             return .init(name: name, classCount: classCount, sdkClasses: sdk,
-                         integrationClasses: integration, externalEdges: edges, externalOwners: owners, examples: examples)
+                         integrationClasses: integration, externalEdges: edges, externalOwners: owners, examples: examples, memberReferences: members)
         }
     }
 
