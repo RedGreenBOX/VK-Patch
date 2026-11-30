@@ -55,7 +55,7 @@ public enum MAXRebuildCheck {
     }
 
     /// Independent, read-only recheck of an existing APK. A successful result
-    /// does not prove that every partial instruction modification was applied.
+    /// does not prove semantic equivalence or Android runtime behavior.
     public static func verify(input: URL, candidate: URL, selected: Set<Patch>, tools: Tools) throws -> Verification {
         try validateSelection(selected)
         let identity = try reference(input)
@@ -82,6 +82,6 @@ public enum MAXRebuildCheck {
         return .init(sourceSHA256: MAXSourceReference.sourceSHA, candidateSHA256: sha,
             selected: selected.sorted { $0.rawValue < $1.rawValue }, dex: dex, manifest: manifest,
             signatures: signatures,
-            limitation: "Проверены архив, подписи, объявления и выбранные void-заглушки, манифест. Частичные изменения инструкций, сетевой трафик, авторизация и Android требуют отдельных проверок.")
+            limitation: "Проверены архив, подписи, объявления, выбранные заглушки, сеттеры, четыре частичных тела с обработчиками исключений и манифест. Семантика, сетевой трафик, авторизация и Android требуют отдельных проверок.")
     }
 }

@@ -16,6 +16,7 @@ enum MAXPartialDEX {
         let offsets: [Int]
         let units: Int
         let ops: [Op]
+        var exceptionRegions: [MAXExceptionDEX.Region] = []
     }
     struct Spec {
         let registers: Int
@@ -115,14 +116,18 @@ enum MAXPartialDEX {
             guard let before = original[id], let after = rebuilt[id],
                   let expected = expectedBody(id:id,original:before),
                   after.registers == before.registers, after.incoming == before.incoming,
-                  after.tries == before.tries, after.ops == expected else {
+                  after.tries == before.tries, after.ops == expected,
+                  before.exceptionRegions.count == before.tries,
+                  after.exceptionRegions == before.exceptionRegions else {
                 throw PatchError("MAX: частичное изменение инструкций не подтверждено: " + id)
             }
         }
         for (id,before) in original where !targets.contains(id) {
             guard let after = rebuilt[id], before.ops == after.ops,
                   before.registers == after.registers, before.incoming == after.incoming,
-                  before.tries == after.tries else {
+                  before.tries == after.tries,
+                  before.exceptionRegions.count == before.tries,
+                  before.exceptionRegions == after.exceptionRegions else {
                 throw PatchError("MAX: непредусмотренное изменение инструкций: " + id)
             }
         }

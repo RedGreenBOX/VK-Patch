@@ -344,7 +344,7 @@ enum GISMusicDEX {
                         }
                         if let visitMAXPartial, MAXPartialDEX.specs[key] != nil, code != 0, units <= 1024 {
                             let words = (0..<units).map { UInt16(u16(code+16+2*$0)) }
-                            if let body = try MAXPartialDEX.decode(registers:u16(code),incoming:u16(code+2),
+                            if var body = try MAXPartialDEX.decode(registers:u16(code),incoming:u16(code+2),
                                 tries:u16(code+6),words:words,resolve:{ kind, index in
                                     switch kind {
                                     case .string: return try memberName(index,allowEmpty:true)
@@ -358,6 +358,17 @@ enum GISMusicDEX {
                                         return types[u16(f)] + "->" + (try memberName(u32(f+4))) + ":" + types[u16(f+2)]
                                     }
                                 }) {
+                                if body.tries > 0 {
+                                    let end = code + 16 + 2 * units
+                                    let start = end + (units % 2 == 0 ? 0 : 2)
+                                    guard start <= data.count, start % 4 == 0,
+                                          units % 2 == 0 || u16(end) == 0 else { throw invalid }
+                                    let limit = min(data.count, start + 4096)
+                                    body.exceptionRegions = try MAXExceptionDEX.parse(Array(b[start..<limit]), body: body) { index in
+                                        guard index >= 0, index < types.count else { throw invalid }
+                                        return types[index]
+                                    }
+                                }
                                 try visitMAXPartial(key,body)
                             }
                         }

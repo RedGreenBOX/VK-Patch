@@ -1,3 +1,8 @@
+# 0.89.0
+
+- Compare normalized DEX exception regions and typed/catch-all handler targets for the four audited MAX partial bodies; reject malformed tables and missing known body evidence.
+- Independently inspect exact original 6936 exception ranges and add regression fixtures for shifted instruction widths and malformed handlers. Update stale verification documentation. No new disabling rules or Android runtime verification.
+
 # 0.88.0
 
 - Extend network data provenance with scalar MTU/port/interface/IPv4 parameters, operator strings and long network handles; track exact conversions and Bundle/JSON storage.

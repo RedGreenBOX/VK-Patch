@@ -9,15 +9,24 @@ final class MAXPartialDEXTests: XCTestCase {
             // Synthetic body for the verifier. Decoder exercised separately.
             let prefix = MAXPartialDEX.Op(words:[0x0012])
             let suffix = MAXPartialDEX.Op(words:[0x000e])
-            let before = MAXPartialDEX.Body(registers:spec.registers,incoming:1,tries:spec.tries,
+            var before = MAXPartialDEX.Body(registers:spec.registers,incoming:1,tries:spec.tries,
                 offsets:[0,spec.offset]+(spec.expected.count == 2 ? [spec.offset+1] : [])+[spec.units-1],
                 units:spec.units,ops:[prefix]+spec.expected+[suffix])
-            let after = MAXPartialDEX.Body(registers:spec.registers,incoming:1,tries:spec.tries,
+            var after = MAXPartialDEX.Body(registers:spec.registers,incoming:1,tries:spec.tries,
                 offsets:before.offsets,units:spec.units,ops:[prefix]+spec.replacement+[suffix])
+            before.exceptionRegions = (0..<spec.tries).map { _ in
+                .init(start: 0, end: 1, handlers: [.init(type: nil, target: 1)])
+            }
+            after.exceptionRegions = before.exceptionRegions
             XCTAssertEqual(try MAXPartialDEX.verify(original:[id:before],rebuilt:[id:after],selected:[id]),1)
             XCTAssertThrowsError(try MAXPartialDEX.verify(original:[id:before],rebuilt:[id:before],selected:[id]))
             XCTAssertThrowsError(try MAXPartialDEX.verify(original:[id:before],rebuilt:[id:after],selected:[]))
             XCTAssertThrowsError(try MAXPartialDEX.verify(original:[id:before],rebuilt:[:],selected:[id]))
+            var changedHandler = after
+            if !changedHandler.exceptionRegions.isEmpty {
+                changedHandler.exceptionRegions[0] = .init(start: 0, end: 1, handlers: [.init(type: nil, target: 0)])
+                XCTAssertThrowsError(try MAXPartialDEX.verify(original:[id:before],rebuilt:[id:changedHandler],selected:[id]))
+            }
             let wrong = MAXPartialDEX.Body(registers:spec.registers,incoming:1,tries:spec.tries,
                 offsets:after.offsets,units:after.units,ops:[.init(words:[0x1012])]+spec.replacement+[suffix])
             XCTAssertThrowsError(try MAXPartialDEX.verify(original:[id:before],rebuilt:[id:wrong],selected:[id]))

@@ -149,9 +149,12 @@ enum MAXDEXVerification {
             }
         }
         let partial = try MAXSetterDEX.verify(original: original.setters, rebuilt: rebuilt.setters, selected: targets)
+        let knownPartial = Set(original.methods.keys).intersection(MAXPartialDEX.specs.keys)
+        guard knownPartial.isSubset(of: Set(original.partialBodies.keys)),
+              knownPartial.isSubset(of: Set(rebuilt.partialBodies.keys)) else { throw invalid }
         let bodies = try MAXPartialDEX.verify(original:original.partialBodies,rebuilt:rebuilt.partialBodies,selected:targets)
         return .init(preservedDeclarations: original.methods.count, expectedVoidStubs: expected.count,
             verifiedVoidStubs: expected.count, selectedMethodTargets: targets.count, verifiedPartialSetters: partial, verifiedPartialBodies: bodies,
-            limitation: "Проверены объявления, выбранные заглушки, сеттеры и четыре частичных тела. Полные таблицы исключений, JNI, семантика и работа Android требуют отдельных тестов.")
+            limitation: "Проверены объявления, выбранные заглушки, сеттеры и четыре частичных тела. Для четырёх частичных тел сравнены также защищённые диапазоны и обработчики исключений. JNI, семантика, прочие тела и работа Android требуют отдельных тестов.")
     }
 }
