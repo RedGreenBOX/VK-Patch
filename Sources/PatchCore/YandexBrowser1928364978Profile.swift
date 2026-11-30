@@ -37,6 +37,69 @@ enum YandexBrowser1928364978Profile {
               action: .yandexOptOut(locals, target))
     }
 
+    static let configOwner = "Lio/appmetrica/analytics/AppMetricaConfig;"
+    static let reporterConfigOwner = "Lio/appmetrica/analytics/ReporterConfig;"
+    private static let defaultsRules: [PrivacyProfile.Rule] = [configOwner, reporterConfigOwner].flatMap { cls in
+        [false, true].map { copy in
+            let parameter = copy ? cls : String(cls.dropLast()) + "$Builder;"
+            return .init(patch: .yandexMetricaOptOut, owner: cls, signature: "<init>(" + parameter + ")V",
+                         action: .yandexConfigDefaults(copy))
+        }
+    }
+
+    // Only the SDK's own configuration objects. Preserve the API key,
+    // map copies, custom hosts, initialization and all unrelated fields.
+    private static let mainDefaults: [(field: String, getter: String, type: String)] = [
+        ("crashReporting", "x", "Ljava/lang/Boolean;"),
+        ("nativeCrashReporting", "y", "Ljava/lang/Boolean;"),
+        ("location", "z", "Landroid/location/Location;"),
+        ("locationTracking", "A", "Ljava/lang/Boolean;"),
+        ("advIdentifiersTracking", "B", "Ljava/lang/Boolean;"),
+        ("dataSendingEnabled", "d", "Ljava/lang/Boolean;"),
+        ("revenueAutoTrackingEnabled", "h", "Ljava/lang/Boolean;"),
+        ("sessionsAutoTrackingEnabled", "i", "Ljava/lang/Boolean;"),
+        ("appOpenTrackingEnabled", "j", "Ljava/lang/Boolean;"),
+        ("anrMonitoring", "r", "Ljava/lang/Boolean;")
+    ]
+    private static let reporterDefaults: [(field: String, getter: String, type: String)] = [
+        ("dataSendingEnabled", "e", "Ljava/lang/Boolean;")
+    ]
+
+    static func configDefaultsBody(owner: String, copy: Bool, registers: String, code: [String]) -> [String]? {
+        guard owner == configOwner || owner == reporterConfigOwner,
+              [".locals 1", ".registers 3"].contains(registers.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        let fields = owner == configOwner ? mainDefaults : reporterDefaults
+        let builder = String(owner.dropLast()) + "$Builder;"
+        let indices = code.indices.filter { !VK62209Profile.instructions([code[$0]]).isEmpty }
+        let lines = indices.map { code[$0].trimmingCharacters(in: .whitespacesAndNewlines) }
+        let fieldCount = owner == configOwner ? 28 : 11
+        let expected = 2 + fieldCount * (copy ? 2 : 3) + (copy ? 0 : 6)
+        guard lines.count == expected,
+              lines.first == "invoke-direct {p0}, Ljava/lang/Object;-><init>()V",
+              lines.last == "return-void",
+              lines.filter({ $0.hasPrefix("iput-object ") && $0.contains(", p0, " + owner + "->") }).count == fieldCount,
+              lines.allSatisfy({ $0 == "return-void" || $0.hasPrefix("invoke-direct ") || $0.hasPrefix("invoke-static ") || $0.hasPrefix("move-result-object ") || $0.hasPrefix("iget-object ") || $0.hasPrefix("iput-object ") }) else { return nil }
+        var replacements: [(Int, String)] = []
+        for field in fields {
+            let ref = owner + "->" + field.field + ":" + field.type
+            let matches = lines.indices.filter { lines[$0] == "iput-object v0, p0, " + ref }
+            guard matches.count == 1, let i = matches.first, i >= 2 else { return nil }
+            if copy {
+                guard lines[i-1] == "iget-object v0, p1, " + ref else { return nil }
+            } else {
+                guard lines[i-1] == "move-result-object v0",
+                      lines[i-2] == "invoke-static {p1}, " + builder + "->" + field.getter + "(" + builder + ")" + field.type else { return nil }
+            }
+            let instruction = field.type == "Ljava/lang/Boolean;" ? "    sget-object v0, Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;" : "    const/4 v0, 0x0"
+            replacements.append((indices[i], instruction))
+        }
+        var result = code
+        for (index, instruction) in replacements.sorted(by: { $0.0 > $1.0 }) {
+            result.insert(instruction, at: index)
+        }
+        return result
+    }
+
     private static let pushRules: [PrivacyProfile.Rule] = [
         .init(patch: .yandexPushAnalytics, owner: "Lcom/vk/push/core/analytics/BaseAnalyticsSender;",
               signature: "send(Lcom/vk/push/common/analytics/BaseAnalyticsEvent;)V",
@@ -59,6 +122,21 @@ enum YandexBrowser1928364978Profile {
               signature: "reportOpen(Ljava/lang/String;Ljava/lang/String;)V",
               action: .guardedNoReport(false, [pushDispatch + "->a(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"]))
     ]
+
+    private static let additionalPushRules: [PrivacyProfile.Rule] = [
+        ("reportExpired", 3, "onNotificationExpired", 4),
+        ("reportIgnored", 4, "onNotificationIgnored", 5),
+        ("reportProcess", 2, "onSilentPushProcessed", 3),
+        ("reportReceive", 2, "onMessageReceived", 3),
+        ("reportRemoved", 4, "onRemovingSilentPushProcessed", 5),
+        ("reportShown", 2, "onNotificationShown", 3)
+    ].map { name, args, destination, destinationArgs in
+        .init(patch: .yandexPushAnalytics, owner: pushTracker,
+              signature: name + "(" + String(repeating: "Ljava/lang/String;", count: args) + ")V",
+              action: .guardedNoReport(false, [
+                pushDispatch + "->" + destination + "(" + String(repeating: "Ljava/lang/String;", count: destinationArgs) + ")V",
+                "Lio/appmetrica/analytics/push/coreutils/internal/utils/TrackersHub;->reportError(Ljava/lang/String;Ljava/lang/Throwable;)V"]))
+    }
 
     private static let wakeupRules: [PrivacyProfile.Rule] = [
         .init(patch: .yandexAliceWakeup, owner: spotter, signature: "enable()V",
@@ -94,7 +172,7 @@ enum YandexBrowser1928364978Profile {
                 "Lcom/appsflyer/internal/AFg1wSDK;->d(Lcom/appsflyer/internal/AFh1eSDK;)V"]))
     ]
 
-    static let rules = metricaRules + configRules + pushRules + wakeupRules + silentPushRules + appsFlyerRules
+    static let rules = metricaRules + configRules + defaultsRules + pushRules + additionalPushRules + wakeupRules + silentPushRules + appsFlyerRules
 
     static func optOutBody(registers: String, code: [String], locals: Int, target: String) -> [String]? {
         let reg = registers.trimmingCharacters(in: .whitespacesAndNewlines)

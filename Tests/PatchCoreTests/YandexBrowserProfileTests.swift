@@ -13,7 +13,7 @@ final class YandexBrowserProfileTests: XCTestCase {
         }
         XCTAssertFalse(profile.recommended.contains(.yandexAliceSilentPush))
         XCTAssertFalse(profile.recommended.contains(.yandexAppsFlyerEvents))
-        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 25)
+        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 35)
         try RuleCatalog.validate()
     }
 
@@ -61,6 +61,34 @@ final class YandexBrowserProfileTests: XCTestCase {
         let different = source.replacingOccurrences(of: "Lf9f0;->s(", with: "Lf9f0;->other(")
         XCTAssertEqual(Engine.transformSmali(different, selected: [.yandexAliceSilentPush], file: "fixture", structuralOnly: true).0, different)
         XCTAssertEqual(Engine.transformSmali(source, selected: [.yandexPushAnalytics], file: "fixture", structuralOnly: true).0, source)
+    }
+
+    func testReporterCopyDefaultsKeepOtherFields() throws {
+        let cls = YandexBrowser1928364978Profile.reporterConfigOwner
+        let fields = [
+            "apiKey:Ljava/lang/String;", "sessionTimeout:Ljava/lang/Integer;",
+            "logs:Ljava/lang/Boolean;", "dataSendingEnabled:Ljava/lang/Boolean;",
+            "maxReportsInDatabaseCount:Ljava/lang/Integer;", "userProfileID:Ljava/lang/String;",
+            "dispatchPeriodSeconds:Ljava/lang/Integer;", "maxReportsCount:Ljava/lang/Integer;",
+            "appEnvironment:Ljava/util/Map;", "errorEnvironment:Ljava/util/Map;",
+            "additionalConfig:Ljava/util/Map;"
+        ]
+        var body = ["invoke-direct {p0}, Ljava/lang/Object;-><init>()V"]
+        for field in fields {
+            let register = field.hasPrefix("additionalConfig:") ? "p1" : "v0"
+            body += ["iget-object " + register + ", p1, " + cls + "->" + field,
+                     "iput-object " + register + ", p0, " + cls + "->" + field]
+        }
+        body.append("return-void")
+        let patched = try XCTUnwrap(YandexBrowser1928364978Profile.configDefaultsBody(owner: cls, copy: true, registers: ".locals 1", code: body))
+        var expected = body
+        expected.insert("    sget-object v0, Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;", at: 8)
+        XCTAssertEqual(patched, expected)
+        XCTAssertNil(YandexBrowser1928364978Profile.configDefaultsBody(owner: cls, copy: true, registers: ".locals 1", code: patched))
+        var wrong = body
+        wrong[7] = "iget-object v0, p1, " + cls + "->logs:Ljava/lang/Boolean;"
+        XCTAssertNil(YandexBrowser1928364978Profile.configDefaultsBody(owner: cls, copy: true, registers: ".locals 1", code: wrong))
+        XCTAssertNil(YandexBrowser1928364978Profile.configDefaultsBody(owner: cls, copy: false, registers: ".locals 1", code: body))
     }
 
     func testMetricaOptOutPreservesDispatch() throws {
