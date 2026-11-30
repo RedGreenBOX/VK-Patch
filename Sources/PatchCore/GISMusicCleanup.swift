@@ -128,7 +128,8 @@ enum GISMusicDEX {
 
     // Class definitions, inheritance/interface links and member ID tables.
     // IDs are not runtime calls, and may refer to other DEX files.
-    static func inspect(_ data: Data, name: String) throws -> GISMusicInventory.Dex {
+    static func inspect(_ data: Data, name: String, visitClass: ((String) -> Void)? = nil,
+                        visitType: ((String) -> Void)? = nil) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
             func u32(_ i: Int) -> Int { Int(UInt32(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt32.self))) }
@@ -167,7 +168,9 @@ enum GISMusicDEX {
                 let start = pos, limit = min(data.count, start+4096)
                 while pos < limit && b[pos] != 0 { pos += 1 }
                 guard pos < limit else { throw invalid }
-                types.append(String(decoding: b[start..<pos], as: UTF8.self))
+                let descriptor = String(decoding: b[start..<pos], as: UTF8.self)
+                types.append(descriptor)
+                visitType?(descriptor)
             }
             func isSDKType(_ index: Int) -> Bool {
                 types[index].drop(while: { $0 == "[" }).hasPrefix(sdkPrefix)
@@ -221,6 +224,7 @@ enum GISMusicDEX {
                 let index = u32(p), superclass = u32(p+8), interfaces = u32(p+12)
                 guard index < types.count, seen.insert(index).inserted else { throw invalid }
                 let owner = types[index]
+                visitClass?(owner)
                 guard owner.hasPrefix("L"), owner.hasSuffix(";") else { throw invalid }
                 let isSDK = owner.hasPrefix(sdkPrefix)
                 if isSDK { sdk += 1 }

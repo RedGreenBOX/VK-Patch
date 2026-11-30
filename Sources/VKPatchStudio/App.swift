@@ -38,6 +38,7 @@ import PatchCore
     @Published var gisMusicCleanup = false
     @Published var gisMusicIsolation = false
     @Published var gisMusicBlockStartup = false
+    @Published var gisMusicPruning = false
     @Published var gisCommercialMarkers = false
     @Published var gisNavigationAds = false
     var profile: ApplicationProfile? { identity?.profile }
@@ -141,7 +142,7 @@ import PatchCore
     }
     func load(_ url: URL) {
         guard !busy, !checkingTools else { return }
-        gisDynamicNative = false; gisDynamicSHA = nil; gisMusicCleanup = false; gisMusicIsolation = false; gisMusicBlockStartup = false
+        gisDynamicNative = false; gisDynamicSHA = nil; gisMusicCleanup = false; gisMusicIsolation = false; gisMusicBlockStartup = false; gisMusicPruning = false
         gisARM64Only = false; gisAdStories = false; gisSaluteFlag = false; gisBrandedBanners = false; gisZvukFlags = false; gisCommercialMarkers = false; gisNavigationAds = false
         presentationTask?.cancel()
         input = url; identity = nil; selected = []; report = nil; output = nil
@@ -231,6 +232,7 @@ import PatchCore
         let musicCleanup = arm64Only && nativeOptions.contains(.zvukFlags) && gisMusicCleanup
         let musicIsolation = arm64Only && nativeOptions.contains(.zvukFlags) && gisMusicIsolation
         let musicBlockStartup = musicIsolation && musicCleanup && identity?.knownBuild == true && !gisDynamicNative && gisMusicBlockStartup
+        let musicPruning = musicBlockStartup && gisMusicPruning
         let dynamicNativeSHA = arm64Only && gisDynamicNative ? gisDynamicSHA : nil
         if arm64Only && gisDynamicNative && (dynamicNativeSHA == nil || nativeOptions.isEmpty) {
             failed = true; status = "2ГИС: нужен полный анализ и хотя бы одна нативная категория."
@@ -248,7 +250,7 @@ import PatchCore
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     defer { continuation.finish() }
-                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup) { event in
+                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning) { event in
                         continuation.yield(event)
                     }
                 }.value
@@ -495,6 +497,12 @@ struct ContentView: View {
                                 .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                             Text("Экспериментально: только исследованная сборка. JNI не получает ложное уведомление об успехе. Возможен сбой или ожидание инициализации.")
                                 .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
+                            if model.gisMusicBlockStartup {
+                                Toggle("Пробное удаление пустых интерфейсов SDK (до 9)", isOn: $model.gisMusicPruning)
+                                    .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                                Text("Требуется точный исходный APK. Ссылки проверяются повторно. Экономия минимальна, Android не проверен.")
+                                    .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
                     Text("Шесть экспериментальных опций применяются при сборке. SDK не удаляется полностью.")
@@ -709,6 +717,10 @@ struct ContentView: View {
                         Text(report.excludedPatches.map(\.title).joined(separator: ", "))
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                }
+                if let pruning = report.gisMusicPruning {
+                    Text("Удаление классов «Звук»: \(pruning.removed.count)/\(pruning.considered) · сохранено \(pruning.retained.count)")
+                        .font(.caption).foregroundStyle(Color.secondary)
                 }
                 if let isolation = report.gisMusicIsolation {
                     Text("Изоляция «Звук»: \(isolation.changedMethods + isolation.alreadyIsolated)/\(isolation.methods.count) методов")

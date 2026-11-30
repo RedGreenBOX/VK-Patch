@@ -1,3 +1,9 @@
+# 0.54.0
+
+- Add experimental, opt-in physical pruning of up to nine audited empty SDK interfaces, bound to the exact original APK digest and full isolation options.
+- Recheck Smali definitions and lexical references, protect native/resource/manifest literals, and verify exact remaining DEX class sets plus absence of removed type IDs before and after signing.
+- Add regression tests. No full SDK removal, APK size measurement or Android runtime validation.
+
 # 0.53.0
 
 - Add separately opted-in startup isolation for the two exact ZvukSdkWrapper scheduling methods, limited to the audited APK version and native library, with UI and initializer isolation required. Keep real state and native callbacks unchanged; never synthesize success.
