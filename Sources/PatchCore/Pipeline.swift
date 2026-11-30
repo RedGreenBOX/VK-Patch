@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Tools: Sendable {
+public struct Tools: Sendable, Codable, Equatable {
     public var apktool: String
     public var zipalign: String
     public var apksigner: String

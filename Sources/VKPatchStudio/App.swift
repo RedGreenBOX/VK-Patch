@@ -4,8 +4,18 @@ import AppKit
 import UniformTypeIdentifiers
 import PatchCore
 
-@main struct VKPatchStudioApp: App {
-    var body: some Scene { WindowGroup("VK Patch Studio") { ContentView().frame(minWidth: 720, minHeight: 650) } }
+@main @MainActor struct VKPatchStudioApp: App {
+    @StateObject private var model = Model()
+    var body: some Scene {
+        Window("VK Patch Studio", id: "main") {
+            ContentView(model: model).frame(minWidth: 720, minHeight: 650)
+                .preferredColorScheme(model.preferences.appearance.scheme)
+        }
+        Settings {
+            StudioSettingsView(model: model)
+                .preferredColorScheme(model.preferences.appearance.scheme)
+        }
+    }
 }
 @MainActor final class Model: ObservableObject {
     @Published var input: URL?
@@ -13,7 +23,33 @@ import PatchCore
     @Published var selected = Set<Patch>()
     var profile: ApplicationProfile? { identity?.profile }
     var availablePatches: [Patch] { profile?.patches ?? [] }
-    @Published var tools = Tools.discover()
+    @Published var preferences = StudioPreferences.load() {
+        didSet { preferences.save() }
+    }
+    var tools: Tools { preferences.tools }
+    @Published var checkingTools = false
+    @Published var toolChecks: [ToolCheck] = []
+    @Published var toolCheckError: String?
+    func diagnoseTools() {
+        guard !busy, !checkingTools else { return }
+        let snapshot = tools
+        checkingTools = true; toolChecks = []; toolCheckError = nil
+        let (events, continuation) = AsyncStream<ToolCheck>.makeStream()
+        Task {
+            let consumer = Task { for await check in events { toolChecks.append(check) } }
+            do {
+                try await Task.detached(priority: .utility) {
+                    defer { continuation.finish() }
+                    try Pipeline.diagnose(tools: snapshot) { continuation.yield($0) }
+                }.value
+            } catch { toolCheckError = error.localizedDescription }
+            await consumer.value
+            checkingTools = false
+        }
+    }
+    func resetToolChecks() {
+        toolChecks = []; toolCheckError = nil
+    }
     @Published var busy = false
     @Published var step = 0
     @Published var total = 0
@@ -23,7 +59,6 @@ import PatchCore
     @Published var failed = false
     @Published var activity = ""
     @Published var operationJournal = OperationJournal()
-    @Published var scanWorkers = 0
     @Published var scanned: Int?
     @Published var matches: Int?
     @Published var startedAt: Date?
@@ -71,7 +106,7 @@ import PatchCore
         load(url)
     }
     func load(_ url: URL) {
-        guard !busy else { return }
+        guard !busy, !checkingTools else { return }
         input = url; identity = nil; selected = []; report = nil; output = nil
         step = 0; total = 0; failed = false; activity = ""; operationJournal = OperationJournal()
         scanned = nil; matches = nil; startedAt = nil; endedAt = nil; lastMessageAt = nil
@@ -96,11 +131,11 @@ import PatchCore
         }
     }
     func start(analysis: Bool, chooseDestination: Bool = false, compatibleOnly: Bool = false) {
-        guard let input, profile != nil, !busy, !selected.isEmpty else { return }
+        guard let input, profile != nil, !busy, !checkingTools, !selected.isEmpty else { return }
         var destination: URL? = nil
         if !analysis {
             let suggested = OutputNaming.next(to: input)
-            if !chooseDestination, let suggested,
+            if !chooseDestination, preferences.destination == .besideSource, let suggested,
                FileManager.default.isWritableFile(atPath: suggested.deletingLastPathComponent().path) {
                 destination = suggested
             } else {
@@ -113,7 +148,8 @@ import PatchCore
             }
         }
         let settings = tools, patches = selected, target = destination
-        let workers: Int? = scanWorkers == 0 ? nil : scanWorkers
+        let workers: Int? = preferences.workers == 0 ? nil : preferences.workers
+        let revealResult = preferences.revealResult
         busy = true; failed = false; step = 0; total = Pipeline.totalStages(analysis: analysis); report = nil; output = nil; status = "Запуск…"
         activity = ""; operationJournal = OperationJournal(); scanned = nil; matches = nil
         if let target { appendLog("Результат: " + target.path) }
@@ -134,6 +170,7 @@ import PatchCore
                 else if !result.canPublish { status = "APK не создан: \(result.compatiblePatches.count) из \(result.selected.count) категорий совместимы. Подробности в журнале." }
                 else {
                     output = target
+                    if revealResult, let target { NSWorkspace.shared.activateFileViewerSelecting([target]) }
                     status = result.excludedPatches.isEmpty ? "APK собран, подписан и проверен." :
                         "APK собран частично: \(result.appliedPatches?.count ?? 0)/\(result.selected.count) категорий. Исключено: \(result.excludedPatches.count)."
                 }
@@ -154,13 +191,13 @@ import PatchCore
     }
 }
 struct ContentView: View {
-    @StateObject private var model = Model()
+    @ObservedObject var model: Model
     @State private var showTools = false
     @State private var showPatches = false
     @State private var showReport = false
     @State private var dropTarget = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var ready: Bool { model.profile != nil && !model.selected.isEmpty && !model.busy }
+    private var ready: Bool { model.profile != nil && !model.selected.isEmpty && !model.busy && !model.checkingTools }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -182,7 +219,7 @@ struct ContentView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: model.profile != nil)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: model.report != nil)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: dropTarget)
-        .sheet(isPresented: $showTools) { toolsSheet }
+        .sheet(isPresented: $showTools) { StudioSettingsView(model: model, isSheet: true) }
         .sheet(isPresented: $showPatches) { patchesSheet }
         .sheet(isPresented: $showReport) { reportSheet }
     }
@@ -196,8 +233,13 @@ struct ContentView: View {
             }
             Spacer()
             LiveIndicator(active: model.busy)
-            Button { showTools = true } label: { Image(systemName: "gearshape").font(.system(size: 16, weight: .medium)) }
-                .help("Настройки инструментов").accessibilityLabel("Настройки инструментов").disabled(model.busy)
+            if #available(macOS 14.0, *) {
+                SettingsLink { Image(systemName: "gearshape").font(.system(size: 16, weight: .medium)) }
+                    .help("Настройки").accessibilityLabel("Настройки")
+            } else {
+                Button { showTools = true } label: { Image(systemName: "gearshape").font(.system(size: 16, weight: .medium)) }
+                    .help("Настройки").accessibilityLabel("Настройки")
+            }
         }
     }
 
@@ -307,7 +349,8 @@ struct ContentView: View {
                 Text(model.activity).font(.caption).lineLimit(2).truncationMode(.middle)
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }
-            StudioJournalView(lines: model.operationJournal.lines)
+            StudioJournalView(lines: model.operationJournal.lines, follow: $model.preferences.followJournal,
+                              animate: model.preferences.animateJournal, showTimestamps: model.preferences.journalTimestamps)
             .frame(minHeight: 75, maxHeight: .infinity)
             .background(Color(nsColor: .textBackgroundColor).opacity(0.72), in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.12)))
@@ -357,7 +400,7 @@ struct ContentView: View {
                         .foregroundStyle(model.failed ? Color.red : Color.primary)
                         .lineLimit(2).textSelection(.enabled)
                     if model.total == 0 && !model.busy {
-                        Text("Готовый APK сохраняется рядом с исходным, без перезаписи.")
+                        Text(model.preferences.destination == .besideSource ? "Готовый APK сохраняется рядом с исходным, без перезаписи." : "Перед сборкой будет предложено выбрать место сохранения.")
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
@@ -495,26 +538,7 @@ struct ContentView: View {
         }.padding(24).frame(width: 660)
     }
 
-    private var toolsSheet: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Инструменты").font(.title2.bold())
-            Text("Встроенные инструменты определяются автоматически.").font(.caption).foregroundStyle(.secondary)
-            TextField("apktool", text: $model.tools.apktool)
-            TextField("zipalign", text: $model.tools.zipalign)
-            TextField("apksigner", text: $model.tools.apksigner)
-            TextField("keytool", text: $model.tools.keytool)
-            Picker("Потоки анализа", selection: $model.scanWorkers) {
-                Text("Авто").tag(0)
-                ForEach([1, 2, 4, 8, 12], id: \.self) { Text("\($0)").tag($0) }
-            }
-            Text("Автоматически учитывается число ядер и объём памяти. Выбранный предел может быть уменьшен.").font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button("Автопоиск") { model.tools = Tools.discover() }
-                Spacer()
-                Button("Готово") { showTools = false }.keyboardShortcut(.defaultAction)
-            }
-        }.padding(24).frame(width: 600)
-    }
+
 }
 
 

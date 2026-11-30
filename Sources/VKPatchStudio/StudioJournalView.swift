@@ -5,7 +5,9 @@ import PatchCore
 struct StudioJournalView: View {
     let lines: [JournalLine]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var follow = true
+    @Binding var follow: Bool
+    let animate: Bool
+    let showTimestamps: Bool
     var body: some View {
         ScrollViewReader { proxy in
             VStack(spacing: 0) {
@@ -34,19 +36,22 @@ struct StudioJournalView: View {
                 }
                 .onChange(of: lines.count) { count in
                     guard follow else { return }
-                    if reduceMotion || count > 1000 { proxy.scrollTo("end", anchor: .bottom) }
+                    if reduceMotion || !animate || count > 1000 { proxy.scrollTo("end", anchor: .bottom) }
                     else { withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo("end", anchor: .bottom) } }
                 }
                 .onAppear { if follow { proxy.scrollTo("end", anchor: .bottom) } }
-                .animation(reduceMotion || lines.count > 1000 ? nil : .easeOut(duration: 0.18), value: lines.count)
+                .onChange(of: follow) { enabled in if enabled { proxy.scrollTo("end", anchor: .bottom) } }
+                .animation(reduceMotion || !animate || lines.count > 1000 ? nil : .easeOut(duration: 0.18), value: lines.count)
             }
         }
     }
     private func row(_ line: JournalLine) -> some View {
         HStack(alignment: .top, spacing: 7) {
-            Text(line.timestamp, format: .dateTime.hour().minute().second())
-                .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-                .monospacedDigit().frame(minWidth: 50, alignment: .leading)
+            if showTimestamps {
+                Text(line.timestamp, format: .dateTime.hour().minute().second())
+                    .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                    .monospacedDigit().frame(minWidth: 50, alignment: .leading)
+            }
             Image(systemName: symbol(line.level)).foregroundStyle(tint(line.level))
                 .font(.system(size: 10, weight: .semibold)).frame(width: 14)
             Text(line.text.isEmpty ? " " : line.text)

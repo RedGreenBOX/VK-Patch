@@ -1,3 +1,9 @@
+# 0.30.0
+- Replace tool-path sheet with native Settings scene and five-section visual interface.
+- Persist output, appearance, journal and worker preferences; resolve bundled tools dynamically.
+- Add explicit Java/AAPT2 and tool diagnostics with per-component results, safe stale workspace cleanup and reset.
+- Preserve strict patch validation and signing key; add preference persistence test.
+
 # 0.29.1
 - Explicitly sign AAPT2 variants and zipalign before app sealing; verify all architectures.
 - Preserve and validate signed temporary AAPT2 copy; preflight execution before full decode and add smoke checks.
