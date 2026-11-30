@@ -410,7 +410,7 @@ public enum Pipeline {
                 let resourceTable = GISResourceTable.audit(apk: unsigned, archive: inventory)
                 report.gisResourceAudit = resourceTable
                 activity("2ГИС: повторный анализ ID ресурсов в оставшихся DEX…")
-                let references = GISResourceReferences.scan(apk: unsigned, archive: APKArchive.read(unsigned, requireCaseInsensitivePaths: false), root: decoded, table: resourceTable) { done, total in
+                let references = GISResourceReferences.scan(apk: unsigned, archive: try APKArchive.read(unsigned, requireCaseInsensitivePaths: false), root: decoded, table: resourceTable) { done, total in
                     activity("Звук: ресурсы после удаления \(done)/\(total)")
                 }
                 report.gisResourceReferences = references
