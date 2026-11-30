@@ -331,7 +331,7 @@ public enum Engine {
         walk(root)
         return (hits.isEmpty ? source : doc.xmlString, hits)
     }
-    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, compatibleOnly: Bool = false, scanWorkers: Int? = nil, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
+    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, compatibleOnly: Bool = false, scanWorkers: Int? = nil, preserveResources: Bool = false, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
         progress?(0, 0, "Проверка каталога правил и манифеста…")
         try RuleCatalog.validate()
         let root = root.resolvingSymlinksInPath().standardizedFileURL
@@ -340,21 +340,28 @@ public enum Engine {
         guard manifestValues.isRegularFile == true, manifestValues.isSymbolicLink != true else {
             throw PatchError("AndroidManifest.xml должен быть обычным файлом.")
         }
-        let manifest = try XMLDocument(contentsOf: manifestURL, options: [])
-        guard let element = manifest.rootElement(), let package = element.attribute(forName: "package")?.stringValue,
-              let profile = ApplicationProfile(rawValue: package) else {
-            throw PatchError("Поддерживаются APK ВКонтакте (com.vkontakte.android) и VK Видео (com.vk.vkvideo).")
-        }
-        if let identity, identity.package != package || identity.isSplit {
-            throw PatchError("Пакет APK изменился между распознаванием и декомпиляцией.")
-        }
-        let selected = autoSelect ? Set(profile.patches) : requested
-        let incompatible = selected.subtracting(Set(profile.patches))
-        guard incompatible.isEmpty else {
-            throw PatchError("Выбранные модификации не относятся к \(profile.title). Выберите правильный профиль приложения.")
-        }
+        let manifest: XMLDocument?
+        let package: String
+        let actualIdentity: APKIdentity?
         let android = "http://schemas.android.com/apk/res/android"
-        if element.attribute(forName: "split") != nil || (try? manifest.nodes(forXPath: "//uses-split").isEmpty) == false || (try? manifest.nodes(forXPath: "//application").compactMap { ($0 as? XMLElement)?.attribute(forLocalName: "isSplitRequired", uri: android)?.stringValue }.contains("true")) == true { throw PatchError("Нужен самостоятельный universal APK, а не split APK.") }
+        if preserveResources {
+            let attributes = try FileManager.default.attributesOfItem(atPath: manifestURL.path)
+            guard let size = attributes[.size] as? NSNumber, size.intValue <= APKInspector.maxManifestBytes else { throw PatchError("Бинарный манифест слишком большой.") }
+            let raw = try APKInspector.parse(Data(contentsOf: manifestURL))
+            guard !raw.isSplit, let identity, raw == identity else { throw PatchError("Бинарный манифест не совпадает с исходным APK.") }
+            actualIdentity = raw; package = raw.package; manifest = nil
+        } else {
+            let doc = try XMLDocument(contentsOf: manifestURL, options: [])
+            guard let element = doc.rootElement(), let name = element.attribute(forName: "package")?.stringValue else { throw PatchError("Некорректный манифест APK.") }
+            if element.attribute(forName: "split") != nil || (try? doc.nodes(forXPath: "//uses-split").isEmpty) == false || (try? doc.nodes(forXPath: "//application").compactMap { ($0 as? XMLElement)?.attribute(forLocalName: "isSplitRequired", uri: android)?.stringValue }.contains("true")) == true { throw PatchError("Нужен самостоятельный universal APK, а не split APK.") }
+            package = name; manifest = doc; actualIdentity = identity
+        }
+        guard let profile = ApplicationProfile(rawValue: package) else { throw PatchError("Поддерживаются только ВКонтакте и VK Видео.") }
+        if let identity, identity.package != package || identity.isSplit { throw PatchError("Пакет APK изменился между распознаванием и декомпиляцией.") }
+        let selected = autoSelect ? Set(profile.patches) : requested
+        guard selected.isSubset(of: Set(profile.patches)) else { throw PatchError("Выбранные модификации не относятся к \(profile.title).") }
+        guard !preserveResources || !selected.contains(.manifestPrivacy) else { throw PatchError("Для изменения манифеста требуется обычный режим ресурсов.") }
+        let element = manifest?.rootElement()
         let fm = FileManager.default
         var enumerationErrors = 0
         guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles], errorHandler: { _, _ in enumerationErrors += 1; return true }) else { throw PatchError("Не удалось прочитать декодированный APK.") }
@@ -373,7 +380,7 @@ public enum Engine {
         }
         var hits: [Hit] = [], candidates: [Hit] = [], scanned = 0, skipped = 0
         var pending: [(url: URL, replacement: String, hits: [Hit])] = []
-        if selected.contains(.manifestPrivacy) {
+        if selected.contains(.manifestPrivacy), let manifest {
             let result = ManifestPrivacy.plan(manifest)
             hits += result.hits
             if !analysisOnly, let updated = result.updated {
@@ -404,7 +411,7 @@ public enum Engine {
                     guard canonical.path.hasPrefix(prefix) else { result.skipped += 1; continue }
                     let path = String(canonical.path.dropFirst(prefix.count)), parts = path.split(separator: "/")
                     let smali = url.pathExtension == "smali" && (parts.first?.hasPrefix("smali") ?? false)
-                    let layout = url.pathExtension == "xml" && parts.count >= 3 && parts[0] == "res" && parts[1].hasPrefix("layout")
+                    let layout = !preserveResources && url.pathExtension == "xml" && parts.count >= 3 && parts[0] == "res" && parts[1].hasPrefix("layout")
                     guard smali || layout else { continue }
                     guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
                           values.isRegularFile == true, values.isSymbolicLink != true,
@@ -454,7 +461,7 @@ public enum Engine {
         progress?(scanned, hits.count, "Сканирование завершено: \(scanned) файлов за \(String(format: "%.2f", scanDuration)) с · \(workers) потоков.")
         progress?(scanned, hits.count, "Проверка полноты и конфликтов правил…")
         let selection = Patch.allCases.filter { selected.contains($0) }
-        var report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: identity?.versionName ?? element.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: identity?.versionCode ?? element.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates), strict: strict)
+        var report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: actualIdentity?.versionName ?? element?.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: actualIdentity?.versionCode ?? element?.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates), strict: strict)
         if !analysisOnly {
             let approved = report.canApply ? selected : compatibleOnly && strict ? Set(report.compatiblePatches) : []
             if !approved.isEmpty {

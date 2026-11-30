@@ -2,7 +2,7 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 source "$SCRIPT_DIR/android-versions.sh"
-SDK="$(cd "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}" && pwd -P)
+SDK="$(cd "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}" && pwd -P)"
 manager="$SDK/cmdline-tools/latest/bin/sdkmanager"
 if [[ ! -x "$manager" ]]; then
   manager="$(command -v sdkmanager || true)"

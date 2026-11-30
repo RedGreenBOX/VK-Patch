@@ -24,6 +24,7 @@ jobs:
       - name: Verify environment
         run: |
           test "$(uname -m)" = arm64
+          for script in build-app.sh build-dmg.sh scripts/*.sh; do bash -n "$script"; done
           sw_vers
           # Newest Xcode supported on Sequoia, without requiring Tahoe.
           test -d /Applications/Xcode_26.3.app/Contents/Developer

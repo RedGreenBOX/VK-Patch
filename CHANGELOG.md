@@ -1,3 +1,9 @@
+# 0.28.0
+- Accept the exact escaped apostrophe spelling of the SAK SQL literal.
+- Use Apktool-patched AAPT2 for full reconstruction; preserve raw resources automatically when manifest changes are not selected.
+- Validate raw manifest identity; check raw resource roundtrip and synthetic resource names in smoke tests.
+- Repair Android SDK installation and smoke shell scripts; lint scripts in CI.
+
 # 0.27.0
 - Update Android SDK Build Tools to 37.0.0 and smoke-test SDK to API 37; install pinned stable packages when absent.
 - Upgrade checkout to 7.0.1, cache to 6.1.0, upload-artifact to 7.0.2.

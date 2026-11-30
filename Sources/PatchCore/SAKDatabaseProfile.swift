@@ -45,7 +45,8 @@ enum SAKDatabaseProfile {
     private static func containsLiteral(_ code: [String], _ value: String) -> Bool {
         code.contains { line in
             (line.hasPrefix("const-string ") || line.hasPrefix("const-string/jumbo ")) &&
-                line.hasSuffix(", \"" + value + "\"")
+                (line.hasSuffix(", \"" + value + "\"") ||
+                 line.hasSuffix(", \"" + value.replacingOccurrences(of: "'", with: "\\'") + "\""))
         }
     }
     static func prefix(rule: PrivacyProfile.Rule, registers: String, code: [String]) -> [String]? {

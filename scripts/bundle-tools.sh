@@ -38,6 +38,12 @@ if ! printf '%s  %s\n' "$APKTOOL_DIGEST" "$JAR" | shasum -a 256 -c - >/dev/null 
 fi
 cp "$JAR" "$ROOT/lib/apktool.jar"
 printf '%s  %s\n' "$APKTOOL_DIGEST" "$ROOT/lib/apktool.jar" | shasum -a 256 -c -
+# The official SDK aapt2 rejects synthetic resource names used in already
+# compiled APKs. Use Apktool's own patched universal binary for reconstruction.
+unzip -p "$ROOT/lib/apktool.jar" prebuilt/macosx/aapt2 > "$ROOT/bin/aapt2-apktool"
+chmod 755 "$ROOT/bin/aapt2-apktool"
+lipo "$ROOT/bin/aapt2-apktool" -verify_arch arm64
+"$ROOT/bin/aapt2-apktool" version
 curl -fL --retry 3 --connect-timeout 20 -o "$ROOT/licenses/apktool-LICENSE" 'https://raw.githubusercontent.com/iBotPeaches/Apktool/v3.0.3/LICENSE.md'
 cat > "$ROOT/licenses/SOURCES.txt" <<'EOF'
 Oracle JDK 27.0.1.1 ARM64: Oracle No-Fee Terms and Conditions (NFTC).
@@ -51,6 +57,8 @@ AOSP zipalign/aapt2/apksigner from Android SDK Build Tools 37.0.0 (Apache 2.0 an
 https://android.googlesource.com/platform/build/+/refs/heads/main/tools/zipalign/
 https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/tools/aapt2/
 https://android.googlesource.com/platform/tools/apksig/
+The patched aapt2 used for Apktool reconstruction is extracted from the SHA-256 verified Apktool 3.0.3 jar (prebuilt/macosx/aapt2). The SDK aapt2 remains available for fixture generation and diagnostics.
+https://github.com/iBotPeaches/Apktool/tree/v3.0.3
 Only these open-source Build-Tools components are copied, not the SDK.
 EOF
 cat > "$ROOT/bin/apktool" <<'EOF'
@@ -64,9 +72,9 @@ if [[ "${1:-}" == b || "${1:-}" == build ]]; then
   temp_root="$(cd "${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" && pwd -P)"
   work="$(mktemp -d "$temp_root/vkpatch-aapt.XXXXXXXX")"
   trap 'rm -rf "$work"' EXIT
-  cp "$here/aapt2" "$work/aapt2"
+  cp "$here/aapt2-apktool" "$work/aapt2"
   chmod 700 "$work/aapt2"
-  echo "Apktool: using a private writable aapt2 copy" >&2
+  echo "Apktool: using a private writable aapt2 copy (Apktool patched compiler)" >&2
   "$here/../jdk/bin/java" -Djava.awt.headless=true -Xmx4g "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@" --aapt "$work/aapt2"
   exit $?
 fi

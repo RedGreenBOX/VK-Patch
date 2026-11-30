@@ -1164,3 +1164,30 @@ extension PatchCoreTests {
         XCTAssertNil(bundled.bundledJavaCheck(resourceURL: nil))
     }
 }
+
+extension PatchCoreTests {
+    func testSAKReaderAcceptsBaksmaliEscapedApostrophe() {
+        let input = sakFixture(1).replacingOccurrences(of: " WHERE platform = '", with: " WHERE platform = \\'")
+        let (output, hits) = Engine.transformSmali(input, selected: [.sakDatabasePrivacy], file: "reader", structuralOnly: true)
+        XCTAssertEqual(hits.map(\.ruleID), [SAKDatabaseProfile.rules[1].id])
+        XCTAssertTrue(output.contains("vkpatch_sak_privacy_continue"))
+        let wrong = input.replacingOccurrences(of: " WHERE platform", with: " WHERE unrelated")
+        XCTAssertEqual(Engine.transformSmali(wrong, selected: [.sakDatabasePrivacy], file: "reader").0, wrong)
+    }
+    func testRawResourcesSkipBinaryLayoutsAndCheckManifestIdentity() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let layout = root.appendingPathComponent("res/layout")
+        try fm.createDirectory(at: layout, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let data = binaryManifest(package: ApplicationProfile.video.rawValue)
+        let identity = try APKInspector.parse(data)
+        try data.write(to: root.appendingPathComponent("AndroidManifest.xml"))
+        try Data([0xff, 0xff]).write(to: layout.appendingPathComponent("binary.xml"))
+        let report = try Engine.inspect(root: root, selected: [.video], analysisOnly: true, identity: identity, preserveResources: true)
+        XCTAssertEqual(report.package, ApplicationProfile.video.rawValue)
+        XCTAssertEqual(report.skippedFiles, 0)
+        XCTAssertThrowsError(try Engine.inspect(root: root, selected: [.manifestPrivacy], analysisOnly: false, identity: identity, preserveResources: true))
+        XCTAssertThrowsError(try Engine.inspect(root: root, selected: [.video], analysisOnly: true, preserveResources: true))
+    }
+}

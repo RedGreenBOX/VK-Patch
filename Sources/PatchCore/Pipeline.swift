@@ -158,10 +158,19 @@ public enum Pipeline {
         }
         activity("Проверка Java и Apktool пройдена.")
         let decoded = root.appendingPathComponent("decoded")
+        let preserveResources = !selected.contains(.manifestPrivacy)
+        if preserveResources {
+            activity("Быстрый режим: оригинальные ресурсы и бинарный манифест сохраняются; поиск XML-кандидатов отключён.")
+        } else {
+            activity("Изменение AndroidManifest: полная декомпиляция ресурсов, совместимый AAPT2 Apktool.")
+        }
         event(0, "Декомпиляция APK…")
-        _ = try run(tools.apktool, ["d", "-p", framework.path, "-o", decoded.path, input.path], 1)
+        var decodeArgs = ["d", "-p", framework.path, "-o", decoded.path]
+        if preserveResources { decodeArgs.append("--no-res") }
+        decodeArgs.append(input.path)
+        _ = try run(tools.apktool, decodeArgs, 1)
         event(1, "Поиск \(selected.count) категорий правил…")
-        let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers) { scanned, matches, message in
+        let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources) { scanned, matches, message in
             activity(message, scanned: scanned, matches: matches)
         }
         progress(Event(step: completed, total: total, message: report.diagnosticLines.joined(separator: "\n"), kind: .output))
