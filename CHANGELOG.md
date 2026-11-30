@@ -1,3 +1,8 @@
+# 0.13.0
+- Add two guarded SAK/statEvents database boundary rules for six known analytics tables.
+- Preserve original behavior for other tables, cleanup, registration parameters and transport.
+- Four new regression tests; runtime and complete build verification pending.
+
 # 0.12.0
 - Add four guarded analytics dispatch rules (Measurement service operations and VkMainTracker event fan-out).
 - Document the SAK / statEvents request factories and registration dependency; preserve shared transport and cleanup.

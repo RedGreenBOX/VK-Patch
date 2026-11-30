@@ -14,6 +14,8 @@ enum PrivacyProfile {
         case vpnPrimitiveWrite(String, Int)
         case sequenceQueue
         case sequenceSender
+        case sakWrite
+        case sakRead
     }
     struct Rule {
         let patch: Patch
@@ -78,6 +80,7 @@ enum PrivacyProfile {
         r.append(contentsOf: NativeTelemetryProfile.rules)
         r.append(contentsOf: SequenceTelemetryProfile.rules)
         r.append(contentsOf: AnalyticsDispatchProfile.rules)
+        r.append(contentsOf: SAKDatabaseProfile.rules)
         return r
     }()
     static let byID = Dictionary(uniqueKeysWithValues: rules.map { ($0.id, $0) })
@@ -113,6 +116,9 @@ enum PrivacyProfile {
         let isStatic = modifiers.contains("static")
         var replacement: [String]
         switch rule.action {
+        case .sakWrite, .sakRead:
+            guard !isStatic, let prefix = SAKDatabaseProfile.prefix(rule: rule, registers: parsed.registers, code: instructions) else { return nil }
+            replacement = [parsed.registers] + parsed.metadata + prefix + parsed.code
         case .sequenceQueue, .sequenceSender:
             guard !isStatic, let instructions = SequenceTelemetryProfile.replacement(rule: rule, code: instructions) else { return nil }
             replacement = Array(instructions.prefix(1)) + parsed.metadata + Array(instructions.dropFirst())

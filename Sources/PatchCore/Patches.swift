@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -29,6 +29,7 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .sequenceTelemetry: return "Очередь и отправка аналитики SBA"
     case .measurementDispatch: return "Внутренняя отправка событий Google Measurement"
     case .vkTrackerDispatch: return "Финальная рассылка событий VkMainTracker"
+    case .sakDatabasePrivacy: return "Очередь статистики SAK и statEvents"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -53,6 +54,7 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .sequenceTelemetry: return "Не сохраняет новые пакеты SBA; накопленные события исключаются локально без HTTP. Экспериментально."
     case .measurementDispatch: return "Блокирует передачу событий и рекламных показов в интерфейс Measurement; сохраняет очистку и инициализацию"
     case .vkTrackerDispatch: return "Блокирует рассылку объектов Event зарегистрированным трекерам; не отключает общую очередь"
+    case .sakDatabasePrivacy: return "Не записывает события в шесть известных таблиц аналитики и возвращает пустой набор при чтении; регистрация и транспорт не изменяются"
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {

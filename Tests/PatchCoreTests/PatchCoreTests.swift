@@ -540,3 +540,65 @@ extension PatchCoreTests {
         }
     }
 }
+
+extension PatchCoreTests {
+    private func sakFixture(_ index: Int, registerOverride: String? = nil) -> String {
+        let rule = SAKDatabaseProfile.rules[index]
+        let calls = index == 0 ? SAKDatabaseProfile.writerCalls : SAKDatabaseProfile.readerCalls
+        let literals = index == 0 ? SAKDatabaseProfile.writeLiterals : SAKDatabaseProfile.readLiterals
+        let body = ([registerOverride ?? (index == 0 ? "    .locals 5" : "    .locals 17")] +
+            literals.map { "    const-string v0, \"" + $0 + "\"" } +
+            calls.map { "    invoke-virtual {p0}, " + $0 } +
+            [index == 0 ? "    return v0" : "    return-object v0"]).joined(separator: "\n")
+        return smali(rule.owner, rule.signature, body: body)
+    }
+    func testSAKCatalog() {
+        XCTAssertEqual(CompatibilityCatalog.expected(.sakDatabasePrivacy), Set(SAKDatabaseProfile.rules.map(\.id)))
+        XCTAssertEqual(SAKDatabaseProfile.tables.count, 6)
+    }
+    func testSAKBlocksOnlyKnownTablesAndPreservesFallback() {
+        for index in 0...1 {
+            let input = sakFixture(index)
+            let (output, hits) = Engine.transformSmali(input, selected: [.sakDatabasePrivacy], file: "fixture")
+            XCTAssertEqual(hits.map(\.ruleID), [SAKDatabaseProfile.rules[index].id])
+            for table in SAKDatabaseProfile.tables {
+                XCTAssertTrue(output.contains("const-string v0, \"" + table + "\""))
+            }
+            let originalBody = input.components(separatedBy: "\n").dropFirst(4).dropLast(2).joined(separator: "\n")
+            XCTAssertTrue(output.contains("    :vkpatch_sak_privacy_continue\n" + originalBody))
+            XCTAssertTrue(output.contains("move-object/from16 v1, p1"))
+            XCTAssertEqual(Engine.transformSmali(output, selected: [.sakDatabasePrivacy], file: "fixture").0, output)
+            XCTAssertEqual(Engine.transformSmali(input, selected: [.sequenceTelemetry], file: "fixture").0, input)
+            if index == 0 { XCTAssertTrue(output.contains("const/4 v0, 0x0\n    return v0")) }
+            else { XCTAssertTrue(output.contains("invoke-direct {v0, v1, v2, v2}, " + SAKDatabaseProfile.emptyConstructor)) }
+        }
+    }
+    func testSAKRefusesDifferentSchemaOrRegisters() {
+        for index in 0...1 {
+            let input = sakFixture(index)
+            let calls = index == 0 ? SAKDatabaseProfile.writerCalls : SAKDatabaseProfile.readerCalls
+            let literals = index == 0 ? SAKDatabaseProfile.writeLiterals : SAKDatabaseProfile.readLiterals
+            for call in calls {
+                let changed = input.replacingOccurrences(of: call, with: "Lexample/Other;->x()V")
+                XCTAssertEqual(Engine.transformSmali(changed, selected: [.sakDatabasePrivacy], file: "fixture").0, changed)
+            }
+            for literal in literals {
+                let changed = input.replacingOccurrences(of: "\"" + literal + "\"", with: "\"unrelated\"")
+                XCTAssertEqual(Engine.transformSmali(changed, selected: [.sakDatabasePrivacy], file: "fixture").0, changed)
+            }
+            let changed = sakFixture(index, registerOverride: "    .locals 2")
+            XCTAssertEqual(Engine.transformSmali(changed, selected: [.sakDatabasePrivacy], file: "fixture").0, changed)
+        }
+    }
+    func testSAKDoesNotPatchSharedSenderOrCleanup() {
+        for (owner, signature) in [
+            ("Lxsna/cry0;", "d(Lxsna/fqy0$a;ZZLxsna/yim0;Z)V"),
+            (SAKDatabaseProfile.database, "d(Ljava/lang/String;)V"),
+            (SAKDatabaseProfile.database, "g(ZZ)Ljava/lang/String;"),
+            ("Lcom/vk/superapp/api/analytics/RegistrationStatParamsFactory;", "a()Ljava/util/ArrayList;")
+        ] {
+            let input = smali(owner, signature)
+            XCTAssertEqual(Engine.transformSmali(input, selected: [.sakDatabasePrivacy], file: "fixture").0, input)
+        }
+    }
+}
