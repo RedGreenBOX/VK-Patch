@@ -934,6 +934,20 @@ struct ContentView: View {
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
+                        if !report.signingLines.isEmpty {
+                            DisclosureGroup("Подпись APK и совместимость") {
+                                ForEach(Array(report.signingLines.enumerated()), id: \.offset) { _, line in
+                                    Text(line).font(.caption2).textSelection(.enabled)
+                                }
+                            }.font(.subheadline)
+                        }
+                        if let maxAudit = report.maxPrivacyAudit {
+                            DisclosureGroup("MAX: диагностика SDK") {
+                                ForEach(Array(maxAudit.lines.enumerated()), id: \.offset) { _, line in
+                                    Text(line).font(.caption2).textSelection(.enabled)
+                                }
+                            }.font(.subheadline)
+                        }
                         if let music = report.gisMusicInventory {
                             DisclosureGroup("SDK «Звук»: \(music.sdkClasses) классов · \(music.externalEdges) внешних связей") {
                                 VStack(alignment: .leading, spacing: 5) {

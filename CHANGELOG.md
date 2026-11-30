@@ -1,3 +1,9 @@
+# 0.62.0
+
+- Add MAX DEX namespace and manifest diagnostics distinguishing advertising ID clients from named ad rendering SDKs.
+- Record source/result certificate SHA-256 fingerprints after successful apksigner verification; expose comparison and explicit unknown state in JSON/UI and CLI.
+- Add parser tests and document limits: no key lineage, server login or runtime verification. Preserve 0.60.1 2GIS compaction.
+
 # 0.61.0
 
 - Extend universal analysis with 19 privacy categories and distinct permission/manifest, SDK, API, literal and heuristic evidence; bounded examples, exact counters, UI and JSON.

@@ -164,6 +164,9 @@ public struct Report: Codable, Sendable {
     public internal(set) var gisMusicPruning: GISMusicPruningResult? = nil
     public internal(set) var arm64Only: Bool? = nil
     public internal(set) var universalAds: UniversalAdReport? = nil
+    public internal(set) var maxPrivacyAudit: MAXPrivacyAudit? = nil
+    public internal(set) var sourceSigning: APKSigningAudit? = nil
+    public internal(set) var resultSigning: APKSigningAudit? = nil
     public var canApply: Bool {
         if let universalAds { return universalAds.canApply }
         guard !selected.isEmpty, !hits.isEmpty else { return false }
@@ -210,8 +213,20 @@ public struct Report: Codable, Sendable {
         }
         return "Правил: \(matchedRules)/\(expectedRules) · Категорий к применению: \(compatiblePatches.count)/\(selected.count)"
     }
+    public var signingLines: [String] {
+        var lines: [String] = []
+        if let sourceSigning { lines += ["Исходный APK:"] + sourceSigning.lines }
+        if let resultSigning {
+            lines += ["Итоговый APK:"] + resultSigning.lines
+            if let same = sourceSigning?.sameCurrentSigners(as: resultSigning) {
+                lines.append(same ? "Текущие сертификаты совпадают." : "Текущие сертификаты различаются.")
+            } else { lines.append("Сравнение сертификатов не подтверждено.") }
+        }
+        if !lines.isEmpty { lines.append("Не проверяет вход, ротацию ключей и политику обновления Android.") }
+        return lines
+    }
     public var diagnosticLines: [String] {
-        if let universalAds { return [analysisSummary] + universalAds.lines }
+        if let universalAds { return [analysisSummary] + universalAds.lines + signingLines + (maxPrivacyAudit?.lines ?? []) }
         var lines = [analysisSummary,
                      "Проверено файлов: \(scannedFiles) · Пропущено: \(skippedFiles) · Кандидатов: \(candidates.count)"]
         for item in compatibility {
@@ -228,6 +243,8 @@ public struct Report: Codable, Sendable {
         } else if !analysisOnly {
             lines.append("Патчи не записаны.")
         }
+        lines += signingLines
+        if let maxPrivacyAudit { lines += maxPrivacyAudit.lines }
         if let gisNativeAudit { lines += gisNativeAudit.lines }
         if let gisMusicInventory { lines += gisMusicInventory.lines }
         if let gisMusicBinaryAudit { lines += gisMusicBinaryAudit.lines }

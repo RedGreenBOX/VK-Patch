@@ -31,6 +31,12 @@ do {
         try writeJSON(identity)
         exit(identity.profile == nil ? 2 : 0)
     }
+    if args.count == 3, args[0] == "compare-signatures" {
+        let comparison = try APKSignatureComparison.compare(URL(fileURLWithPath: args[1]),
+            URL(fileURLWithPath: args[2]), tools: Tools.discover())
+        try writeJSON(comparison)
+        exit(comparison.sourceSigning.verified && comparison.candidateSigning.verified ? 0 : 2)
+    }
     if args.count == 2, args[0] == "ads" {
         let report = try Pipeline.run(input: URL(fileURLWithPath: args[1]), output: nil, selected: [], tools: Tools.discover(), universalAds: true) { event in
             FileHandle.standardError.write(Data(("[\(event.step)/\(event.total)] \(event.message)\n").utf8))
@@ -43,7 +49,7 @@ do {
         exit(0)
     }
     guard (2...3).contains(args.count), ["decoded", "apk"].contains(args[0]) else {
-        fail("Usage: VKPatchAudit identify <apk|apks> | catalog | ads <apk> | decoded <directory> [patch,patch] | apk <file> [patch,patch]")
+        fail("Usage: VKPatchAudit identify <apk|apks> | catalog | compare-signatures <source.apk> <candidate.apk> | ads <apk> | decoded <directory> [patch,patch] | apk <file> [patch,patch]")
     }
     let patches: Set<Patch>
     if args.count == 3 {

@@ -314,6 +314,14 @@ public enum Pipeline {
                 activity(message, scanned: scanned, matches: matches)
             }
         }
+        if profile == .maxMessenger && !allowSplitBase {
+            activity("MAX: проверка сертификатов исходного APK…")
+            report.sourceSigning = APKSigningAudit.read(input, tools: tools, log: root.appendingPathComponent("source-signing.log"))
+            if analysis {
+                activity("MAX: инвентаризация именованных SDK и компонентов манифеста…")
+                report.maxPrivacyAudit = MAXPrivacyScanner.inspect(input, archive: inventory)
+            }
+        }
         if profile == .gis && analysis && !universalAds {
             activity("2ГИС: поиск нативных ключей конфигурации и ссылок ARM64…")
             report.gisNativeAudit = GISNativeScanner.audit(root: decoded, inventory: inventory)
@@ -445,7 +453,16 @@ public enum Pipeline {
         event(5, "Подпись APK…")
         _ = try run(tools.apksigner, ["sign", "--ks", key.path, "--ks-key-alias", "vkpatch", "--ks-pass", "pass:android", "--key-pass", "pass:android", "--out", signed.path, aligned.path], 6)
         event(6, "Проверка подписи и выравнивания…")
-        _ = try run(tools.apksigner, ["verify", "--verbose", signed.path], 7)
+        let signingOutput = try run(tools.apksigner, ["verify", "--verbose", "--print-certs", signed.path], 7)
+        if profile == .maxMessenger && !allowSplitBase {
+            // Verification is still mandatory. A changed output format should
+            // not be mistaken for an identified signer.
+            do { report.resultSigning = try APKSigningAudit.parseVerified(signingOutput) }
+            catch { report.resultSigning = .init(verified: false, currentSigners: [], error: error.localizedDescription) }
+            if let resultSigning = report.resultSigning, report.sourceSigning?.sameCurrentSigners(as: resultSigning) == false {
+                activity("MAX: текущие сертификаты исходного и итогового APK различаются. Вход на сервер не проверен.")
+            }
+        }
         _ = try run(tools.zipalign, ["-c", "-P", "16", "4", signed.path], 8)
         activity("Проверка CRC всех записей готового APK…")
         _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
