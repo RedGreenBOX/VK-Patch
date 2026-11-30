@@ -135,14 +135,15 @@ enum UniversalJNIBridge {
             var matches: [UniversalJNIBridgeAudit.Match] = []
             var exportCount = 0, tableCount = 0, ambiguous = 0, unmatched = 0
             var indexed = 0, incomplete = audit.skipped.count
-            var seenDeclarations = Set<Int>(), shared = Set<Int>()
+            var exportHits: [String:Int] = [:], tableHits: [String:Int] = [:]
             func emit(_ library: String,_ va: UInt64,_ basis: String,_ symbol: String,_ ids: [Int]) {
                 guard !ids.isEmpty else { unmatched += 1; return }
                 if basis == "JNI export" { exportCount += 1 } else { tableCount += 1 }
                 if ids.count > 1 { ambiguous += 1 }
-                for id in ids {
-                    if !seenDeclarations.insert(id).inserted { shared.insert(id) }
-                }
+                // Aggregate matching relations by key, not by Cartesian product
+                // of every matching native entry and declaration.
+                if basis == "JNI export" { exportHits[symbol,default:0] += 1 }
+                else { tableHits[symbol,default:0] += 1 }
                 if matches.count < UniversalJNIBridge.maxMatches {
                     let samples: [Declaration] = ids.prefix(UniversalJNIBridge.maxExamplesPerMatch).map { entries[$0] }
                     matches.append(.init(library:library,functionVA:va,basis:basis,symbol:symbol,
@@ -163,13 +164,21 @@ enum UniversalJNIBridge {
                     emit(library.path,table.functionVA,"JNI table (owner unknown)",key,tables[key] ?? [])
                 }
             }
+            var matched = 0, competing = 0
+            for item in entries {
+                guard let names = UniversalJNIBridge.names(item) else { continue }
+                let count = (exportHits[names.short] ?? 0) +
+                    (exportHits[names.long] ?? 0) + (tableHits[item.name+item.descriptor] ?? 0)
+                if count > 0 { matched += 1 }
+                if count > 1 { competing += 1 }
+            }
             // Report ambiguity due to competing native entries separately
             // from ambiguity due to overload/class matches (different units).
             return .init(scannedClasses:scannedClasses,declarations:declarations,indexedDeclarations:entries.count,
                          skippedDeclarations:skipped,declarationLimited:limited,librariesIndexed:indexed,
                          incompleteLibraries:incomplete,exportMatches:exportCount,tableMatches:tableCount,
                          ambiguousMatches:ambiguous,unmatchedNativeEntries:unmatched,
-                         competingDeclarations:shared.count,matchedDeclarations:seenDeclarations.count,matches:matches)
+                         competingDeclarations:competing,matchedDeclarations:matched,matches:matches)
         }
     }
 }
