@@ -9,7 +9,11 @@ enum VK62209Profile {
         "Lcom/vk/api/generated/video/dto/VideoVideoAdsBannersDto;": (.video, ["overlay"]),
         "Lcom/vk/api/generated/video/dto/VideoVideoAdsSportSectionsDto;": (.videoSportAds, ["overlay"]),
         "Lcom/vk/api/generated/stories/dto/StoriesGetV5113ResponseDto;": (.vkStories, ["items"]),
-        "Lcom/vk/api/generated/shortVideo/dto/ShortVideoGetFeedDto;": (.vkClips, ["items"])
+        "Lcom/vk/api/generated/shortVideo/dto/ShortVideoGetFeedDto;": (.vkClips, ["items"]),
+        "Lcom/vk/api/generated/shortVideo/dto/ShortVideoGetGridShortVideosFeedDto;": (.vkClips, ["items"]),
+        "Lcom/vk/api/generated/shortVideo/dto/ShortVideoGetOwnerVideosFeedDto;": (.vkClips, ["items"]),
+        "Lcom/vk/api/generated/shortVideo/dto/ShortVideoGetRecomAlternativeFeedDto;": (.vkClips, ["items"]),
+        "Lcom/vk/api/generated/shortVideo/dto/ShortVideoGetSubscriptionsShortVideosFeedDto;": (.vkClips, ["items"])
     ]
     static func instructions(_ body: [String]) -> [String] {
         return body.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter {

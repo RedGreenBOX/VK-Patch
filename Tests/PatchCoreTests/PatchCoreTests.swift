@@ -656,10 +656,10 @@ extension PatchCoreTests {
 }
 
 extension PatchCoreTests {
-    func testWholeCatalogHas198DistinctRulesAcross50Categories() throws {
+    func testWholeCatalogHas210DistinctRulesAcross50Categories() throws {
         try RuleCatalog.validate()
-        XCTAssertEqual(RuleCatalog.entries.count, 198)
-        XCTAssertEqual(Set(RuleCatalog.entries.map(\.ruleID)).count, 198)
+        XCTAssertEqual(RuleCatalog.entries.count, 210)
+        XCTAssertEqual(Set(RuleCatalog.entries.map(\.ruleID)).count, 210)
         XCTAssertEqual(Set(RuleCatalog.entries.map(\.patch)).count, 50)
         XCTAssertEqual(PrivacyProfile.byID.count, PrivacyProfile.rules.count)
     }
@@ -776,11 +776,11 @@ extension PatchCoreTests {
 extension PatchCoreTests {
     func testApplicationProfilesKeepVKAndVideoIndependent() {
         XCTAssertEqual(ApplicationProfile.vk.patches.count, 29)
-        XCTAssertEqual(ApplicationProfile.video.patches.count, 16)
+        XCTAssertEqual(ApplicationProfile.video.patches.count, 18)
         XCTAssertTrue(ApplicationProfile.video.patches.contains(.videoBannerRequests))
         XCTAssertFalse(ApplicationProfile.vk.patches.contains(.videoBannerRequests))
         XCTAssertFalse(ApplicationProfile.video.patches.contains(.reporterTelemetry))
-        XCTAssertEqual(ApplicationProfile.video.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 58)
+        XCTAssertEqual(ApplicationProfile.video.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 73)
     }
     func testVideoTrackerTargetsRequireExactInvocation() {
         for rule in VKVideo57043Profile.rules {
@@ -987,6 +987,46 @@ extension PatchCoreTests {
         xml += chunk(0x102, 16, start)
         xml += chunk(0x103, 16, end)
         return Data(chunk(3, 8, xml))
+    }
+
+    func testAPKPackageSetIdentifiesBaseAndRejectsMismatchedMembers() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manifest = root.appendingPathComponent("AndroidManifest.xml")
+        let dex = root.appendingPathComponent("classes.dex")
+        try Data([1]).write(to: dex)
+        let log = root.appendingPathComponent("command.log")
+        func zip(_ name: String, _ files: [URL]) throws -> URL {
+            let target = root.appendingPathComponent(name)
+            _ = try Pipeline.command("/usr/bin/zip", ["-q", "-j", target.path] + files.map(\.path), log: log)
+            return target
+        }
+        let package = ApplicationProfile.video.rawValue
+        try binaryManifest(package: package).write(to: manifest)
+        let base = try zip("base.apk", [manifest, dex])
+        try binaryManifest(package: package, split: true).write(to: manifest)
+        let configuration = try zip("config.arm64_v8a.apk", [manifest])
+        let archive = try zip("bundle.apks", [base, configuration])
+
+        XCTAssertEqual(try APKInspector.identify(archive).profile, .video)
+        try APKPackageSet.withExtracted(archive) { extracted in
+            XCTAssertEqual(extracted.base.url.lastPathComponent, "base.apk")
+            XCTAssertEqual(extracted.configurations.map { $0.details.splitName }, ["config.arm64_v8a"])
+        }
+        XCTAssertEqual(OutputNaming.next(to: archive)?.lastPathComponent, "bundle-patched.apks")
+        let standalone = try zip("standalone.apks", [base])
+        XCTAssertEqual(try APKInspector.identify(standalone).profile, .video)
+        let onlySplit = try zip("incomplete.apks", [configuration])
+        XCTAssertThrowsError(try APKInspector.identify(onlySplit))
+
+        let codeSplit = try zip("code-split.apk", [manifest, dex])
+        let mixedCode = try zip("feature.apks", [base, codeSplit])
+        XCTAssertThrowsError(try APKInspector.identify(mixedCode))
+        try binaryManifest(package: ApplicationProfile.vk.rawValue, split: true).write(to: manifest)
+        let wrongSplit = try zip("other.apk", [manifest])
+        let wrongArchive = try zip("other.apks", [base, wrongSplit])
+        XCTAssertThrowsError(try APKInspector.identify(wrongArchive))
     }
 
     func testAPKIdentityRecognizesBothPackagesAndUnknown() throws {

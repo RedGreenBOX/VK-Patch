@@ -7,7 +7,7 @@ public enum OutputNaming {
         let stem = input.deletingPathExtension().lastPathComponent
         for index in 1...10_000 {
             let suffix = index == 1 ? "-patched" : "-patched-\(index)"
-            let candidate = folder.appendingPathComponent(stem + suffix + ".apk")
+            let candidate = folder.appendingPathComponent(stem + suffix + (input.pathExtension.lowercased() == "apks" ? ".apks" : ".apk"))
             if !fileManager.fileExists(atPath: candidate.path),
                (try? fileManager.destinationOfSymbolicLink(atPath: candidate.path)) == nil {
                 return candidate

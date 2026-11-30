@@ -5,9 +5,9 @@ final class GISProfileTests: XCTestCase {
     func testProfilesRemainIndependent() throws {
         try RuleCatalog.validate()
         XCTAssertEqual(ApplicationProfile.gis.patches.count, 16)
-        XCTAssertEqual(ApplicationProfile.gis.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 39)
+        XCTAssertEqual(ApplicationProfile.gis.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 40)
         XCTAssertEqual(ApplicationProfile.vk.patches.count, 29)
-        XCTAssertEqual(ApplicationProfile.video.patches.count, 16)
+        XCTAssertEqual(ApplicationProfile.video.patches.count, 18)
         XCTAssertEqual(Set(ApplicationProfile.vk.patches).intersection(ApplicationProfile.gis.patches), [.manifestPrivacy, .deviceData, .installedApps])
         XCTAssertEqual(Set(ApplicationProfile.video.patches).intersection(ApplicationProfile.gis.patches), [.manifestPrivacy, .deviceData, .installedApps])
         XCTAssertTrue(APKIdentity(package: ApplicationProfile.gis.rawValue, versionName: "7.32.0.641.22", versionCode: "282010641", isSplit: false).knownBuild)

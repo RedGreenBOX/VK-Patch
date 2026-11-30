@@ -26,7 +26,9 @@ struct APKArchive {
         return tail == "MANIFEST.MF" || tail.hasPrefix("SIG-") ||
             [".SF", ".RSA", ".DSA", ".EC"].contains { tail.hasSuffix($0) }
     }
-    static func read(_ url: URL, requireCaseInsensitivePaths: Bool = true) throws -> APKArchive {
+    enum Content { case application, resourceSplit, packageSet }
+
+    static func read(_ url: URL, requireCaseInsensitivePaths: Bool = true, content: Content = .application) throws -> APKArchive {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let length = try handle.seekToEnd()
@@ -102,8 +104,13 @@ struct APKArchive {
             }
             pos = end
         }
-        guard pos == data.count, let manifest = entries["AndroidManifest.xml"], manifest.size > 0,
-              entries["classes.dex"].map({ $0.size > 0 }) == true else { throw PatchError("APK не содержит полноценный манифест и classes.dex.") }
+        guard pos == data.count else { throw invalid }
+        if content != .packageSet {
+            guard let manifest = entries["AndroidManifest.xml"], manifest.size > 0,
+                  content == .resourceSplit || entries["classes.dex"].map({ $0.size > 0 }) == true else {
+                throw PatchError("В APK отсутствует манифест или обязательный classes.dex.")
+            }
+        }
         return APKArchive(entries: entries, archiveSize: length)
     }
     /// Only the two known ARM ABIs, with identical sets of library names.

@@ -20,7 +20,7 @@ enum ManifestPrivacy {
     }
     /// These are policy checks: an already-compliant manifest also passes.
     /// Preserve unrelated permissions, FCM registration, activities and providers.
-    static func plan(_ original: XMLDocument) -> (updated: String?, hits: [Hit]) {
+    static func plan(_ original: XMLDocument, selected: Set<Patch> = [.manifestPrivacy]) -> (updated: String?, hits: [Hit]) {
         guard let doc = try? XMLDocument(xmlString: original.xmlString, options: [.nodePreserveAll]),
               let root = doc.rootElement(), root.name == "manifest",
               let prefix = root.resolvePrefix(forNamespaceURI: uri), !prefix.isEmpty,
@@ -35,18 +35,32 @@ enum ManifestPrivacy {
             } else { return false }
             return true
         }
+        let values = selected.contains(.manifestPrivacy) ? Self.values : [:]
         let nodes = app.elements(forName: "meta-data")
         guard values.keys.allSatisfy({ key in nodes.filter { attr($0, "name") == key }.count <= 1 }) else { return (nil, []) }
         var hits: [Hit] = [], changed = false
         func hit(_ id: String, _ target: String) {
             hits.append(Hit(patch: .manifestPrivacy, file: "AndroidManifest.xml", target: target, ruleID: id))
         }
+        let featureRules = FeatureManifest.rules.filter { selected.contains($0.patch) }
+        for rule in featureRules {
+            let components = app.elements(forName: rule.element).filter {
+                let package = root.attribute(forName: "package")?.stringValue ?? ""
+                return attr($0, "name").map { FeatureManifest.canonical($0, package: package) } == rule.component
+            }
+            for component in components { component.detach(); changed = true }
+            hits.append(rule.hit)
+        }
         let permissions = (root.children ?? []).compactMap { $0 as? XMLElement }.filter {
-            ["uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"].contains($0.name ?? "") && (attr($0, "name").map(removedPermissions.contains) ?? false)
+            selected.contains(.manifestPrivacy) &&
+                ["uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"].contains($0.name ?? "") &&
+                (attr($0, "name").map(removedPermissions.contains) ?? false)
         }
         for node in permissions { node.detach(); changed = true }
-        for permission in removedPermissions.sorted() {
-            hit("manifest:permission:" + permission, permission + " — absent")
+        if selected.contains(.manifestPrivacy) {
+            for permission in removedPermissions.sorted() {
+                hit("manifest:permission:" + permission, permission + " — absent")
+            }
         }
         for (key, value) in values.sorted(by: { $0.key < $1.key }) {
             let existing = nodes.first { attr($0, "name") == key }

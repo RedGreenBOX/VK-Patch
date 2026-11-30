@@ -27,12 +27,13 @@ enum CompatibilityCatalog {
         .mapValues { Set($0.map(\.ruleID)) }
 
     static func expected(_ patch: Patch) -> Set<String> { rulesByPatch[patch] ?? [] }
-    static func assess(selected: [Patch], hits: [Hit], candidates: [Hit]) -> [Compatibility] {
+    static func assess(selected: [Patch], hits: [Hit], candidates: [Hit], profile: ApplicationProfile? = nil) -> [Compatibility] {
         let rules = Dictionary(grouping: hits, by: \.patch)
         let leads = Dictionary(grouping: candidates, by: \.patch)
         return selected.map { patch in
             let groups = Dictionary(grouping: (rules[patch] ?? []).compactMap(\.ruleID), by: { $0 })
             var expected = expected(patch)
+            if profile == .video { expected.remove(VKFeatureRules.clipsTabID) }
             if let policy = PrivacyCallSites.policyIDs[patch] {
                 let sites = groups.keys.filter { $0.hasPrefix(policy + ":") }
                 if !sites.isEmpty { expected = Set(sites) }

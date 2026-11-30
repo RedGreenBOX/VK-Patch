@@ -106,6 +106,22 @@ public enum Pipeline {
         return text
     }
     public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+        if input.pathExtension.lowercased() == "apks" {
+            guard !arm64Only, nativeOptions.isEmpty, dynamicNativeSHA == nil, !musicCleanup, !musicIsolation else {
+                throw PatchError("Оптимизация ARM64 и нативные патчи доступны для самостоятельного APK.")
+            }
+            return try runPackageSet(input: input, output: output, selected: requested, tools: tools,
+                autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, progress: progress)
+        }
+        return try runAPK(input: input, output: output, selected: requested, tools: tools,
+            autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers,
+            arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, progress: progress)
+    }
+
+    private static func runAPK(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools,
+                               autoSelect: Bool, compatibleOnly: Bool, scanWorkers: Int?, arm64Only: Bool = false,
+                               nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil,
+                               musicCleanup: Bool = false, musicIsolation: Bool = false, allowSplitBase: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         let inventory = try APKArchive.read(input, requireCaseInsensitivePaths: false)
@@ -114,8 +130,8 @@ public enum Pipeline {
         let needsCaseSensitive = (try? APKArchive.read(input)) == nil
         let identity = try APKInspector.identify(input)
         progress(Event(step: 0, total: total, message: "Структура APK: \(inventory.entries.count) файлов · \(inventory.dex.count) DEX · \(inventory.expandedSize / 1_048_576) МиБ распакованных данных.", kind: .activity))
-        guard !identity.isSplit else { throw PatchError("Нужен самостоятельный APK, а не split APK.") }
-        guard let profile = identity.profile else { throw PatchError("Неподдерживаемое приложение: \(identity.package).") }
+        guard !identity.isSplit || allowSplitBase else { throw PatchError("Для split APK откройте набор APKS.") }
+        guard let profile = ApplicationProfile(rawValue: identity.package) else { throw PatchError("Неподдерживаемое приложение: \(identity.package).") }
         if musicCleanup || musicIsolation {
             guard !analysis, profile == .gis, arm64Only, nativeOptions.contains(.zvukFlags) else {
                 throw PatchError("2ГИС: очистка SDK требует выбранного нативного патча «Звук» и ARM64-only.")
@@ -248,7 +264,7 @@ public enum Pipeline {
             activity("2ГИС: рассчитан экспериментальный план. Совпадение сигнатур не подтверждает работу Android.")
         }
         event(1, "Поиск в Smali: \(selected.count) категорий · \(RuleCatalog.entries.filter { selected.contains($0.patch) }.count) правил…")
-        var report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources) { scanned, matches, message in
+        var report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources, allowSplitBase: allowSplitBase) { scanned, matches, message in
             activity(message, scanned: scanned, matches: matches)
         }
         if profile == .gis && analysis {
@@ -315,15 +331,15 @@ public enum Pipeline {
         _ = try run(tools.apktool, [rawCommand, "--jobs", String(jobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
         guard try APKInspector.readManifest(unsigned) == expectedManifest else { throw PatchError("Пересборка изменила бинарный манифест.") }
         activity("Проверка сохранности файлов и DEX после пересборки…")
-        try inventory.verifyRebuilt(APKArchive.read(unsigned, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
+        try inventory.verifyRebuilt(APKArchive.read(unsigned, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
         let rebuiltIdentity = try APKInspector.identify(unsigned)
         guard rebuiltIdentity == identity else { throw PatchError("После пересборки изменились пакет, версия или split-статус APK.") }
         event(3, "Пересборка завершена. Выравнивание…")
         _ = try run(tools.zipalign, ["-P", "16", "-f", "4", unsigned.path, aligned.path], 4)
         event(4, "Подготовка локального тестового ключа…")
-        let keyDir = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("VKPatchStudio", isDirectory: true)
+        let key = try localSigningKey()
+        let keyDir = key.deletingLastPathComponent()
         try fm.createDirectory(at: keyDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let key = keyDir.appendingPathComponent("local-test.p12")
         if !fm.fileExists(atPath: key.path) {
             let tempKey = keyDir.appendingPathComponent(UUID().uuidString + ".p12")
             defer { try? fm.removeItem(at: tempKey) }
@@ -338,7 +354,7 @@ public enum Pipeline {
         _ = try run(tools.zipalign, ["-c", "-P", "16", "4", signed.path], 8)
         activity("Проверка CRC всех записей готового APK…")
         _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
-        try inventory.verifyRebuilt(APKArchive.read(signed, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
+        try inventory.verifyRebuilt(APKArchive.read(signed, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
         let signedManifest = try APKInspector.readManifest(signed)
         guard signedManifest == expectedManifest, try APKInspector.parse(signedManifest) == identity else { throw PatchError("Проверка итогового манифеста не пройдена.") }
         if let nativePlan {
@@ -364,4 +380,86 @@ public enum Pipeline {
         event(7, "Готово: \(output.lastPathComponent)")
         return report
     }
+    private static func localSigningKey() throws -> URL {
+        try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                    appropriateFor: nil, create: true)
+            .appendingPathComponent("VKPatchStudio/local-test.p12")
+    }
+
+    private static func runPackageSet(input: URL, output: URL?, selected: Set<Patch>, tools: Tools,
+                                      autoSelect: Bool, compatibleOnly: Bool, scanWorkers: Int?,
+                                      progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+        let fm = FileManager.default
+        let total = totalStages(analysis: output == nil)
+        if let output {
+            guard output.isFileURL, output.pathExtension.lowercased() == "apks",
+                  !fm.fileExists(atPath: output.path),
+                  (try? fm.destinationOfSymbolicLink(atPath: output.path)) == nil else {
+                throw PatchError("Выберите новое имя для выходного APKS.")
+            }
+        }
+        progress(Event(step: 0, total: total, message: "Проверка состава APKS…"))
+        return try APKPackageSet.withExtracted(input) { package in
+            let root = package.workspace
+            let staging = root.appendingPathComponent("signed-members", isDirectory: true)
+            try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+            let baseOutput = staging.appendingPathComponent(package.base.url.lastPathComponent)
+            progress(Event(step: 0, total: total, message: "Найден базовый APK и \(package.configurations.count) конфигурационных APK.", kind: .activity))
+            let report = try runAPK(input: package.base.url, output: output == nil ? nil : baseOutput,
+                selected: selected, tools: tools, autoSelect: autoSelect, compatibleOnly: compatibleOnly,
+                scanWorkers: scanWorkers, allowSplitBase: !package.configurations.isEmpty) { event in
+                    if output == nil || event.step < total - 1 { progress(event) }
+                }
+            guard let output, report.canPublish else { return report }
+            func log(_ name: String, _ path: String, _ args: [String]) throws -> String {
+                try command(path, args, log: root.appendingPathComponent(name + ".log"))
+            }
+            func fingerprints(_ url: URL, label: String) throws -> Set<String> {
+                let info = try log(label, tools.apksigner, ["verify", "--print-certs", url.path])
+                let digests = Set(info.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+                    guard line.hasPrefix("Signer #"), let suffix = line.range(of: " certificate SHA-256 digest: ") else { return nil }
+                    let value = line[suffix.upperBound...].trimmingCharacters(in: .whitespaces)
+                    return value.count == 64 && value.allSatisfy(\.isHexDigit) ? value.lowercased() : nil
+                })
+                guard digests.count == 1 else { throw PatchError("Не удалось однозначно определить сертификат APK.") }
+                return digests
+            }
+            let key = try localSigningKey()
+            let sourceCerts = try package.configurations.isEmpty ? [] : fingerprints(package.base.url, label: "source-base")
+            let outputCerts = try package.configurations.isEmpty ? [] : fingerprints(baseOutput, label: "signed-base")
+            var members = [baseOutput]
+            for (index, member) in package.configurations.enumerated() {
+                progress(Event(step: total - 2, total: total,
+                    message: "Конфигурационные APK: \(index + 1)/\(package.configurations.count) · \(member.url.lastPathComponent)", kind: .activity))
+                guard try fingerprints(member.url, label: "source-split-\(index)") == sourceCerts else {
+                    throw PatchError("Оригинальные APK в наборе подписаны разными сертификатами.")
+                }
+                let aligned = root.appendingPathComponent("aligned-split-\(index).apk")
+                let signed = staging.appendingPathComponent(member.url.lastPathComponent)
+                _ = try log("align-split-\(index)", tools.zipalign, ["-P", "16", "-f", "4", member.url.path, aligned.path])
+                _ = try log("sign-split-\(index)", tools.apksigner, ["sign", "--ks", key.path,
+                    "--ks-key-alias", "vkpatch", "--ks-pass", "pass:android", "--key-pass", "pass:android",
+                    "--out", signed.path, aligned.path])
+                guard try fingerprints(signed, label: "signed-split-\(index)") == outputCerts else {
+                    throw PatchError("Переподписанные APK получили разные сертификаты.")
+                }
+                _ = try log("check-split-\(index)", tools.zipalign, ["-c", "-P", "16", "4", signed.path])
+                try member.inventory.verifyRebuilt(APKArchive.read(signed, requireCaseInsensitivePaths: false, content: .resourceSplit), preserveResources: true)
+                members.append(signed)
+            }
+            progress(Event(step: total - 1, total: total, message: "Упаковка APKS…"))
+            let staged = output.deletingLastPathComponent().appendingPathComponent(".vkpatch-\(UUID().uuidString).apks")
+            defer { try? fm.removeItem(at: staged) }
+            _ = try log("pack", "/usr/bin/zip", ["-0", "-q", "-j", staged.path] + members.map(\.path))
+            _ = try log("verify-package", "/usr/bin/unzip", ["-tq", staged.path])
+            let packed = try APKArchive.read(staged, content: .packageSet)
+            guard Set(packed.entries.keys) == Set(members.map(\.lastPathComponent)) else {
+                throw PatchError("Состав собранного APKS отличается от проверенного набора.")
+            }
+            try fm.moveItem(at: staged, to: output)
+            progress(Event(step: total, total: total, message: "Готово: \(output.lastPathComponent)"))
+            return report
+        }
+    }
+
 }

@@ -4,7 +4,7 @@ import XCTest
 
 final class BinaryManifestPrivacyTests: XCTestCase {
     private func fixture(utf8: Bool) -> Data {
-        let strings = ["name","value","manifest","package","com.vkontakte.android","http://schemas.android.com/apk/res/android","android","application","uses-permission","com.google.android.gms.permission.AD_ID","android.permission.INTERNET","meta-data","firebase_crashlytics_collection_enabled","unrelated_metadata","kept","android.permission.QUERY_ALL_PACKAGES","android.permission.ACCESS_ADSERVICES_AD_ID"]
+        let strings = ["name","value","manifest","package","com.vkontakte.android","http://schemas.android.com/apk/res/android","android","application","uses-permission","com.google.android.gms.permission.AD_ID","android.permission.INTERNET","meta-data","firebase_crashlytics_collection_enabled","unrelated_metadata","kept","android.permission.QUERY_ALL_PACKAGES","android.permission.ACCESS_ADSERVICES_AD_ID","activity",".activities.AssistantSendMsgActivity","intent-filter","com.vk.clips.edit.editor.ClipsChoosePreviewActivity"]
         let none = 0xffffffff
         func h(_ n: Int) -> [UInt8] { [UInt8(truncatingIfNeeded: n),UInt8(truncatingIfNeeded: n >> 8)] }
         func w(_ n: Int) -> [UInt8] { h(n)+h(n >> 16) }
@@ -42,6 +42,8 @@ final class BinaryManifestPrivacyTests: XCTestCase {
         result += start(7,[])
         result += start(11,[attr(5,0,3,12),attr(5,1,0x12,none)])+end(11)
         result += start(11,[attr(5,0,3,13),attr(5,1,3,14)])+end(11)
+        result += start(17,[attr(5,0,3,18)])+start(19,[])+end(19)+end(17)
+        result += start(17,[attr(5,0,3,20)])+end(17)
         result += end(7)+end(2)+chunk(0x101,16,head+w(6)+w(5))
         return Data(chunk(3,8,result))
     }
@@ -56,6 +58,19 @@ final class BinaryManifestPrivacyTests: XCTestCase {
             XCTAssertNil(try BinaryManifestPrivacy.plan(updated).updated)
             XCTAssertThrowsError(try BinaryManifestPrivacy.plan(Data(input.dropLast())))
         }
+    }
+
+    func testFeatureManifestRemovesOnlySelectedComponentSubtrees() throws {
+        let input = fixture(utf8: true)
+        let assistant = try BinaryManifestPrivacy.plan(input, selected: [.vkMarusia])
+        let withoutAssistant = try XCTUnwrap(assistant.updated)
+        XCTAssertEqual(assistant.hits.count, 2)
+        XCTAssertNil(try BinaryManifestPrivacy.plan(withoutAssistant, selected: [.vkMarusia]).updated)
+        let clips = try BinaryManifestPrivacy.plan(withoutAssistant, selected: [.vkClips])
+        let withoutClips = try XCTUnwrap(clips.updated)
+        XCTAssertEqual(try APKInspector.parse(input), try APKInspector.parse(withoutClips))
+        XCTAssertNil(try BinaryManifestPrivacy.plan(withoutClips, selected: [.vkMarusia, .vkClips]).updated)
+        XCTAssertNotNil(try BinaryManifestPrivacy.plan(withoutClips).updated)
     }
 
     func testRawEngineAppliesBinaryManifestWithoutResourceChanges() throws {
