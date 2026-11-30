@@ -18,8 +18,20 @@ cp "$BT/NOTICE.txt" "$ROOT/licenses/android-build-tools-NOTICE.txt"
 for binary in "$ROOT/bin/zipalign" "$ROOT/bin/aapt2" "$ROOT/jdk/bin/java" "$ROOT/jdk/bin/keytool"; do
   lipo "$binary" -verify_arch arm64
 done
-curl -fL --retry 3 --connect-timeout 20 -o "$ROOT/lib/apktool.jar" 'https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar'
-echo "dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423  $ROOT/lib/apktool.jar" | shasum -a 256 -c -
+APKTOOL_DIGEST=dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423
+CACHE="$HOME/.cache/vkpatch-tools"
+mkdir -p "$CACHE"
+JAR="$CACHE/apktool_3.0.3.jar"
+if ! printf '%s  %s\n' "$APKTOOL_DIGEST" "$JAR" | shasum -a 256 -c - >/dev/null 2>&1; then
+  TMP="$(mktemp "$CACHE/apktool.XXXXXXXX")"
+  trap 'rm -f "$TMP"' EXIT
+  curl -fL --retry 3 --connect-timeout 20 -o "$TMP" 'https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar'
+  printf '%s  %s\n' "$APKTOOL_DIGEST" "$TMP" | shasum -a 256 -c -
+  mv -f "$TMP" "$JAR"
+  trap - EXIT
+fi
+cp "$JAR" "$ROOT/lib/apktool.jar"
+printf '%s  %s\n' "$APKTOOL_DIGEST" "$ROOT/lib/apktool.jar" | shasum -a 256 -c -
 curl -fL --retry 3 --connect-timeout 20 -o "$ROOT/licenses/apktool-LICENSE" 'https://raw.githubusercontent.com/iBotPeaches/Apktool/v3.0.3/LICENSE.md'
 cat > "$ROOT/licenses/SOURCES.txt" <<'EOF'
 Eclipse Temurin JDK 21: GPL-2.0 with Classpath Exception; see jdk/legal and jdk/release.

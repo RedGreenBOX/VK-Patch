@@ -30,6 +30,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Cache pinned Apktool
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/vkpatch-tools
+          key: vkpatch-apktool-3.0.3-dbf930b0
       - name: Test
         shell: bash
         run: |

@@ -643,3 +643,46 @@ extension PatchCoreTests {
         XCTAssertFalse(report.canApply)
     }
 }
+
+extension PatchCoreTests {
+    func testScanPlanIncludesAllExactPrivacyTargets() {
+        for rule in PrivacyProfile.rules {
+            let plan = Engine.ScanPlan(selected: [rule.patch], structuralOnly: true)
+            XCTAssertTrue(plan.includesClass(rule.owner), rule.id)
+            XCTAssertTrue(plan.includesMethod(cls: rule.owner, signature: rule.signature), rule.id)
+        }
+        for (owner, spec) in VK62209Profile.fields {
+            let plan = Engine.ScanPlan(selected: [spec.0], structuralOnly: true)
+            XCTAssertTrue(plan.includesMethod(cls: owner, signature: "x()Ljava/util/List;"))
+        }
+        for rule in ListFilterProfile.rules {
+            let plan = Engine.ScanPlan(selected: [rule.patch], structuralOnly: true)
+            XCTAssertTrue(plan.includesMethod(cls: rule.owner, signature: "x()Ljava/util/List;"))
+        }
+        let plan = Engine.ScanPlan(selected: [.localMusicLimit], structuralOnly: true)
+        XCTAssertTrue(plan.includesMethod(cls: MusicLimitProfile.owner, signature: MusicLimitProfile.signature))
+    }
+    func testScanPlanPreservesCandidatesOnlyWhenRequested() {
+        let owner = "Lcom/vk/Test;"
+        let plan = Engine.ScanPlan(selected: [.music], structuralOnly: false)
+        let strict = Engine.ScanPlan(selected: [.music], structuralOnly: true)
+        XCTAssertTrue(plan.includesMethod(cls: owner, signature: "isAudioAdsEnabled()Z"))
+        XCTAssertFalse(plan.includesMethod(cls: owner, signature: "isVideoAdsEnabled()Z"))
+        XCTAssertFalse(strict.includesClass(owner))
+        XCTAssertFalse(plan.includesClass("Lcom/unrelated/Test;"))
+        XCTAssertFalse(plan.includesMethod(cls: owner, signature: "isAudioAdsEnabled(I)Z"))
+    }
+    func testFastScanPreservesUntouchedTextAndNonLeadingClass() {
+        let input = "# comment\n\n" + smali("Lcom/other/Test;")
+        XCTAssertEqual(Engine.transformSmali(input, selected: Set(Patch.allCases), file: "x").0, input)
+        let candidate = "# comment\n\n" + smali()
+        XCTAssertEqual(Engine.transformSmali(candidate, selected: [.music], file: "x").1.count, 1)
+        XCTAssertEqual(Engine.transformSmali(candidate, selected: [.music], file: "x", structuralOnly: true).0, candidate)
+    }
+    func testFastScanKeepsUnrelatedMethodsInMatchedClass() {
+        let input = smali() + "\n.method public untouched()V\n    .locals 0\n    return-void\n.end method\n"
+        let (output, hits) = Engine.transformSmali(input, selected: [.music], file: "x")
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertTrue(output.contains(".method public untouched()V\n    .locals 0\n    return-void\n.end method\n"))
+    }
+}

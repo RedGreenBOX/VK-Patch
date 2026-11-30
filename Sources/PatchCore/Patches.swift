@@ -133,15 +133,67 @@ public enum Engine {
         }
         return inside ? (nil, []) : (code, annotations)
     }
+    struct ScanPlan: Sendable {
+        let exact: Set<String>
+        let exactOwners: Set<String>
+        let listOwners: Set<String>
+        let candidateFlags: Set<String>
+        init(selected: Set<Patch>, structuralOnly: Bool) {
+            var identities = Set(PrivacyProfile.rules.filter { selected.contains($0.patch) }.map(\.id))
+            if selected.contains(.localMusicLimit) {
+                identities.insert(MusicLimitProfile.owner + "->" + MusicLimitProfile.signature)
+            }
+            if selected.contains(.banners) {
+                identities.formUnion(structuralOnly ? CompatibilityCatalog.sdkRules : Engine.sdk)
+            }
+            exact = identities
+            exactOwners = Set(identities.compactMap { $0.components(separatedBy: "->").first })
+            var owners = Set(VK62209Profile.fields.filter { selected.contains($0.value.0) }.map(\.key))
+            owners.formUnion(ListFilterProfile.rules.filter { selected.contains($0.patch) }.map(\.owner))
+            listOwners = owners
+            candidateFlags = structuralOnly ? [] : Set(Engine.flags.filter { selected.contains($0.key) }.flatMap(\.value))
+        }
+        func includesClass(_ cls: String) -> Bool {
+            exactOwners.contains(cls) || listOwners.contains(cls) ||
+                (!candidateFlags.isEmpty && Engine.vkClass(cls))
+        }
+        func includesMethod(cls: String, signature: String) -> Bool {
+            exact.contains(cls + "->" + signature) ||
+                (listOwners.contains(cls) && signature.hasSuffix("()Ljava/util/List;")) ||
+                (signature.hasSuffix("()Z") && Engine.vkClass(cls) &&
+                    candidateFlags.contains(String(signature.dropLast(3))))
+        }
+    }
+
     public static func transformSmali(_ source: String, selected: Set<Patch>, file: String, availableClasses: Set<String>? = nil, structuralOnly: Bool = false) -> (String, [Hit]) {
+        let plan = ScanPlan(selected: selected, structuralOnly: structuralOnly)
+        return transformSmali(source, selected: selected, file: file, availableClasses: availableClasses, structuralOnly: structuralOnly, plan: plan)
+    }
+
+    private static func transformSmali(_ source: String, selected: Set<Patch>, file: String, availableClasses: Set<String>?, structuralOnly: Bool, plan: ScanPlan) -> (String, [Hit]) {
+        // Apktool puts the .class declaration on the first line. Retain the
+        // original fallback for other valid input layouts.
+        let first = source.prefix(while: { $0 != "\n" }).trimmingCharacters(in: .whitespacesAndNewlines)
+        let declaration: String?
+        if first.hasPrefix(".class ") {
+            declaration = first
+        } else {
+            declaration = source.components(separatedBy: "\n").first { $0.trimmingCharacters(in: .whitespaces).hasPrefix(".class ") }
+        }
+        guard let declaration, let cls = declaration.split(whereSeparator: \.isWhitespace).last.map(String.init),
+              plan.includesClass(cls) else { return (source, []) }
         let lines = source.components(separatedBy: "\n")
-        guard let declaration = lines.first(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix(".class ") }), let cls = declaration.split(whereSeparator: { $0.isWhitespace }).last.map(String.init) else { return (source, []) }
         var out: [String] = [], hits: [Hit] = [], i = 0
         while i < lines.count {
             let header = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
             guard header.hasPrefix(".method "), let end = lines[(i+1)...].firstIndex(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == ".end method" }) else { out.append(lines[i]); i += 1; continue }
             let words = header.split(whereSeparator: { $0.isWhitespace }).map(String.init)
             let sig = words.last ?? ""
+            guard plan.includesMethod(cls: cls, signature: sig) else {
+                out += lines[i...end]
+                i = end + 1
+                continue
+            }
             let name = String(sig.prefix(while: { $0 != "(" }))
             let body = lines[(i+1)..<end]
             if selected.contains(.localMusicLimit), let replacement = MusicLimitProfile.transform(cls: cls, signature: sig, modifiers: words, body: Array(body)) {
@@ -150,7 +202,8 @@ public enum Engine {
                 i = end + 1
                 continue
             }
-            if let (rule, replacement) = PrivacyProfile.transform(cls: cls, signature: sig, modifiers: words, body: Array(body)), selected.contains(rule.patch) {
+            if let candidate = PrivacyProfile.byID[cls + "->" + sig], selected.contains(candidate.patch),
+               let (rule, replacement) = PrivacyProfile.transform(cls: cls, signature: sig, modifiers: words, body: Array(body)) {
                 out += [lines[i]] + replacement + [lines[end]]
                 hits.append(Hit(patch: rule.patch, file: file, target: cls + "->" + sig, ruleID: rule.id))
                 i = end + 1
@@ -189,7 +242,7 @@ public enum Engine {
             } else { out += lines[i...end] }
             i = end + 1
         }
-        return (out.joined(separator: "\n"), hits)
+        return (hits.isEmpty ? source : out.joined(separator: "\n"), hits)
     }
     public static func transformLayout(_ source: String, selected: Set<Patch>, file: String) -> (String, [Hit]) {
         guard let doc = try? XMLDocument(xmlString: source, options: [.nodePreserveAll]), let root = doc.rootElement() else { return (source, []) }
@@ -229,7 +282,7 @@ public enum Engine {
         var enumerationErrors = 0
         guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles], errorHandler: { _, _ in enumerationErrors += 1; return true }) else { throw PatchError("Не удалось прочитать декодированный APK.") }
         var availableClasses = Set<String>()
-        let required = Set(ListFilterProfile.rules.flatMap(\.excluded))
+        let required = Set(ListFilterProfile.rules.filter { selected.contains($0.patch) }.flatMap(\.excluded))
         let directories = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]).filter { $0.lastPathComponent == "smali" || $0.lastPathComponent.hasPrefix("smali_classes") }
         for cls in required {
             let relative = String(cls.dropFirst().dropLast()) + ".smali"
@@ -250,9 +303,11 @@ public enum Engine {
                 pending.append((root.appendingPathComponent("AndroidManifest.xml"), updated))
             }
         }
+        let scanPlan = ScanPlan(selected: selected, structuralOnly: false)
+        let strictPlan = ScanPlan(selected: selected, structuralOnly: true)
+        let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
         for case let url as URL in enumerator {
             let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
-            let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
             guard canonical.path.hasPrefix(prefix) else { skipped += 1; continue }
             let path = String(canonical.path.dropFirst(prefix.count)), parts = path.split(separator: "/")
             let smali = url.pathExtension == "smali" && (parts.first?.hasPrefix("smali") ?? false)
@@ -261,13 +316,15 @@ public enum Engine {
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true, let source = try? String(contentsOf: url, encoding: .utf8) else { skipped += 1; continue }
             scanned += 1
-            let (changed, found) = smali ? transformSmali(source, selected: selected, file: path, availableClasses: availableClasses) : transformLayout(source, selected: selected, file: path)
+            let (changed, found) = smali ? transformSmali(source, selected: selected, file: path, availableClasses: availableClasses, structuralOnly: false, plan: scanPlan) : transformLayout(source, selected: selected, file: path)
             candidates += found.filter { $0.ruleID == nil }
             if strict {
                 let structural = found.filter { $0.ruleID != nil }
                 hits += structural
                 if !analysisOnly, !structural.isEmpty {
-                    let replacement = transformSmali(source, selected: selected, file: path, availableClasses: availableClasses, structuralOnly: true).0
+                    // Reuse the first pass whenever it found no heuristic edits.
+                    let replacement = found.allSatisfy { $0.ruleID != nil } ? changed :
+                        transformSmali(source, selected: selected, file: path, availableClasses: availableClasses, structuralOnly: true, plan: strictPlan).0
                     pending.append((url, replacement))
                 }
             } else {

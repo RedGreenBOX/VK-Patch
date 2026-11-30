@@ -1,3 +1,9 @@
+# 0.15.0
+- Index selected patch targets once per scan; skip unrelated classes and methods before body parsing.
+- Reuse strict transformation when no heuristic hits exist; preserve original text for untouched files.
+- Build only the GUI release product and cache the SHA-256-pinned Apktool JAR.
+- Four regression tests; full-APK benchmark pending.
+
 # 0.14.0
 - Add collision-safe rule catalog and stricter global preflight; reject unknown and overlapping targets.
 - Add read-only VKPatchAudit CLI and independent Linux CI with diagnostics artifacts.
