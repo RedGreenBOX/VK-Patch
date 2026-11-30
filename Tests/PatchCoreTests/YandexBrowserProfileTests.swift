@@ -5,7 +5,7 @@ final class YandexBrowserProfileTests: XCTestCase {
     func testIsolationAndCatalog() throws {
         let profile = ApplicationProfile.yandexBrowser
         XCTAssertEqual(profile.rawValue, "com.yandex.browser")
-        XCTAssertEqual(Set(profile.patches), [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .yandexAliceSilentPush, .yandexAppsFlyerEvents, .manifestPrivacy])
+        XCTAssertEqual(Set(profile.patches), [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .yandexAliceSilentPush, .yandexAppsFlyerEvents, .yandexMetricaContext, .yandexMetricaWebView, .manifestPrivacy])
         XCTAssertFalse(profile.recommended.contains(.yandexAliceWakeup))
         for other in ApplicationProfile.allCases where other != profile {
             XCTAssertFalse(other.patches.contains(.yandexMetrica))
@@ -13,7 +13,9 @@ final class YandexBrowserProfileTests: XCTestCase {
         }
         XCTAssertFalse(profile.recommended.contains(.yandexAliceSilentPush))
         XCTAssertFalse(profile.recommended.contains(.yandexAppsFlyerEvents))
-        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 37)
+        XCTAssertFalse(profile.recommended.contains(.yandexMetricaWebView))
+        XCTAssertTrue(profile.recommended.contains(.yandexMetricaContext))
+        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 46)
         try RuleCatalog.validate()
     }
 
@@ -123,6 +125,32 @@ final class YandexBrowserProfileTests: XCTestCase {
             XCTAssertEqual(output.components(separatedBy: scope + "->exit").count, 3)
             XCTAssertEqual(Engine.transformSmali(fixture, selected: [.yandexPushAnalytics], file: "fixture", structuralOnly: true).0, fixture)
         }
+    }
+
+    func testMetricaContextRequiresExactDelegate() throws {
+        let owner = YandexBrowser1928364978Profile.owner
+        let config = "Lio/appmetrica/analytics/impl/F0;->c()Lio/appmetrica/analytics/impl/Bd;"
+        let delegate = "Lio/appmetrica/analytics/impl/Bd;->setUserProfileID(Ljava/lang/String;)V"
+        let input = ".class public " + owner + "\n.super Ljava/lang/Object;\n.method public static d(" + owner + "Ljava/lang/String;)V\n    .locals 0\n    invoke-static {}, " + config + "\n    move-result-object p0\n    invoke-interface {p0, p1}, " + delegate + "\n    return-void\n.end method\n"
+        let (output, hits) = Engine.transformSmali(input, selected: [.yandexMetricaContext], file: "fixture", structuralOnly: true)
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertFalse(output.contains(delegate))
+        let changed = input.replacingOccurrences(of: "setUserProfileID", with: "setOtherID")
+        XCTAssertEqual(Engine.transformSmali(changed, selected: [.yandexMetricaContext], file: "fixture", structuralOnly: true).0, changed)
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.yandexMetrica], file: "fixture", structuralOnly: true).0, input)
+    }
+
+    func testWebViewRuleRequiresBothAnalyticsBridges() {
+        let owner = YandexBrowser1928364978Profile.owner
+        let js = "Lio/appmetrica/analytics/internal/js/AppMetricaJsInterface;"
+        let initializer = "Lio/appmetrica/analytics/internal/js/AppMetricaInitializerJsInterface;"
+        let input = ".class public " + owner + "\n.super Ljava/lang/Object;\n.method public a(Landroid/webkit/WebView;)V\n    .locals 3\n    invoke-virtual {v0}, Landroid/webkit/WebSettings;->getJavaScriptEnabled()Z\n    move-result v0\n    new-instance v1, " + js + "\n    invoke-direct {v1, p0}, " + js + "-><init>(" + owner + ")V\n    const-string v2, \"AppMetrica\"\n    invoke-virtual {p1, v1, v2}, Landroid/webkit/WebView;->addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V\n    new-instance v1, " + initializer + "\n    invoke-direct {v1, p0}, " + initializer + "-><init>(" + owner + ")V\n    const-string v2, \"AppMetricaInitializer\"\n    invoke-virtual {p1, v1, v2}, Landroid/webkit/WebView;->addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V\n    return-void\n.end method\n"
+        let (output, hits) = Engine.transformSmali(input, selected: [.yandexMetricaWebView], file: "fixture", structuralOnly: true)
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertFalse(output.contains("addJavascriptInterface"))
+        let changed = input.replacingOccurrences(of: initializer, with: "Lother/Initializer;")
+        XCTAssertEqual(Engine.transformSmali(changed, selected: [.yandexMetricaWebView], file: "fixture", structuralOnly: true).0, changed)
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.yandexMetricaContext], file: "fixture", structuralOnly: true).0, input)
     }
 
     func testMetricaOptOutPreservesDispatch() throws {

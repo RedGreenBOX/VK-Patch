@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips, installedApps, deviceData, maxTrackerStartup, maxTracer, maxOneLog, maxTrackerConfig, maxDailyAnalytics, maxTrackerLocation, maxTracerStorage, maxOneLogScheduling, maxProfilerUpload, yandexMetrica, yandexMetricaOptOut, yandexPushAnalytics, yandexAliceWakeup, yandexAliceSilentPush, yandexAppsFlyerEvents
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips, installedApps, deviceData, maxTrackerStartup, maxTracer, maxOneLog, maxTrackerConfig, maxDailyAnalytics, maxTrackerLocation, maxTracerStorage, maxOneLogScheduling, maxProfilerUpload, yandexMetrica, yandexMetricaOptOut, yandexPushAnalytics, yandexAliceWakeup, yandexAliceSilentPush, yandexAppsFlyerEvents, yandexMetricaContext, yandexMetricaWebView
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -53,6 +53,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .yandexAliceWakeup: return "Яндекс: голосовая активация Алисы"
     case .yandexAliceSilentPush: return "Яндекс: тихие push напоминаний Алисы"
     case .yandexAppsFlyerEvents: return "Яндекс: события и сеансы AppsFlyer"
+    case .yandexMetricaContext: return "Яндекс: дополнительные данные AppMetrica"
+    case .yandexMetricaWebView: return "Яндекс: аналитические JavaScript-интерфейсы"
     case .gisAppsFlyer: return "2ГИС: AppsFlyer"
     case .gisMyTracker: return "2ГИС: MyTracker"
     case .gisClickstream: return "2ГИС: Clickstream"
@@ -120,6 +122,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .yandexAliceWakeup: return "Экспериментально: блокирует четыре входа запуска голосовой активации (обычный JNI и Quark), сохраняя освобождение нативных указателей. Не гарантирует отключение всех нативных путей и не удаляет весь ассистент."
     case .yandexAliceSilentPush: return "Экспериментально: отключает обработчик silent push синхронизации напоминаний Алисы. Обновление конфигурации браузера, Passport и доставка обычных push сохраняются."
     case .yandexAppsFlyerEvents: return "Экспериментально: отключает отчёты сеансов и вход событий без callback. Не изменяет сетевые возможности, атрибуцию с callback или проверки авторизации."
+    case .yandexMetricaContext: return "Блокирует восемь внутренних диспетчеров: параметры окружения, ID профиля, геолокацию, явные отчёты открытия ссылок, внешнюю атрибуцию и принудительную отправку буфера. Не изменяет запуск приложения, получение идентификаторов или сетевые API."
+    case .yandexMetricaWebView: return "Экспериментально: отключает регистрацию двух JavaScript-интерфейсов AppMetrica в Android WebView; не меняет JavaScript, Chromium, Passport или загрузку страниц. Возможны изменения в аналитических интеграциях сайтов."
     case .gisAppsFlyer: return "Использует штатную ветку отключения атрибуции, блокирует получение UID и явную отправку событий."
     case .gisMyTracker: return "Не запускает провайдер статистики, блокирует отправку событий и установку пользовательских свойств."
     case .gisClickstream: return "Отключает постановку обычных и технических событий в очередь Clickstream. Не меняет транспорт карт."

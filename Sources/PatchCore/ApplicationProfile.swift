@@ -16,7 +16,7 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
         .videoSportAds, .videoBannerRequests, .videoMyTracker, .videoMyTrackerConfig, .videoVKTracker, .videoNetworkAds, .videoAdStats, .videoUsageStats
     ]
     private static let maxOnly: Set<Patch> = [.maxTrackerStartup, .maxTracer, .maxOneLog, .maxTrackerConfig, .maxDailyAnalytics, .maxTrackerLocation, .maxTracerStorage, .maxOneLogScheduling, .maxProfilerUpload]
-    private static let yandexOnly: Set<Patch> = [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .yandexAliceSilentPush, .yandexAppsFlyerEvents]
+    private static let yandexOnly: Set<Patch> = [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .yandexAliceSilentPush, .yandexAppsFlyerEvents, .yandexMetricaContext, .yandexMetricaWebView]
     public var patches: [Patch] {
         switch self {
         case .vk: return Patch.allCases.filter { !Self.videoOnly.contains($0) && !Self.gisOnly.contains($0) && !Self.maxOnly.contains($0) && !Self.yandexOnly.contains($0) }
@@ -34,7 +34,7 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .vk: return [.music, .video, .feed, .clips, .banners]
         case .video: return Set(patches.filter { ![.nativeDiagnostics, .installedApps, .deviceData, .vkClips, .vkMarusia].contains($0) })
-        case .yandexBrowser: return [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .manifestPrivacy]
+        case .yandexBrowser: return [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexMetricaContext, .manifestPrivacy]
         case .maxMessenger: return [.videoMyTracker]
         case .gis: return [.gisClickstream, .gisAIAnalytics, .gisAdvertisingID]
         }

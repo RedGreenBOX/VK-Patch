@@ -28,6 +28,39 @@ enum YandexBrowser1928364978Profile {
               action: .guardedNoReport(true, [owner + "->i()Lio/appmetrica/analytics/impl/ad;", reporter + "->" + target]))
     }
 
+    private static let contextRules: [PrivacyProfile.Rule] = {
+        let config = "Lio/appmetrica/analytics/impl/F0;->c()Lio/appmetrica/analytics/impl/Bd;"
+        let delegate = "Lio/appmetrica/analytics/impl/Bd;"
+        let active = owner + "->i()Lio/appmetrica/analytics/impl/ad;"
+        let opens = "Lio/appmetrica/analytics/impl/E7;->a(Ljava/lang/String;Z)V"
+        return [
+            ("a", "Landroid/location/Location;", [config, delegate + "->a(Landroid/location/Location;)V"]),
+            ("d", "Ljava/lang/String;", [config, delegate + "->setUserProfileID(Ljava/lang/String;)V"]),
+            ("a", "Ljava/lang/String;Ljava/lang/String;", [config, delegate + "->putAppEnvironmentValue(Ljava/lang/String;Ljava/lang/String;)V"]),
+            ("b", "Ljava/lang/String;Ljava/lang/String;", [config, delegate + "->putErrorEnvironmentValue(Ljava/lang/String;Ljava/lang/String;)V"]),
+            ("a", "Landroid/content/Intent;", [active, "Landroid/content/Intent;->getDataString()Ljava/lang/String;", opens]),
+            ("a", "Ljava/lang/String;", [active, opens]),
+            ("a", "Lio/appmetrica/analytics/ExternalAttribution;", [active, "Lio/appmetrica/analytics/impl/hb;->a(Lio/appmetrica/analytics/ExternalAttribution;)V"]),
+            ("e", "", [active, reporter + "->sendEventsBuffer()V"])
+        ].map { name, args, targets in
+            .init(patch: .yandexMetricaContext, owner: owner, signature: name + "(" + owner + args + ")V",
+                  action: .guardedNoReport(true, targets))
+        }
+    }()
+
+    // This is the SDK's own WebView registration method, not the general
+    // Android API. Both analytics bridge constructors and registration
+    // must be present. Keep the browser's other JS interfaces intact.
+    private static let webViewRules: [PrivacyProfile.Rule] = [
+        .init(patch: .yandexMetricaWebView, owner: owner,
+              signature: "a(Landroid/webkit/WebView;)V",
+              action: .guardedNoReport(false, [
+                "Lio/appmetrica/analytics/internal/js/AppMetricaJsInterface;-><init>(" + owner + ")V",
+                "Lio/appmetrica/analytics/internal/js/AppMetricaInitializerJsInterface;-><init>(" + owner + ")V",
+                "Landroid/webkit/WebView;->addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V",
+                "Landroid/webkit/WebSettings;->getJavaScriptEnabled()Z"]))
+    ]
+
     private static let configRules: [PrivacyProfile.Rule] = [
         ("a", 1, "invoke-interface {p0, p1, v0}, Lio/appmetrica/analytics/impl/Bd;->a(ZZ)V"),
         ("b", 0, "invoke-interface {p0, p1}, Lio/appmetrica/analytics/impl/Bd;->setDataSendingEnabled(Z)V"),
@@ -209,7 +242,7 @@ enum YandexBrowser1928364978Profile {
                 "Lcom/appsflyer/internal/AFg1wSDK;->d(Lcom/appsflyer/internal/AFh1eSDK;)V"]))
     ]
 
-    static let rules = metricaRules + configRules + defaultsRules + pushRules + additionalPushRules + wakeupRules + quarkSpotterRules + silentPushRules + appsFlyerRules
+    static let rules = metricaRules + contextRules + webViewRules + configRules + defaultsRules + pushRules + additionalPushRules + wakeupRules + quarkSpotterRules + silentPushRules + appsFlyerRules
 
     static func optOutBody(registers: String, code: [String], locals: Int, target: String) -> [String]? {
         let reg = registers.trimmingCharacters(in: .whitespacesAndNewlines)
