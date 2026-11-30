@@ -1,0 +1,78 @@
+import Foundation
+import XCTest
+@testable import PatchCore
+
+final class BinaryManifestPrivacyTests: XCTestCase {
+    private func fixture(utf8: Bool) -> Data {
+        let strings = ["name","value","manifest","package","com.vkontakte.android","http://schemas.android.com/apk/res/android","android","application","uses-permission","com.google.android.gms.permission.AD_ID","android.permission.INTERNET","meta-data","firebase_crashlytics_collection_enabled","unrelated_metadata","kept"]
+        let none = 0xffffffff
+        func h(_ n: Int) -> [UInt8] { [UInt8(truncatingIfNeeded: n),UInt8(truncatingIfNeeded: n >> 8)] }
+        func w(_ n: Int) -> [UInt8] { h(n)+h(n >> 16) }
+        func chunk(_ k: Int,_ header: Int,_ payload: [UInt8]) -> [UInt8] { h(k)+h(header)+w(payload.count+8)+payload }
+        var offsets: [UInt8] = [], data: [UInt8] = []
+        for string in strings {
+            offsets += w(data.count)
+            if utf8 { data += [UInt8(string.utf16.count),UInt8(string.utf8.count)] + Array(string.utf8) + [0] }
+            else {
+                data += h(string.utf16.count)
+                for unit in string.utf16 { data += h(Int(unit)) }
+                data += [0,0]
+            }
+        }
+        while data.count % 4 != 0 { data.append(0) }
+        var pool = w(strings.count)+w(0)+w(utf8 ? 0x100 : 0)+w(28+offsets.count)+w(0)
+        pool += offsets; pool += data
+        let head = w(1)+w(none)
+        func attr(_ ns: Int,_ key: Int,_ type: Int,_ value: Int) -> [UInt8] {
+            w(ns)+w(key)+w(type == 3 ? value : none)+h(8)+[0,UInt8(type)]+w(value)
+        }
+        func start(_ name: Int,_ attrs: [[UInt8]]) -> [UInt8] {
+            var p = head+w(none)+w(name)+h(20)+h(20)+h(attrs.count)+h(0)+h(0)+h(0)
+            for a in attrs { p += a }
+            return chunk(0x102,16,p)
+        }
+        func end(_ name: Int) -> [UInt8] { chunk(0x103,16,head+w(none)+w(name)) }
+        var result = chunk(1,28,pool)+chunk(0x180,8,w(0x01010003)+w(0x01010024))
+        result += chunk(0x100,16,head+w(6)+w(5))
+        result += start(2,[attr(none,3,3,4)])
+        result += start(8,[attr(5,0,3,9)])+end(8)
+        result += start(8,[attr(5,0,3,10)])+end(8)
+        result += start(7,[])
+        result += start(11,[attr(5,0,3,12),attr(5,1,0x12,none)])+end(11)
+        result += start(11,[attr(5,0,3,13),attr(5,1,3,14)])+end(11)
+        result += end(7)+end(2)+chunk(0x101,16,head+w(6)+w(5))
+        return Data(chunk(3,8,result))
+    }
+
+    func testBinaryPrivacyBothEncodingsAndIdempotence() throws {
+        for utf8 in [true,false] {
+            let input = fixture(utf8: utf8)
+            let plan = try BinaryManifestPrivacy.plan(input)
+            let updated = try XCTUnwrap(plan.updated)
+            XCTAssertEqual(Set(plan.hits.compactMap(\.ruleID)), ManifestPrivacy.ruleIDs)
+            XCTAssertEqual(try APKInspector.parse(input), try APKInspector.parse(updated))
+            XCTAssertNil(try BinaryManifestPrivacy.plan(updated).updated)
+            XCTAssertThrowsError(try BinaryManifestPrivacy.plan(Data(input.dropLast())))
+        }
+    }
+
+    func testRawEngineAppliesBinaryManifestWithoutResourceChanges() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let res = root.appendingPathComponent("res")
+        try FileManager.default.createDirectory(at: res, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let input = fixture(utf8: false), identity = try APKInspector.parse(input)
+        let manifest = root.appendingPathComponent("AndroidManifest.xml")
+        try input.write(to: manifest)
+        let untouched = Data([1,2,3])
+        let resource = res.appendingPathComponent("resource.bin")
+        try untouched.write(to: resource)
+        let preview = try Engine.inspect(root: root, selected: [.manifestPrivacy], analysisOnly: true, identity: identity, preserveResources: true)
+        XCTAssertTrue(preview.canApply)
+        XCTAssertEqual(try Data(contentsOf: manifest), input)
+        let report = try Engine.inspect(root: root, selected: [.manifestPrivacy], analysisOnly: false, identity: identity, preserveResources: true)
+        XCTAssertTrue(report.canPublish)
+        XCTAssertEqual(try Data(contentsOf: manifest), try BinaryManifestPrivacy.plan(input).updated)
+        XCTAssertEqual(try Data(contentsOf: resource), untouched)
+    }
+}
