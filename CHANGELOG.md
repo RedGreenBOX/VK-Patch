@@ -1,3 +1,9 @@
+# 0.24.0
+- Add native translucent panels, soft static ambient lighting, colored SF Symbols and polished controls.
+- Animate preset selection, state transitions and active progress segment; respect Reduce Motion and panel Reduce Transparency.
+- Generate original multiresolution macOS app icon during build.
+- Keep patch engine and actual stage counting unchanged.
+
 # 0.23.0
 - Include exact compatibility diagnostics in live log; distinguish missing, ambiguous and unreadable targets.
 - Optional compatible-only mode applies complete validated categories; strict default retained, mixed-file rewrites rechecked before writes.

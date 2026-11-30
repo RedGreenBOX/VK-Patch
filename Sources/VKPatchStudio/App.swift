@@ -157,6 +157,7 @@ struct ContentView: View {
     @State private var showPatches = false
     @State private var showReport = false
     @State private var dropTarget = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var ready: Bool { model.profile != nil && !model.selected.isEmpty && !model.busy }
 
     var body: some View {
@@ -165,9 +166,9 @@ struct ContentView: View {
             Divider()
             VStack(spacing: 14) {
                 source
-                if model.profile != nil { presets }
+                if model.profile != nil { presets.transition(.opacity.combined(with: .offset(y: 6))) }
                 journal
-                if model.report != nil || model.output != nil { result }
+                if model.report != nil || model.output != nil { result.transition(.opacity.combined(with: .offset(y: 6))) }
             }
             .padding(22)
             .frame(maxWidth: 850)
@@ -175,7 +176,10 @@ struct ContentView: View {
             Divider()
             footer
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background { StudioBackdrop() }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: model.profile != nil)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: model.report != nil)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: dropTarget)
         .sheet(isPresented: $showTools) { toolsSheet }
         .sheet(isPresented: $showPatches) { patchesSheet }
         .sheet(isPresented: $showReport) { reportSheet }
@@ -183,17 +187,14 @@ struct ContentView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Image(systemName: "shield.lefthalf.filled")
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 44, height: 44)
-                .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+            StudioGlyph(symbol: "checkmark.shield.fill", size: 46)
             VStack(alignment: .leading, spacing: 3) {
                 Text("VK Patch Studio").font(.title2.bold())
                 Text("ВКонтакте и VK Видео").font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
-            Button { showTools = true } label: { Image(systemName: "gearshape").font(.system(size: 16)) }
+            LiveIndicator(active: model.busy)
+            Button { showTools = true } label: { Image(systemName: "gearshape").font(.system(size: 16, weight: .medium)) }
                 .help("Настройки инструментов").accessibilityLabel("Настройки инструментов").disabled(model.busy)
         }
     }
@@ -202,11 +203,8 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 9) {
             if let info = model.identity {
                 HStack(spacing: 14) {
-                    Image(systemName: info.profile == nil ? "exclamationmark.triangle" : info.profile == .video ? "play.rectangle.fill" : "bubble.left.and.bubble.right.fill")
-                        .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(info.profile == nil ? Color.orange : Color.accentColor)
-                        .frame(width: 50, height: 50)
-                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    StudioGlyph(symbol: info.profile == nil ? "exclamationmark.triangle.fill" : info.profile == .video ? "play.rectangle.fill" : "bubble.left.and.bubble.right.fill",
+                                color: info.profile == nil ? .orange : info.profile == .video ? StudioPalette.violet : StudioPalette.blue, size: 54)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(info.profile?.title ?? (info.isSplit ? "Split APK" : "Неподдерживаемый APK"))
                             .font(.title3.weight(.semibold))
@@ -224,9 +222,7 @@ struct ContentView: View {
                 }
             } else {
                 HStack(spacing: 14) {
-                    Image(systemName: "arrow.down.doc")
-                        .font(.system(size: 30, weight: .light)).foregroundStyle(Color.accentColor)
-                        .frame(width: 50, height: 50)
+                    StudioGlyph(symbol: "arrow.down.doc.fill", color: StudioPalette.cyan, size: 54)
                     VStack(alignment: .leading, spacing: 5) {
                         Text(model.busy ? "Распознавание APK…" : "Выберите или перетащите APK")
                             .font(.title3.weight(.semibold))
@@ -235,11 +231,11 @@ struct ContentView: View {
                     }
                     Spacer(minLength: 4)
                     Button("Выбрать APK…") { model.choose() }
-                        .buttonStyle(.borderedProminent).disabled(model.busy)
+                        .buttonStyle(StudioPrimaryStyle()).disabled(model.busy)
                 }
             }
         }
-        .padding(16).modifier(PanelStyle())
+        .padding(16).modifier(GlassPanel())
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(dropTarget ? Color.accentColor : Color.clear, lineWidth: 2))
         .dropDestination(for: URL.self) { urls, _ in
             guard !model.busy, urls.count == 1, let url = urls.first, url.isFileURL,
@@ -274,14 +270,14 @@ struct ContentView: View {
                     showPatches = true
                 }
             }.disabled(model.busy)
-        }.padding(14).modifier(PanelStyle())
+        }.padding(14).modifier(GlassPanel())
     }
 
     private func preset(_ title: String, icon: String, detail: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Image(systemName: icon).foregroundStyle(active ? Color.accentColor : Color.secondary)
+                    StudioGlyph(symbol: icon, color: active ? StudioPalette.blue : StudioPalette.violet, size: 32)
                     Spacer(minLength: 0)
                     if active { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) }
                 }
@@ -289,13 +285,15 @@ struct ContentView: View {
                 Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
                 .background(active ? Color.accentColor.opacity(0.08) : Color.secondary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(active ? Color.accentColor.opacity(0.65) : Color.secondary.opacity(0.13)))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(active ? StudioPalette.blue.opacity(0.72) : Color.secondary.opacity(0.13), lineWidth: active ? 1.5 : 1))
         }.buttonStyle(.plain)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: active)
     }
 
     private var journal: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
+                Image(systemName: "terminal.fill").foregroundStyle(StudioPalette.blue)
                 Text("Журнал выполнения").font(.headline)
                 Spacer()
                 if model.busy { ProgressView().controlSize(.small) }
@@ -318,14 +316,15 @@ struct ContentView: View {
                 }.onChange(of: model.log) { _ in proxy.scrollTo("end", anchor: .bottom) }
             }
             .frame(minHeight: 75, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-        }.padding(14).frame(maxHeight: .infinity).modifier(PanelStyle())
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.72), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.12)))
+        }.padding(14).frame(maxHeight: .infinity).modifier(GlassPanel())
     }
 
     private var result: some View {
         HStack(spacing: 10) {
-            Image(systemName: model.output != nil ? "checkmark.circle.fill" : "doc.text.magnifyingglass")
-                .foregroundStyle(model.output != nil ? Color.green : Color.secondary)
+            StudioGlyph(symbol: model.output != nil ? "checkmark" : "doc.text.magnifyingglass",
+                        color: model.output != nil && model.report?.excludedPatches.isEmpty != false ? .green : .orange, size: 36)
             VStack(alignment: .leading, spacing: 3) {
                 Text(model.output != nil ? (model.report?.excludedPatches.isEmpty == false ? "APK готов с частью патчей" : "APK готов") : model.report?.canApply == true ? "Совместимость подтверждена" : "Требуется проверка")
                     .font(.subheadline.weight(.semibold))
@@ -347,14 +346,14 @@ struct ContentView: View {
                 Button("Показать APK") { NSWorkspace.shared.activateFileViewerSelecting([output]) }
                     .buttonStyle(.borderedProminent)
             }
-        }.padding(12).modifier(PanelStyle())
+        }.padding(12).modifier(GlassPanel())
     }
 
     private var progressColor: Color {
         if model.failed { return .red }
         if model.total > 0 && model.step == model.total { return .green }
         if !model.busy && model.total > 0 && model.step < model.total { return .orange }
-        return .accentColor
+        return StudioPalette.blue
     }
 
     private var footer: some View {
@@ -382,7 +381,7 @@ struct ContentView: View {
                 } label: {
                     Label(model.busy ? "Обработка…" : "Модифицировать APK", systemImage: "wand.and.stars")
                         .padding(.horizontal, 7).padding(.vertical, 4)
-                }.buttonStyle(.borderedProminent).controlSize(.large).disabled(!ready)
+                }.buttonStyle(StudioPrimaryStyle()).disabled(!ready)
             }
             if model.total > 0 {
                 let done = min(max(model.step, 0), model.total)
@@ -392,8 +391,7 @@ struct ContentView: View {
                     Spacer()
                     Text("\(done * 100 / model.total)%").font(.subheadline.weight(.semibold)).foregroundStyle(progressColor)
                 }.monospacedDigit()
-                ProgressView(value: Double(done), total: Double(model.total)).tint(progressColor)
-                    .accessibilityLabel("Выполнено этапов").accessibilityValue("\(done) из \(model.total)")
+                StageTrack(done: done, total: model.total, active: model.busy, tint: progressColor)
                 HStack {
                     if let scanned = model.scanned {
                         Text("Файлов: \(scanned) · Совпадений: \(model.matches ?? 0)")
@@ -404,7 +402,7 @@ struct ContentView: View {
             } else if model.busy {
                 ProgressView().progressViewStyle(.linear)
             } else {
-                ProgressView(value: 0, total: 1).tint(.secondary)
+                StageTrack(done: 0, total: 8, active: false, tint: .secondary)
             }
         }.padding(.horizontal, 24).padding(.vertical, 14)
             .background(.regularMaterial)
@@ -521,13 +519,6 @@ struct ContentView: View {
     }
 }
 
-private struct PanelStyle: ViewModifier {
-    func body(content: Content) -> some View {
-        content.frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.secondary.opacity(0.13)))
-    }
-}
 
 #else
 import Foundation

@@ -17,14 +17,23 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>VKPatchStudio</string>
 <key>CFBundleIdentifier</key><string>local.vkpatchstudio</string>
 <key>CFBundleName</key><string>VK Patch Studio</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.23.0</string>
+<key>CFBundleShortVersionString</key><string>0.24.0</string>
 <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist"
+mkdir -p "$APP/Contents/Resources"
+ICON_TMP="$(mktemp -d)"
+trap 'rm -rf "$ICON_TMP"' EXIT
+swift scripts/render-icon.swift "$ICON_TMP/AppIcon.iconset"
+iconutil -c icns "$ICON_TMP/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
+test -s "$APP/Contents/Resources/AppIcon.icns"
+rm -rf "$ICON_TMP"
+trap - EXIT
 bash scripts/bundle-tools.sh "$APP"
 codesign --force --sign - "$APP"
 codesign --verify --strict --verbose=2 "$APP"
