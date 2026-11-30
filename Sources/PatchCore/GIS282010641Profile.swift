@@ -7,7 +7,7 @@ enum GIS282010641Profile {
     static let my = "Lru/dublgis/statistic/providers/MyTrackerProvider;"
     static let cs = "Lru/dublgis/statistic/providers/ClickstreamProvider;"
     static let options = "Lru/dublgis/qsdk/V4options;->contains(Landroid/content/Context;Ljava/lang/String;)Z"
-    static let rules: [PrivacyProfile.Rule] = baseRules + huaweiRules
+    static let rules: [PrivacyProfile.Rule] = baseRules + huaweiRules + additionalRules
     private static let baseRules: [PrivacyProfile.Rule] = [
         .init(patch: .gisAppsFlyer, owner: apps, signature: "isDisabled(Landroid/content/Context;)Z",
               action: .gisReturn(true, [options], ["--gatest"], "true")),
@@ -76,6 +76,27 @@ enum GIS282010641Profile {
         return result
     }()
 
+    static let analytics = "Lru/dublgis/statistic/AnalyticsTracker;"
+    static let assistant = "Lru/dublgis/ai/agent/AgentBridge;"
+    private static let additionalRules: [PrivacyProfile.Rule] = [
+        .init(patch: .gisAnalyticsMaster, owner: analytics, signature: "enabled(Landroid/content/Context;)Z",
+              action: .gisReturn(true, [options, "Lru/dublgis/qsdk/Jurisdiction;->anonymize(Landroid/content/Context;)Z"], ["--gadisable"], "false")),
+        .init(patch: .gisAssistant, owner: assistant,
+              signature: "startInitialization(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z",
+              action: .gisReturn(false, [
+                "Ljava/util/concurrent/atomic/AtomicReference;->compareAndSet(Ljava/lang/Object;Ljava/lang/Object;)Z",
+                assistant + "->notifyStateChanged(Lru/dublgis/ai/agent/InitializationState;)V",
+                "Lru/dublgis/ai/agent/AgentBridge$startInitialization$1;-><init>(Lru/dublgis/ai/agent/AgentBridge;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lf13;)V"
+              ], ["Starting AI Agent initialization in background"], "false")),
+        .init(patch: .gisAssistant, owner: assistant,
+              signature: "launchAssistant(Ljava/lang/String;Ljava/lang/String;)Z",
+              action: .gisReturn(false, [
+                "Ljava/util/concurrent/atomic/AtomicReference;->get()Ljava/lang/Object;",
+                assistant + "->getAgent()Lru/dublgis/ai/agent/api/IAgent;",
+                "Lru/dublgis/ai/agent/api/IAgent;->launch(Ljava/lang/String;Ljava/lang/String;)V"
+              ], ["Failed to launch assistant"], "false"))
+    ]
+
     static func replacement(rule: PrivacyProfile.Rule, instructions: [String], calls: [String],
                             literals: [String], result: String) -> [String]? {
         let references = Set(instructions.compactMap { line -> String? in
@@ -97,6 +118,16 @@ enum GIS282010641Profile {
                 guard !calls.isEmpty, instructions.contains(where: { $0.hasPrefix("return ") }) else { return nil }
             }
             return ["    const/4 v0, 0x1", "    return v0"]
+        }
+        if result == "false" {
+            guard rule.signature.hasSuffix(")Z"), !calls.isEmpty, !literals.isEmpty,
+                  [.gisAnalyticsMaster, .gisAssistant].contains(rule.patch),
+                  instructions.contains(where: { line in
+                      guard line.hasPrefix("const/4 "), line.hasSuffix(", 0x0") else { return false }
+                      let register = String(line.dropFirst(8).dropLast(5))
+                      return instructions.contains("return " + register)
+                  }) else { return nil }
+            return ["    const/4 v0, 0x0", "    return v0"]
         }
         // These exact methods already have a null-return fallback in the
         // supplied DEX. Check that the zero register and return still exist.

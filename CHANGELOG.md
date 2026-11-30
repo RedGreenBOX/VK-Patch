@@ -1,3 +1,8 @@
+# 0.36.0
+- Add exact guarded AnalyticsTracker disabled path for 2GIS.
+- Optional AgentBridge initialization/launch refusal using existing false-return paths.
+- Keep native QML, legacy Salute and network services unchanged; add regression tests.
+
 # 0.35.0
 - Add ten guarded Huawei analytics dispatch rules for 2GIS.
 - Optional ARM64-only output for known 2GIS build; require identical ABI library sets and verify exact removals before publication.
