@@ -23,19 +23,26 @@ enum CompatibilityCatalog {
         "Lcom/my/target/ads/MyTargetView;->load()V",
         "Lcom/my/target/ads/MyTargetView;->loadFromBid(Ljava/lang/String;)V"
     ]
-    static func expected(_ patch: Patch) -> Set<String> {
-        Set(RuleCatalog.entries.filter { $0.patch == patch }.map(\.ruleID))
-    }
+    private static let rulesByPatch = Dictionary(grouping: RuleCatalog.entries, by: \.patch)
+        .mapValues { Set($0.map(\.ruleID)) }
+
+    static func expected(_ patch: Patch) -> Set<String> { rulesByPatch[patch] ?? [] }
     static func assess(selected: [Patch], hits: [Hit], candidates: [Hit]) -> [Compatibility] {
-        selected.map { patch in
-            let expected = expected(patch)
-            let groups = Dictionary(grouping: hits.filter { $0.patch == patch }.compactMap(\.ruleID), by: { $0 })
+        let rules = Dictionary(grouping: hits, by: \.patch)
+        let leads = Dictionary(grouping: candidates, by: \.patch)
+        return selected.map { patch in
+            let groups = Dictionary(grouping: (rules[patch] ?? []).compactMap(\.ruleID), by: { $0 })
+            var expected = expected(patch)
+            if let policy = PrivacyCallSites.policyIDs[patch] {
+                let sites = groups.keys.filter { $0.hasPrefix(policy + ":") }
+                if !sites.isEmpty { expected = Set(sites) }
+            }
             let matched = expected.filter { groups[$0]?.count == 1 }
             return Compatibility(patch: patch, expected: expected.count, matched: matched.count,
                                  missingRules: expected.filter { groups[$0] == nil }.sorted(),
                                  ambiguousRules: expected.filter { (groups[$0]?.count ?? 0) > 1 }.sorted(),
                                  unexpectedRules: Set(groups.keys).subtracting(expected).sorted(),
-                                 candidateCount: candidates.filter { $0.patch == patch }.count)
+                                 candidateCount: leads[patch]?.count ?? 0)
         }
     }
 }
