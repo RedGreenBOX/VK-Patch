@@ -1,0 +1,58 @@
+import XCTest
+@testable import PatchCore
+
+final class YandexBrowserProfileTests: XCTestCase {
+    func testIsolationAndCatalog() throws {
+        let profile = ApplicationProfile.yandexBrowser
+        XCTAssertEqual(profile.rawValue, "com.yandex.browser")
+        XCTAssertEqual(Set(profile.patches), [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .manifestPrivacy])
+        XCTAssertFalse(profile.recommended.contains(.yandexAliceWakeup))
+        for other in ApplicationProfile.allCases where other != profile {
+            XCTAssertFalse(other.patches.contains(.yandexMetrica))
+            XCTAssertFalse(other.patches.contains(.yandexAliceWakeup))
+        }
+        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 22)
+        try RuleCatalog.validate()
+    }
+
+    func testSpotterGuardAndUnselectedBehavior() throws {
+        let source = """
+        .class public Lcom/yandex/io/JniSpotterCapability;
+        .super Ljava/lang/Object;
+        .method public enable()V
+            .locals 0
+            invoke-direct {p0}, Lcom/yandex/io/JniSpotterCapability;->nativeEnable()V
+            return-void
+        .end method
+        .method public disable()V
+            .locals 0
+            invoke-direct {p0}, Lcom/yandex/io/JniSpotterCapability;->nativeDisable()V
+            return-void
+        .end method
+        """
+        let (output, hits) = Engine.transformSmali(source, selected: [.yandexAliceWakeup], file: "fixture", structuralOnly: true)
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertFalse(output.contains("->nativeEnable()V"))
+        XCTAssertTrue(output.contains("->nativeDisable()V"))
+        let changed = source.replacingOccurrences(of: "nativeEnable()", with: "nativeOther()")
+        XCTAssertEqual(Engine.transformSmali(changed, selected: [.yandexAliceWakeup], file: "fixture", structuralOnly: true).0, changed)
+        XCTAssertEqual(Engine.transformSmali(source, selected: [.yandexMetrica], file: "fixture", structuralOnly: true).0, source)
+    }
+
+    func testMetricaOptOutPreservesDispatch() throws {
+        let target = "invoke-interface {p0, p1}, Lio/appmetrica/analytics/impl/Bd;->setDataSendingEnabled(Z)V"
+        let body = [
+            "iget-object p0, p0, Lio/appmetrica/analytics/impl/W0;->a:Lio/appmetrica/analytics/impl/F0;",
+            "invoke-virtual {p0}, Ljava/lang/Object;->getClass()Ljava/lang/Class;",
+            "invoke-static {}, Lio/appmetrica/analytics/impl/F0;->c()Lio/appmetrica/analytics/impl/Bd;",
+            "move-result-object p0",
+            target, "return-void"
+        ]
+        let patched = try XCTUnwrap(YandexBrowser1928364978Profile.optOutBody(registers: ".locals 0", code: body, locals: 0, target: target))
+        var expected = body
+        expected.insert("    const/4 p1, 0x0", at: 4)
+        XCTAssertEqual(patched, expected)
+        XCTAssertNil(YandexBrowser1928364978Profile.optOutBody(registers: ".locals 1", code: body, locals: 0, target: target))
+        XCTAssertNil(YandexBrowser1928364978Profile.optOutBody(registers: ".locals 0", code: patched, locals: 0, target: target))
+    }
+}
