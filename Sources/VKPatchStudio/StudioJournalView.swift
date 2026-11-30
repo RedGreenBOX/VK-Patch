@@ -15,14 +15,19 @@ struct StudioJournalView: View {
     }
 
     let lines: [JournalLine]
+    let active: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var follow: Bool
     let animate: Bool
     let showTimestamps: Bool
     @State private var filter = Filter.all
     @State private var query = ""
-    @State private var fontSize: CGFloat = 12
+    @AppStorage("VKPatchStudio.journalFontSize") private var storedFontSize = 12
+    @State private var paused = false
+    @State private var jump = 0
 
+    private var fontSize: CGFloat { CGFloat([11,12,14,16].contains(storedFontSize) ? storedFontSize : 12) }
+    private var following: Bool { active && follow && !paused && filter == .all && query.isEmpty }
     private var visible: [JournalLine] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if filter == .all && term.isEmpty { return lines }
@@ -31,64 +36,60 @@ struct StudioJournalView: View {
 
     var body: some View {
         let displayed = visible
-        ScrollViewReader { proxy in
-            VStack(spacing: 0) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) {
-                        filters
-                        search
-                        tools
-                    }
-                    VStack(spacing: 6) {
-                        HStack(spacing: 6) { filters; tools }
-                        search
-                    }
-                }.padding(7)
-                Divider()
-                HStack(spacing: 10) {
-                    Text("\(displayed.count.formatted()) / \(lines.count.formatted()) строк").monospacedDigit()
-                    Spacer(minLength: 0)
-                    if filter != .all || !query.isEmpty {
-                        Button("Сбросить фильтр") { filter = .all; query = "" }.buttonStyle(.borderless)
-                    }
-                    Text(follow ? "Следование за выводом" : "Ручная прокрутка")
-                        .lineLimit(1)
-                }.font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 9).padding(.vertical, 5)
-                Divider()
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        if displayed.isEmpty {
-                            VStack(spacing: 7) {
-                                Image(systemName: lines.isEmpty ? "terminal" : "magnifyingglass").font(.title2)
-                                Text(lines.isEmpty ? "Журнал пока пуст" : "Нет подходящих строк").font(.subheadline.weight(.medium))
-                                Text(lines.isEmpty ? "Выберите APK и начните обработку." : "Измените поиск или фильтр.")
-                                    .font(.caption)
-                            }.foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity).padding(.vertical, 36)
-                        }
-                        ForEach(displayed) { line in row(line) }
-                        Color.clear.frame(height: 1).id("end")
-                    }.padding(6)
+        VStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { filters; search; tools }
+                VStack(spacing: 6) {
+                    HStack(spacing: 6) { filters; tools }
+                    search
                 }
-                .frame(maxHeight: .infinity)
-                .layoutPriority(10)
-                .onChange(of: lines.count) { count in
-                    guard follow, filter == .all, query.isEmpty else { return }
-                    if reduceMotion || !animate || count > 1000 { proxy.scrollTo("end", anchor: .bottom) }
-                    else { withAnimation(.easeOut(duration: 0.14)) { proxy.scrollTo("end", anchor: .bottom) } }
+            }.padding(7)
+            Divider()
+            HStack(spacing: 8) {
+                Text("\(displayed.count.formatted()) / \(lines.count.formatted()) строк").monospacedDigit()
+                Spacer(minLength: 0)
+                if filter != .all || !query.isEmpty {
+                    Button("Сбросить фильтр") { filter = .all; query = "" }.buttonStyle(.borderless)
                 }
-                .onAppear { if follow && filter == .all && query.isEmpty { proxy.scrollTo("end", anchor: .bottom) } }
-                .onChange(of: follow) { enabled in
-                    if enabled { filter = .all; query = ""; proxy.scrollTo("end", anchor: .bottom) }
+                Circle().fill(following ? Color.green : Color.secondary.opacity(0.65)).frame(width: 6,height: 6)
+                Text(following ? "Прямой эфир" : "Ручной просмотр").lineLimit(1)
+            }.font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 9).padding(.vertical, 6)
+            Divider()
+            ZStack {
+                NativeJournalView(lines: displayed, renderKey: filter.rawValue + "\u{0}" + query,
+                                  active: active, following: following, animate: animate && !reduceMotion,
+                                  timestamps: showTimestamps, fontSize: fontSize, jump: jump,
+                                  onManualReview: { if active { paused = true } })
+                if displayed.isEmpty {
+                    VStack(spacing: 7) {
+                        Image(systemName: lines.isEmpty ? "terminal" : "magnifyingglass").font(.title2)
+                        Text(lines.isEmpty ? "Журнал пока пуст" : "Нет подходящих строк").font(.subheadline.weight(.medium))
+                        Text(lines.isEmpty ? "Выберите APK и начните обработку." : "Измените поиск или фильтр.").font(.caption)
+                    }.foregroundStyle(.secondary).allowsHitTesting(false)
                 }
-                .onChange(of: filter) { _ in
-                    if filter != .all { follow = false }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).layoutPriority(10)
+            Divider()
+            HStack {
+                Text("Выделяйте строки мышью · ⌘C — копировать · ⌘A — выделить всё")
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+                if !following && !displayed.isEmpty {
+                    Button("К последней строке") { jumpToLatest() }.buttonStyle(.borderless).font(.caption)
                 }
-                .onChange(of: query) { value in
-                    if !value.isEmpty { follow = false }
-                }
-            }
+            }.padding(.horizontal, 9).padding(.vertical, 5)
         }
+        .onChange(of: active) { running in
+            if running { paused = false; filter = .all; query = "" }
+            // No scroll request on completion. Keep the last reading position.
+        }
+        .onChange(of: filter) { _ in if filter != .all { paused = true } }
+        .onChange(of: query) { value in if !value.isEmpty { paused = true } }
+    }
+
+    private func jumpToLatest() {
+        filter = .all; query = ""; paused = false
+        if active { follow = true }
+        jump += 1
     }
 
     private var filters: some View {
@@ -112,57 +113,23 @@ struct StudioJournalView: View {
     private var tools: some View {
         HStack(spacing: 5) {
             Menu {
-                Button("Мелкий (11)") { fontSize = 11 }
-                Button("Обычный (12)") { fontSize = 12 }
-                Button("Крупный (14)") { fontSize = 14 }
-                Button("Очень крупный (16)") { fontSize = 16 }
+                Button("Мелкий (11)") { storedFontSize = 11 }
+                Button("Обычный (12)") { storedFontSize = 12 }
+                Button("Крупный (14)") { storedFontSize = 14 }
+                Button("Очень крупный (16)") { storedFontSize = 16 }
             } label: { Image(systemName: "textformat.size") }
                 .menuStyle(.borderlessButton).fixedSize().help("Размер шрифта журнала")
-            Button { follow.toggle() } label: {
-                Image(systemName: follow ? "arrow.down.to.line" : "pause.circle")
-                    .foregroundStyle(follow ? Color.accentColor : Color.secondary)
+            Button {
+                if following { paused = true }
+                else { jumpToLatest() }
+            } label: {
+                Image(systemName: following ? "pause.circle" : "arrow.down.to.line")
+                    .foregroundStyle(following ? Color.accentColor : Color.secondary)
             }.buttonStyle(.borderless)
-                .help(follow ? "Остановить автопрокрутку" : "Перейти к последней строке")
-                .accessibilityLabel(follow ? "Остановить автопрокрутку" : "Перейти к последней строке")
+                .help(following ? "Остановить автопрокрутку" : "К последней строке")
+                .accessibilityLabel(following ? "Остановить автопрокрутку" : "К последней строке")
         }.fixedSize()
     }
 
-    private func row(_ line: JournalLine) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            if showTimestamps {
-                Text(line.timestamp, format: .dateTime.hour().minute().second())
-                    .font(.system(size: max(10, fontSize - 2), design: .monospaced)).foregroundStyle(.secondary)
-                    .monospacedDigit().frame(minWidth: fontSize * 5, alignment: .leading)
-            }
-            Image(systemName: symbol(line.level)).foregroundStyle(tint(line.level))
-                .font(.system(size: 10, weight: .semibold)).frame(width: 13)
-                .padding(.top, 2).accessibilityHidden(true)
-            Text(line.text.isEmpty ? " " : line.text)
-                .font(.system(size: fontSize, design: .monospaced))
-                .foregroundStyle(line.level == .error ? Color.red : Color.primary)
-                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }.padding(.vertical, 2).padding(.horizontal, 5)
-            .background(tint(line.level).opacity(line.level == .info ? (line.id.isMultiple(of: 2) ? 0.035 : 0) : 0.075),
-                        in: RoundedRectangle(cornerRadius: 4))
-    }
-    private func symbol(_ level: JournalLine.Level) -> String {
-        switch level {
-        case .stage: return "arrow.right.circle.fill"
-        case .info: return "circle.fill"
-        case .warning: return "exclamationmark.triangle.fill"
-        case .error: return "xmark.circle.fill"
-        case .success: return "checkmark.circle.fill"
-        }
-    }
-    private func tint(_ level: JournalLine.Level) -> Color {
-        switch level {
-        case .stage: return StudioPalette.blue
-        case .info: return .secondary
-        case .warning: return .orange
-        case .error: return .red
-        case .success: return .green
-        }
-    }
 }
 #endif

@@ -1,3 +1,9 @@
+# 0.33.0
+- Replace animated SwiftUI row list with native selectable NSTextView and incremental TextKit append.
+- Pause live following on manual scroll/selection/navigation; never auto-scroll after completion.
+- Add bounded fade-in-style transient highlight without layout animation, colored level markers and persisted font size.
+- Test viewport decision policy and append-only update detection.
+
 # 0.32.0
 - Compact 940×620 pt workspace, scrollable configuration sidebar and automatic journal focus during processing.
 - Keep progress fixed, bound status height and prioritize journal space; add live counters and elapsed time.

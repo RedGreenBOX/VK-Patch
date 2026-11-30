@@ -406,7 +406,7 @@ struct ContentView: View {
                     Text("Время").font(.caption2).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            StudioJournalView(lines: model.operationJournal.lines, follow: $model.preferences.followJournal,
+            StudioJournalView(lines: model.operationJournal.lines, active: model.busy && model.startedAt != nil && model.endedAt == nil, follow: $model.preferences.followJournal,
                               animate: model.preferences.animateJournal, showTimestamps: model.preferences.journalTimestamps)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
