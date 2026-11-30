@@ -72,6 +72,7 @@ enum PrivacyProfile {
         let audioLag = "Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem;"
         let audioLagInit = "<init>(IIJLcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$EventType;Lcom/vk/stat/scheme/CommonAudioStat$AudioListeningPlayEventSubtypes;Lcom/vk/stat/scheme/CommonStat$TypeTrackCodeItem;Lcom/vk/stat/scheme/CommonCoreNetworkStat$NetworkType;ZLcom/vk/stat/scheme/CommonAudioStat$AudioListeningNavInfo;Lcom/vk/stat/scheme/CommonCoreNetworkStat$NetworkEffectiveType;Ljava/lang/String;Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$LoadSource;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$Shuffle;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$StreamingType;Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$StreamingSource;Ljava/lang/String;)V"
         r.append(Rule(patch: .vpnPayload, owner: audioLag, signature: audioLagInit, action: .vpnPrimitiveWrite("p9", 25)))
+        r.append(contentsOf: InternalTelemetryProfile.rules)
         return r
     }()
     static let byID = Dictionary(uniqueKeysWithValues: rules.map { ($0.id, $0) })
@@ -112,7 +113,11 @@ enum PrivacyProfile {
             replacement = ["    .locals 0"] + parsed.metadata + ["    return-void"]
         case let .guardedNoReport(expectedStatic, markers):
             guard isStatic == expectedStatic, signature.hasSuffix(")V"),
-                  markers.allSatisfy({ marker in instructions.contains(where: { $0.hasPrefix("invoke-") && $0.contains(marker) }) }) else { return nil }
+                  markers.allSatisfy({ marker in instructions.contains(where: { line in
+                      guard line.hasPrefix("invoke-"), let range = line.range(of: "}, ") else { return false }
+                      let reference = String(line[range.upperBound...])
+                      return marker.hasSuffix("(") ? reference.hasPrefix(marker) : reference == marker
+                  }) }) else { return nil }
             replacement = ["    .locals 0"] + parsed.metadata + ["    return-void"]
         case let .vpnPrimitiveWrite(register, total):
             guard !isStatic, signature.hasPrefix("<init>("),

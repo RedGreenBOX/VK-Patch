@@ -383,3 +383,43 @@ extension PatchCoreTests {
         XCTAssertEqual(CompatibilityCatalog.expected(.localMusicLimit), [MusicLimitProfile.ruleID])
     }
 }
+
+extension PatchCoreTests {
+    func testInternalTelemetryCatalog() {
+        XCTAssertEqual(CompatibilityCatalog.expected(.reporterTelemetry).count, 27)
+        XCTAssertEqual(CompatibilityCatalog.expected(.contactStats).count, 3)
+        XCTAssertEqual(Set(InternalTelemetryProfile.rules.map(\.id)).count, 30)
+    }
+    func testInternalReportRequiresExactDispatch() {
+        let owner = InternalTelemetryProfile.u2
+        let signature = "reportEvent(Ljava/lang/String;)V"
+        let marker = InternalTelemetryProfile.giEvent
+        let body = "    .locals 0\n    invoke-virtual {p0}, \(marker)\n    return-void"
+        let input = smali(owner, signature, body: body)
+        let (out, hits) = Engine.transformSmali(input, selected: [.reporterTelemetry], file: "x")
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertFalse(out.contains("invoke-virtual"))
+        XCTAssertTrue(out.contains("return-void"))
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.telemetry], file: "x").0, input)
+        XCTAssertEqual(Engine.transformSmali(out, selected: [.reporterTelemetry], file: "x").1.count, 0)
+        let changed = input.replacingOccurrences(of: marker, with: marker + "Extra")
+        XCTAssertEqual(Engine.transformSmali(changed, selected: [.reporterTelemetry], file: "x").0, changed)
+    }
+    func testAllInternalRulesCheckEveryMarker() {
+        for rule in InternalTelemetryProfile.rules {
+            guard case let .guardedNoReport(isStatic, markers) = rule.action else { XCTFail("Unexpected action"); continue }
+            let body = (["    .locals 0"] + markers.map { "    invoke-virtual {p0}, " + $0 } + ["    return-void"]).joined(separator: "\n")
+            var input = smali(rule.owner, rule.signature, body: body)
+            if isStatic { input = input.replacingOccurrences(of: ".method public ", with: ".method public static ") }
+            XCTAssertEqual(Engine.transformSmali(input, selected: [rule.patch], file: "fixture").1.map(\.ruleID), [rule.id], rule.id)
+            for marker in markers {
+                let changed = input.replacingOccurrences(of: marker, with: "Lexample/Other;->a()V")
+                XCTAssertEqual(Engine.transformSmali(changed, selected: [rule.patch], file: "fixture").0, changed, rule.id)
+            }
+        }
+    }
+    func testContactRuleDoesNotMatchActualSyncMethod() {
+        let input = smali(InternalTelemetryProfile.contacts, "syncContacts()V", body: "    .locals 0\n    invoke-static {}, Lxsna/fs7;->n()Lxsna/oqy0;\n    return-void")
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.contactStats], file: "x").0, input)
+    }
+}

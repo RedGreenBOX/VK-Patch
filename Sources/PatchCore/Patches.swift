@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -21,6 +21,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .vpnPayload: return "VPN в полях статистических событий"
     case .manifestPrivacy: return "Приватность AndroidManifest"
     case .localMusicLimit: return "Локальное ограничение фоновой музыки"
+    case .reporterTelemetry: return "Внутренние отчётчики AppMetrica"
+    case .contactStats: return "Статистика интерфейса синхронизации контактов"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -37,6 +39,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .vpnPayload: return "Убирает признак VPN из четырёх известных статистических DTO"
     case .manifestPrivacy: return "Отключает сбор Firebase при старте и исключает разрешение AD_ID"
     case .localMusicLimit: return "Использует существующую ветку выключенного audio_background_limit; экспериментально"
+    case .reporterTelemetry: return "События, ошибки, отчёты модулей и WebView через внутренние реализации SDK"
+    case .contactStats: return "Три точки создания статистических событий синхронизации контактов, без изменения самой синхронизации"
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {

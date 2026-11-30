@@ -1,3 +1,8 @@
+# 0.9.0
+- Add 27 guarded internal AppMetrica reporter methods and 3 contact-sync UI statistics producers.
+- Tighten guarded invocation matching; add four regression tests.
+- Preserve music and network routing unchanged.
+
 # 0.8.0
 - Add opt-in exact local music configuration branch patch.
 - Add constructor field privacy for AudioInputLagItem with alias/use guards.
