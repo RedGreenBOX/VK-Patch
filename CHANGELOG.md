@@ -1,3 +1,9 @@
+# 0.58.1
+
+- Add conservative resource-ID evidence from DEX byte matches, typed binary XML references, resource maps, text XML and binary resource payloads; propagate protection through table references.
+- Re-scan remaining DEX after group pruning, expose evidence in reports/UI and suppress review queue on incomplete scans. Preserve all resource files and IDs.
+- Add XML and unaligned numeric-match tests. No Android runtime or actual group-mode build verification.
+
 # 0.58.0
 
 - Add separate opt-in MyTracker location-mode restriction to NONE and precise manifest removal of Tracer heap/disk diagnostic initialization entries.

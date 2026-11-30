@@ -898,6 +898,25 @@ struct ContentView: View {
                                 }
                             }.font(.subheadline)
                         }
+                        if let references = report.gisResourceReferences {
+                            DisclosureGroup("Ссылки на ресурсы SDK: \(references.protectedIDs.count) защищённых ID") {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    ForEach(Array(references.lines.enumerated()), id: \.offset) { _, line in
+                                        Text(line).font(.caption2).textSelection(.enabled)
+                                    }
+                                    DisclosureGroup("DEX и XML") {
+                                        ForEach(references.dex + references.xml) { file in
+                                            Text("\(file.path): \(file.ids.count) ID").font(.caption2)
+                                        }
+                                    }
+                                    DisclosureGroup("ID без обнаруженной ссылки") {
+                                        ForEach(references.remainingIDs, id: \.self) { id in
+                                            Text("0x" + String(id, radix: 16)).font(.caption2).textSelection(.enabled)
+                                        }
+                                    }
+                                }
+                            }.font(.subheadline)
+                        }
                         if let graph = report.gisMusicGraph {
                             DisclosureGroup("Граф SDK: \(graph.scannedClasses)/\(graph.expectedClasses) классов") {
                                 VStack(alignment: .leading, spacing: 4) {

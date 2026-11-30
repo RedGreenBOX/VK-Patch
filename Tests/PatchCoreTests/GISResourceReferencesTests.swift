@@ -1,0 +1,30 @@
+import Foundation
+import XCTest
+@testable import PatchCore
+
+final class GISResourceReferencesTests: XCTestCase {
+    let a: UInt32 = 0x7f010012
+    let b: UInt32 = 0x7f010013
+    func testUnalignedDexNumericMatches() {
+        let data = Data([0,0x12,0,1,0x7f,0x13,0,1,0x7f,0xff])
+        XCTAssertEqual(GISResourceReferences.numericMatches(data, candidates: [a,b]), [a,b])
+        XCTAssertTrue(GISResourceReferences.numericMatches(Data([1,2]), candidates: [a]).isEmpty)
+    }
+
+    func testBinaryXMLTypedReferencesAndMalformedChunk() throws {
+        func h(_ n: Int) -> [UInt8] { [UInt8(truncatingIfNeeded:n),UInt8(truncatingIfNeeded:n>>8)] }
+        func w(_ n: Int) -> [UInt8] { h(n)+h(n>>16) }
+        func chunk(_ kind: Int,_ header: Int,_ body: [UInt8]) -> [UInt8] { h(kind)+h(header)+w(body.count+8)+body }
+        let pool = chunk(1,28,Array(repeating:0,count:20))
+        let map = chunk(0x180,8,w(Int(a)))
+        let node = w(1)+w(0xffffffff)
+        let attr = w(0xffffffff)+w(0)+w(0xffffffff)+h(8)+[0,1]+w(Int(b))
+        let start = chunk(0x102,16,node+w(0xffffffff)+w(0)+h(20)+h(20)+h(1)+h(0)+h(0)+h(0)+attr)
+        let text = chunk(0x104,16,node+w(0)+w(0)+w(0))
+        let end = chunk(0x103,16,node+w(0xffffffff)+w(0))
+        let data = Data(chunk(3,8,pool+map+start+text+end))
+        XCTAssertEqual(try GISResourceReferences.binaryXML(data,candidates:[a,b]),[a,b])
+        XCTAssertThrowsError(try GISResourceReferences.binaryXML(Data(data.dropLast()),candidates:[a,b]))
+        XCTAssertThrowsError(try GISResourceReferences.binaryXML(Data(chunk(3,8,pool+map+start)),candidates:[a,b]))
+    }
+}

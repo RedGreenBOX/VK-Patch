@@ -14,6 +14,7 @@ public struct GISResourceAudit: Codable, Sendable {
         public let variants: Int
         public let tableProtected: Bool
         public let files: [String]
+        public let references: [UInt32]?
     }
     public let resourceCount: Int
     public let variantCount: Int
@@ -219,7 +220,7 @@ enum GISResourceTable {
         let records = sdk.sorted().compactMap { id -> GISResourceAudit.Resource? in
             guard let e = entries[id] else { return nil }
             return .init(id: id, name: e.name, type: e.type, variants: e.variants,
-                         tableProtected: protected.contains(id), files: e.files.sorted())
+                         tableProtected: protected.contains(id), files: e.files.sorted(), references: e.references.sorted())
         }
         let kinds = Dictionary(grouping: records, by: \.type).map {
             GISResourceAudit.Kind(name: $0.key, count: $0.value.count)

@@ -294,7 +294,12 @@ public enum Pipeline {
             }
             report.gisMusicBinaryAudit = binary
             activity("2ГИС: разбор resources.arsc и связей идентификаторов SDK…")
-            report.gisResourceAudit = GISResourceTable.audit(apk: input, archive: inventory)
+            let resourceTable = GISResourceTable.audit(apk: input, archive: inventory)
+            report.gisResourceAudit = resourceTable
+            activity("2ГИС: поиск ID ресурсов в DEX и бинарных XML…")
+            report.gisResourceReferences = GISResourceReferences.scan(apk: input, archive: inventory, root: decoded, table: resourceTable) { done, total in
+                activity("Звук: ресурсы \(done)/\(total)")
+            }
             activity("2ГИС: граф ссылок SDK по всем Smali-файлам…")
             report.gisMusicGraph = GISMusicGraphScanner.scan(root: decoded, inventory: music, binary: binary) { count in
                 activity("Звук: проверено \(count)/\(music.dex.reduce(0) { $0 + $1.classCount }) классов")
@@ -372,6 +377,16 @@ public enum Pipeline {
         if let result = report.gisMusicPruning, let original = pruneSource {
             let rebuilt = try GISMusicPruning.snapshot(apk: unsigned, archive: APKArchive.read(unsigned, requireCaseInsensitivePaths: false))
             try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed), grouped: result.groups != nil)
+            if result.groups != nil {
+                let resourceTable = GISResourceTable.audit(apk: unsigned, archive: inventory)
+                report.gisResourceAudit = resourceTable
+                activity("2ГИС: повторный анализ ID ресурсов в оставшихся DEX…")
+                let references = GISResourceReferences.scan(apk: unsigned, archive: APKArchive.read(unsigned, requireCaseInsensitivePaths: false), root: decoded, table: resourceTable) { done, total in
+                    activity("Звук: ресурсы после удаления \(done)/\(total)")
+                }
+                report.gisResourceReferences = references
+                for line in references.lines { activity(line) }
+            }
         }
         let rebuiltIdentity = try APKInspector.identify(unsigned)
         guard rebuiltIdentity == identity else { throw PatchError("После пересборки изменились пакет, версия или split-статус APK.") }
