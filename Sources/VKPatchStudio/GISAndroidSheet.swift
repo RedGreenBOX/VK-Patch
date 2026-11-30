@@ -20,6 +20,7 @@ struct GISAndroidSheet: View {
     @State private var duration = 30
     @State private var measurePerformance = true
     @State private var exerciseLifecycle = false
+    @State private var measureNetwork = false
     @State private var elapsed = 0
     @State private var busy = false
     @State private var error: String?
@@ -78,6 +79,9 @@ struct GISAndroidSheet: View {
                         }.pickerStyle(.segmented)
                         Toggle("Измерять время запуска, память и CPU", isOn: $measurePerformance)
                         Toggle("Проверить сворачивание и возврат", isOn: $exerciseLifecycle)
+                        Toggle("Измерять сетевой трафик по UID", isOn: $measureNetwork)
+                        Text("Сетевой замер опрашивает системную статистику. Вместе с проверкой сворачивания добавляет 10 секунд фонового наблюдения.")
+                            .font(.caption).foregroundStyle(.secondary)
                         Text("Дополнительный сценарий отправит HOME и повторно откроет приложение. Замеры увеличивают нагрузку; используйте одинаковые условия.")
                             .font(.caption).foregroundStyle(.secondary)
                     }.padding(12).modifier(GlassPanel()).disabled(busy)
@@ -166,6 +170,16 @@ struct GISAndroidSheet: View {
                 Text("Среднее CPU: " + metric(perf.averageCPUPercent,unit:"%") + " (\(perf.cpuPercent.count)/\(perf.sampleAttempts) замеров)")
                 Text("Выборочные показания основного процесса. Не полная память приложения; CPU может превышать 100%.").foregroundStyle(.secondary)
             }
+            if let network = result.network {
+                Divider()
+                Text("Сетевая активность").fontWeight(.semibold)
+                trafficRow("Запуск и наблюдение", network.launchAndObservation, network.observationSeconds)
+                if network.backgroundRequested {
+                    trafficRow("Фоновый интервал", network.background, network.backgroundSeconds)
+                    Text("Фон · PSS: " + metric(network.backgroundPSSKiB.map { Double($0)/1024 },unit:"МиБ") + " · CPU: " + metric(network.backgroundCPUPercent,unit:"%"))
+                }
+                ForEach(network.limitations, id: \.self) { Text($0).foregroundStyle(.secondary) }
+            }
             if let lifecycle = result.lifecycle {
                 Divider()
                 Text("Сворачивание и возврат: " + (lifecycle.passed ? "пройдено" : "не подтверждено"))
@@ -179,6 +193,14 @@ struct GISAndroidSheet: View {
             Text("Выбор версии — отметка пользователя, не проверка подписи. Отсутствие найденных ошибок не гарантирует стабильность.")
                 .foregroundStyle(.secondary)
         }.font(.caption).frame(maxWidth: .infinity, alignment: .leading).padding(12).modifier(GlassPanel())
+    }
+
+    @ViewBuilder private func trafficRow(_ title: String, _ traffic: AndroidTraffic?, _ seconds: Double?) -> some View {
+        Text(title + " · " + metric(seconds,unit:"сек")).fontWeight(.medium)
+        if let traffic {
+            Text("Получено \(traffic.receivedBytes) Б · отправлено \(traffic.sentBytes) Б").monospacedDigit()
+            Text("Пакеты: \(traffic.receivedPackets) входящих · \(traffic.sentPackets) исходящих").monospacedDigit()
+        } else { Text("Статистика недоступна или неоднозначна").foregroundStyle(.secondary) }
     }
 
     private func status(_ value: String) -> String {
@@ -215,7 +237,7 @@ struct GISAndroidSheet: View {
         guard !busy, !serial.isEmpty else { return }
         busy = true; error = nil; report = nil; elapsed = 0
         let path = adb, device = serial, mode = label, seconds = duration, app = profile
-        let performance = measurePerformance, lifecycle = exerciseLifecycle
+        let performance = measurePerformance, lifecycle = exerciseLifecycle, network = measureNetwork
         if mode == "original" { original = nil } else { candidate = nil }
         let (updates, continuation) = AsyncStream<Int>.makeStream()
         Task {
@@ -224,7 +246,7 @@ struct GISAndroidSheet: View {
             do {
                 let value = try await Task.detached(priority: .utility) {
                     defer { continuation.finish() }
-                    return try GISAndroidCheck.run(adb: path, serial: device, label: mode, seconds: seconds, profile: app, measurePerformance: performance, exerciseLifecycle: lifecycle) { value in
+                    return try GISAndroidCheck.run(adb: path, serial: device, label: mode, seconds: seconds, profile: app, measurePerformance: performance, exerciseLifecycle: lifecycle, measureNetwork: network) { value in
                         continuation.yield(value)
                     }
                 }.value
@@ -288,6 +310,10 @@ struct GISAndroidSheet: View {
             Text("Запуск: " + metric(value.launchDeltaMilliseconds.map(Double.init),unit:"мс"))
             Text("PSS: " + metric(value.averagePSSDeltaKiB.map { $0 / 1024 },unit:"МиБ"))
             Text("CPU: " + metric(value.averageCPUDeltaPercentagePoints,unit:"п.п."))
+            if value.original.network != nil || value.candidate.network != nil {
+                Text("Сеть Δ RX: " + metric(value.networkReceivedDeltaBytes.map(Double.init),unit:"Б") + " · TX: " + metric(value.networkSentDeltaBytes.map(Double.init),unit:"Б"))
+                Text("Фон Δ RX: " + metric(value.backgroundReceivedDeltaBytes.map(Double.init),unit:"Б") + " · TX: " + metric(value.backgroundSentDeltaBytes.map(Double.init),unit:"Б"))
+            }
             ForEach(value.limitations, id: \.self) { Text($0).foregroundStyle(.secondary) }
         }.font(.caption).frame(maxWidth: .infinity, alignment: .leading).padding(12).modifier(GlassPanel())
     }

@@ -31,6 +31,7 @@ public struct GISAndroidReport: Codable, Sendable {
     public let manualCases: [String: String]
     public let performance: AndroidPerformance?
     public let lifecycle: AndroidLifecycle?
+    public let network: AndroidNetworkObservation?
 }
 
 public enum GISAndroidCheck {
@@ -190,7 +191,7 @@ public enum GISAndroidCheck {
 
     public static func run(adb: String, serial: String, label: String, seconds: Int,
                            profile: ApplicationProfile = .gis, measurePerformance: Bool = false,
-                           exerciseLifecycle: Bool = false, runner: Runner = command,
+                           exerciseLifecycle: Bool = false, measureNetwork: Bool = false, runner: Runner = command,
                            now: @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime },
                            pause: @Sendable (Double) -> Void = { Thread.sleep(forTimeInterval: $0) },
                            progress: @Sendable (Int) -> Void = { _ in }) throws -> GISAndroidReport {
@@ -221,6 +222,12 @@ public enum GISAndroidCheck {
         let resolution = try call("shell","cmd","package","resolve-activity","--brief","--user","0","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-p",package)
         let components = matches(resolution,"(?m)^" + NSRegularExpression.escapedPattern(for: package) + #"/[.A-Za-z0-9_$]+\s*$"#).map { $0[0].trimmingCharacters(in: .whitespacesAndNewlines) }
         guard components.count == 1, let component = components.first else { throw invalid }
+        let networkUID: Int? = measureNetwork ? (try? AndroidNetworkStats.uid(call("shell","pm","list","packages","-U","--user","0"),package:package)) : nil
+        func networkSnapshot() -> AndroidNetworkStats.Snapshot? {
+            guard let networkUID else { return nil }
+            return AndroidNetworkStats.snapshot(call: { try runner(adb,["-s",serial]+$0) },uid:networkUID,package:package)
+        }
+        let netBefore = networkSnapshot(), netStart = now()
         let before = try process(), start = try epoch()
         // The launcher name may contain a dollar sign; ADB shell concatenates
         // arguments into a remote shell command. Quote only validated names.
@@ -255,7 +262,10 @@ public enum GISAndroidCheck {
             pause(min(2,left))
         } while true
         let observationComplete = now() >= deadline
+        let netAfter = networkSnapshot(), netEnd = now()
         var lifecycle: AndroidLifecycle?
+        var backgroundTraffic: AndroidTraffic?, backgroundSeconds: Double?
+        var backgroundPSS: Int?, backgroundCPU: Double?
         // The optional lifecycle action is explicitly enabled by the user.
         // Never send keys if a different application is already foreground.
         if exerciseLifecycle, ok, let initial = samples.last, initial.count == 1,
@@ -263,6 +273,25 @@ public enum GISAndroidCheck {
             _ = try call("shell","input","keyevent","KEYCODE_HOME")
             pause(2)
             let background = try !foreground(call("shell","dumpsys","activity","activities"), profile: profile)
+            if measureNetwork, background, let pid = initial.first {
+                let bgBefore = networkSnapshot(), bgStart = now()
+                pause(10)
+                if let p = try? process(), p == initial,
+                   let active = try? call("shell","dumpsys","activity","activities"),
+                   !foreground(active,profile:profile) {
+                    let memory = try? call("shell","dumpsys","meminfo",String(pid))
+                    let usage = try? call("shell","dumpsys","cpuinfo")
+                    let bgAfter = networkSnapshot(), bgEnd = now()
+                    if let p = try? process(), p == initial,
+                       let active = try? call("shell","dumpsys","activity","activities"),
+                       !foreground(active,profile:profile) {
+                        backgroundTraffic = AndroidNetworkStats.delta(bgBefore,bgAfter)
+                        backgroundSeconds = bgEnd-bgStart
+                        if let memory { backgroundPSS = AndroidPerformanceParser.pss(memory,pid:pid,package:package) }
+                        if let usage { backgroundCPU = AndroidPerformanceParser.cpu(usage,pid:pid,package:package) }
+                    }
+                }
+            }
             let resumed = try call("shell","am","start","-W","--user","0","-n",remoteComponent)
             pause(2)
             let final = try process()
@@ -285,6 +314,12 @@ public enum GISAndroidCheck {
             launchTotalMilliseconds: ok ? AndroidPerformanceParser.launch(launch,field:"TotalTime") : nil,
             launchWaitMilliseconds: ok ? AndroidPerformanceParser.launch(launch,field:"WaitTime") : nil,
             sampleAttempts: attempts, pssKiB: pss, cpuPercent: cpu) : nil
+        let network: AndroidNetworkObservation? = measureNetwork ? .init(
+            launchAndObservation: AndroidNetworkStats.delta(netBefore,netAfter),
+            observationSeconds: netBefore != nil && netAfter != nil ? netEnd-netStart : nil,
+            background: backgroundTraffic, backgroundSeconds: backgroundSeconds,
+            backgroundPSSKiB: backgroundPSS, backgroundCPUPercent: backgroundCPU,
+            backgroundRequested: exerciseLifecycle, limitations: AndroidNetworkStats.limitations) : nil
         return .init(package: package, label: label, versionCode: code, versionName: name,
                      androidSDK: api, abis: abis, seconds: seconds, alreadyRunning: !before.isEmpty,
                      launchOK: ok, foregroundSeen: visible, samples: samples.count,
@@ -292,6 +327,6 @@ public enum GISAndroidCheck {
                      errors: result.errors, anrEvents: result.anr, crashEvents: result.crashes,
                      logTailSaturated: result.saturated, conclusion: state,
                      manualCases: Dictionary(uniqueKeysWithValues: scenarios(profile).map { ($0,"not_run") }),
-                     performance: performance, lifecycle: lifecycle)
+                     performance: performance, lifecycle: lifecycle, network: network)
     }
 }

@@ -61,6 +61,10 @@ public struct AndroidRunComparison: Codable, Sendable {
     public let launchDeltaMilliseconds: Int?
     public let averagePSSDeltaKiB: Double?
     public let averageCPUDeltaPercentagePoints: Double?
+    public let networkReceivedDeltaBytes: Int64?
+    public let networkSentDeltaBytes: Int64?
+    public let backgroundReceivedDeltaBytes: Int64?
+    public let backgroundSentDeltaBytes: Int64?
     public let limitations: [String]
 
     public static func compare(original: GISAndroidReport, candidate: GISAndroidReport) throws -> Self {
@@ -76,6 +80,7 @@ public struct AndroidRunComparison: Codable, Sendable {
             original.seconds == candidate.seconds && original.alreadyRunning == candidate.alreadyRunning &&
             (original.lifecycle != nil) == (candidate.lifecycle != nil) &&
             (original.performance != nil) == (candidate.performance != nil) &&
+            (original.network != nil) == (candidate.network != nil) &&
             !original.logTailSaturated && !candidate.logTailSaturated &&
             original.conclusion != "incomplete" && candidate.conclusion != "incomplete"
         if !same { limitations.append("Условия запуска или версии различаются либо наблюдение неполное.") }
@@ -89,6 +94,14 @@ public struct AndroidRunComparison: Codable, Sendable {
         let pssComparable = (oldP?.pssKiB.count ?? 0) >= 2 && oldP?.pssKiB.count == newP?.pssKiB.count
         let cpuComparable = (oldP?.cpuPercent.count ?? 0) >= 2 && oldP?.cpuPercent.count == newP?.cpuPercent.count
         limitations.append("Разницы производительности отображаются только для завершённых сопоставимых запусков; память и CPU требуют не менее двух одинаковых по числу замеров. Это не контролируемый бенчмарк.")
+        let oldN = original.network, newN = candidate.network
+        func close(_ a: Double?, _ b: Double?) -> Bool {
+            guard let a, let b, a > 0, b > 0 else { return false }
+            return abs(a-b) <= max(1,min(a,b)*0.1)
+        }
+        let comparableNetwork = close(oldN?.observationSeconds,newN?.observationSeconds)
+        let comparableBackground = close(oldN?.backgroundSeconds,newN?.backgroundSeconds)
+        limitations.append("Сетевые разницы только при близкой длительности интервала; сетевые условия и содержимое пользовательского сеанса не контролируются.")
         return .init(original: original, candidate: candidate, comparableConditions: same,
                      errorDeltas: Dictionary(uniqueKeysWithValues: keys.sorted().map { ($0,(candidate.errors[$0] ?? 0)-(original.errors[$0] ?? 0)) }),
                      anrDelta: candidate.anrEvents-original.anrEvents,
@@ -96,6 +109,10 @@ public struct AndroidRunComparison: Codable, Sendable {
                      launchDeltaMilliseconds: delta(oldP?.launchTotalMilliseconds,newP?.launchTotalMilliseconds),
                      averagePSSDeltaKiB: pssComparable ? delta(oldP?.averagePSSKiB,newP?.averagePSSKiB) : nil,
                      averageCPUDeltaPercentagePoints: cpuComparable ? delta(oldP?.averageCPUPercent,newP?.averageCPUPercent) : nil,
+                     networkReceivedDeltaBytes: comparableNetwork ? delta(oldN?.launchAndObservation?.receivedBytes,newN?.launchAndObservation?.receivedBytes) : nil,
+                     networkSentDeltaBytes: comparableNetwork ? delta(oldN?.launchAndObservation?.sentBytes,newN?.launchAndObservation?.sentBytes) : nil,
+                     backgroundReceivedDeltaBytes: comparableBackground ? delta(oldN?.background?.receivedBytes,newN?.background?.receivedBytes) : nil,
+                     backgroundSentDeltaBytes: comparableBackground ? delta(oldN?.background?.sentBytes,newN?.background?.sentBytes) : nil,
                      limitations: limitations)
     }
 }

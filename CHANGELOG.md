@@ -1,3 +1,9 @@
+# 0.74.1
+
+- Add optional unique-UID Android network accounting snapshots and conservative byte/packet deltas, with shared UID, unavailable data and counter-reset guards.
+- Extend opt-in HOME/resume with a ten-second background window, main-process PSS/CPU snapshots and separate network deltas; compare approximate matched-duration intervals.
+- Export aggregate values only, no raw network dumps, endpoint addresses or connection counts. Add parser regression tests. No real-device verification.
+
 # 0.74.0
 
 - Add bounded ARM64 ELF dynamic-symbol, JNI export and GLOB_DAT/JUMP_SLOT relocation diagnostics; separate import and relocation evidence with coverage and failures.
