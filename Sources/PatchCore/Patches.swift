@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -20,6 +20,7 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .vkStats: return "Внутренняя статистика запуска и звонков"
     case .vpnPayload: return "VPN в полях статистических событий"
     case .manifestPrivacy: return "Приватность AndroidManifest"
+    case .localMusicLimit: return "Локальное ограничение фоновой музыки"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -33,8 +34,9 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .musicPopup: return "Убирает локальный флаг окна подписки, не меняет лимит воспроизведения"
     case .extendedTelemetry: return "Дополнительные события AppMetrica, Crashlytics и Firebase Analytics"
     case .vkStats: return "Отключает известный диагностический отчёт запуска и отчёты звонков"
-    case .vpnPayload: return "Удаляет истинное значение VPN из трёх известных статистических DTO"
+    case .vpnPayload: return "Убирает признак VPN из четырёх известных статистических DTO"
     case .manifestPrivacy: return "Отключает сбор Firebase при старте и исключает разрешение AD_ID"
+    case .localMusicLimit: return "Использует существующую ветку выключенного audio_background_limit; экспериментально"
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {
@@ -115,6 +117,12 @@ public enum Engine {
             let sig = words.last ?? ""
             let name = String(sig.prefix(while: { $0 != "(" }))
             let body = lines[(i+1)..<end]
+            if selected.contains(.localMusicLimit), let replacement = MusicLimitProfile.transform(cls: cls, signature: sig, modifiers: words, body: Array(body)) {
+                out += [lines[i]] + replacement + [lines[end]]
+                hits.append(Hit(patch: .localMusicLimit, file: file, target: cls + "->" + sig, ruleID: MusicLimitProfile.ruleID))
+                i = end + 1
+                continue
+            }
             if let (rule, replacement) = PrivacyProfile.transform(cls: cls, signature: sig, modifiers: words, body: Array(body)), selected.contains(rule.patch) {
                 out += [lines[i]] + replacement + [lines[end]]
                 hits.append(Hit(patch: rule.patch, file: file, target: cls + "->" + sig, ruleID: rule.id))

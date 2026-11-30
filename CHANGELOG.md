@@ -1,3 +1,8 @@
+# 0.8.0
+- Add opt-in exact local music configuration branch patch.
+- Add constructor field privacy for AudioInputLagItem with alias/use guards.
+- Four regression tests and DEX evidence report.
+
 # 0.7.0
 - 15 additional SDK entry points; 3 internal diagnostic/call telemetry rules; 3 VPN statistical constructor rules; 4 manifest policy checks.
 - Five regression tests; scrollable patch selection.

@@ -11,6 +11,7 @@ enum PrivacyProfile {
         case musicPopup
         case guardedNoReport(Bool, [String])
         case vpnFieldWrite(String, Int)
+        case vpnPrimitiveWrite(String, Int)
     }
     struct Rule {
         let patch: Patch
@@ -68,6 +69,9 @@ enum PrivacyProfile {
         r.append(Rule(patch: .vpnPayload, owner: "Lcom/vk/stat/scheme/CommonAudioStat$TypeNetworkAudioStallItem;", signature: "<init>(JJJLjava/lang/Integer;Ljava/lang/Boolean;Ljava/lang/String;Lcom/vk/stat/scheme/CommonCoreNetworkStat$NetworkType;Lcom/vk/stat/scheme/CommonCoreNetworkStat$NetworkEffectiveType;Ljava/lang/String;)V", action: .vpnFieldWrite("p8", 13)))
         r.append(Rule(patch: .vpnPayload, owner: "Lcom/vk/stat/scheme/MobileOfficialAppsCoreWhitelistStat$TypeShutdownDetectionActionItem;", signature: "<init>(Lcom/vk/stat/scheme/MobileOfficialAppsCoreWhitelistStat$TypeShutdownDetectionActionItem$NetworkType;Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;Ljava/util/List;)V", action: .vpnFieldWrite("p4", 6)))
         r.append(Rule(patch: .vpnPayload, owner: "Lcom/vk/stat/scheme/SchemeStat$TypeNetworkAudioItem;", signature: "<init>(Lcom/vk/stat/scheme/SchemeStat$TypeNetworkAudioItem$EventType;JIILjava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/vk/stat/scheme/MobileOfficialAppsCoreDeviceStat$NetworkInfo;Ljava/lang/String;Ljava/lang/Integer;Lcom/vk/stat/scheme/SchemeStat$TypeNetworkProtocol;Ljava/lang/Boolean;)V", action: .vpnFieldWrite("p15", 16)))
+        let audioLag = "Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem;"
+        let audioLagInit = "<init>(IIJLcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$EventType;Lcom/vk/stat/scheme/CommonAudioStat$AudioListeningPlayEventSubtypes;Lcom/vk/stat/scheme/CommonStat$TypeTrackCodeItem;Lcom/vk/stat/scheme/CommonCoreNetworkStat$NetworkType;ZLcom/vk/stat/scheme/CommonAudioStat$AudioListeningNavInfo;Lcom/vk/stat/scheme/CommonCoreNetworkStat$NetworkEffectiveType;Ljava/lang/String;Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$LoadSource;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$Shuffle;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$StreamingType;Lcom/vk/stat/scheme/CommonAudioStat$TypeAudioInputLagItem$StreamingSource;Ljava/lang/String;)V"
+        r.append(Rule(patch: .vpnPayload, owner: audioLag, signature: audioLagInit, action: .vpnPrimitiveWrite("p9", 25)))
         return r
     }()
     static let byID = Dictionary(uniqueKeysWithValues: rules.map { ($0.id, $0) })
@@ -110,6 +114,24 @@ enum PrivacyProfile {
             guard isStatic == expectedStatic, signature.hasSuffix(")V"),
                   markers.allSatisfy({ marker in instructions.contains(where: { $0.hasPrefix("invoke-") && $0.contains(marker) }) }) else { return nil }
             replacement = ["    .locals 0"] + parsed.metadata + ["    return-void"]
+        case let .vpnPrimitiveWrite(register, total):
+            guard !isStatic, signature.hasPrefix("<init>("),
+                  [".locals 0", ".registers \(total)"].contains(parsed.registers.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  instructions.first == "invoke-direct {p0}, Ljava/lang/Object;-><init>()V",
+                  !instructions.contains(where: { $0.hasPrefix(":") || $0.hasPrefix("if-") || $0.hasPrefix("goto") || $0.hasPrefix(".catch") || $0.hasPrefix("throw") }) else { return nil }
+            let field = "iput-boolean \(register), p0, \(cls)->isVpn:Z"
+            let indices = parsed.code.indices.filter { parsed.code[$0].trimmingCharacters(in: .whitespacesAndNewlines) == field }
+            guard indices.count == 1, let index = indices.first else { return nil }
+            let assignment = "const/4 \(register), 0x0"
+            let alias = "v" + register.dropFirst()
+            guard !instructions.contains(assignment),
+                  !parsed.code.dropFirst(index + 1).contains(where: { line in
+                      let tokens = line.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "_" })
+                      return tokens.contains(Substring(register)) || tokens.contains(Substring(alias))
+                  }) else { return nil }
+            var code = parsed.code
+            code.insert("    " + assignment, at: index)
+            replacement = [parsed.registers] + parsed.metadata + code
         case let .vpnFieldWrite(register, total):
             guard !isStatic, signature.hasPrefix("<init>("),
                   [".locals 0", ".registers \(total)"].contains(parsed.registers.trimmingCharacters(in: .whitespacesAndNewlines)),

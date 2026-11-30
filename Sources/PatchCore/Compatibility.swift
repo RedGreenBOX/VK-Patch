@@ -33,6 +33,7 @@ enum CompatibilityCatalog {
         if patch == .banners { result.formUnion(sdkRules) }
         result.formUnion(PrivacyProfile.rules.filter { $0.patch == patch }.map(\.id))
         if patch == .manifestPrivacy { result.formUnion(ManifestPrivacy.ruleIDs) }
+        if patch == .localMusicLimit { result.insert(MusicLimitProfile.ruleID) }
         return result
     }
     static func assess(selected: [Patch], hits: [Hit], candidates: [Hit]) -> [Compatibility] {

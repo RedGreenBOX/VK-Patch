@@ -319,7 +319,67 @@ extension PatchCoreTests {
     func testNewPrivacyCatalogCounts() {
         XCTAssertEqual(CompatibilityCatalog.expected(.extendedTelemetry).count, 15)
         XCTAssertEqual(CompatibilityCatalog.expected(.vkStats).count, 3)
-        XCTAssertEqual(CompatibilityCatalog.expected(.vpnPayload).count, 3)
+        XCTAssertEqual(CompatibilityCatalog.expected(.vpnPayload).count, 4)
         XCTAssertEqual(CompatibilityCatalog.expected(.manifestPrivacy).count, 4)
+    }
+}
+
+extension PatchCoreTests {
+    private func musicLimitFixture() -> String {
+        smali(MusicLimitProfile.owner, MusicLimitProfile.signature, body: """
+            .locals 22
+            const-string v14, "audio_background_limit"
+            invoke-virtual {v9, v14}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+            move-result v9
+            if-nez v9, :audio_limit
+            goto/16 :other
+            :audio_limit
+            invoke-virtual {v8, v10, v12}, Lorg/json/JSONObject;->optBoolean(Ljava/lang/String;Z)Z
+            move-result v9
+            if-eqz v9, :disabled
+            invoke-virtual {v8, v11, v12}, Lorg/json/JSONObject;->optInt(Ljava/lang/String;I)I
+            move-result v8
+            goto :store
+            :disabled
+            const/4 v8, -0x1
+            :store
+            sget-object v9, Lxsna/dq61;->S:Lxsna/nax;
+            invoke-static {v8}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+            move-result-object v8
+            invoke-virtual {v0, v9, v8}, Lxsna/ton;->f(Lxsna/gax;Ljava/lang/Object;)V
+            :other
+            return-void
+        """)
+    }
+    func testMusicLimitUsesExistingDisabledBranch() {
+        let input = musicLimitFixture()
+        let (output, hits) = Engine.transformSmali(input, selected: [.localMusicLimit], file: "x")
+        XCTAssertEqual(hits.map(\.ruleID), [MusicLimitProfile.ruleID])
+        XCTAssertEqual(output.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }, input.replacingOccurrences(of: "if-eqz v9, :disabled", with: "goto/16 :disabled").components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) })
+        XCTAssertEqual(Engine.transformSmali(output, selected: [.localMusicLimit], file: "x").1.count, 0)
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.music], file: "x").0, input)
+    }
+    func testMusicLimitRefusesDifferentSettingOrBranch() {
+        for input in [
+            musicLimitFixture().replacingOccurrences(of: "audio_background_limit", with: "another_limit"),
+            musicLimitFixture().replacingOccurrences(of: "const/4 v8, -0x1", with: "const/4 v8, 0x0"),
+            musicLimitFixture().replacingOccurrences(of: "if-eqz v9, :disabled", with: "if-eqz v9, :other"),
+            musicLimitFixture().replacingOccurrences(of: "->S:Lxsna/nax;", with: "->T:Lxsna/nax;")
+        ] {
+            XCTAssertEqual(Engine.transformSmali(input, selected: [.localMusicLimit], file: "x").0, input)
+        }
+    }
+    func testAudioLagStatPrimitiveField() {
+        let rule = PrivacyProfile.rules.first { $0.patch == .vpnPayload && $0.owner.contains("TypeAudioInputLagItem;") }!
+        let body = "    .locals 0\n    invoke-direct {p0}, Ljava/lang/Object;-><init>()V\n    iput-boolean p9, p0, \(rule.owner)->isVpn:Z\n    return-void"
+        let input = smali(rule.owner, rule.signature, body: body)
+        let (output, hits) = Engine.transformSmali(input, selected: [.vpnPayload], file: "x")
+        XCTAssertEqual(hits.count, 1); XCTAssertTrue(output.contains("const/4 p9, 0x0"))
+        XCTAssertEqual(Engine.transformSmali(output, selected: [.vpnPayload], file: "x").1.count, 0)
+        let unsafe = input.replacingOccurrences(of: "return-void", with: "move v1, v9\n    return-void")
+        XCTAssertEqual(Engine.transformSmali(unsafe, selected: [.vpnPayload], file: "x").0, unsafe)
+    }
+    func testMusicLimitCatalog() {
+        XCTAssertEqual(CompatibilityCatalog.expected(.localMusicLimit), [MusicLimitProfile.ruleID])
     }
 }
