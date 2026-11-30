@@ -136,6 +136,7 @@ enum GISMusicDEX {
                         visitMemberID: ((String, Bool) throws -> Void)? = nil,
                         visitMAXSetter: ((String, MAXSetterDEX.State) throws -> Void)? = nil,
                         visitMAXPartial: ((String, MAXPartialDEX.Body) throws -> Void)? = nil,
+                        visitAllShapes: Bool = false,
                         memberOwnerFilter: ((String) -> Bool)? = nil) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
@@ -407,7 +408,7 @@ enum GISMusicDEX {
                         if visitShape != nil { interfaceNames.append(types[t]) }
                     }
                 }
-                if let visitShape, GISMusicGroupPruning.allowed(owner) {
+                if let visitShape, visitAllShapes || GISMusicGroupPruning.allowed(owner) {
                     try visitShape(owner, .init(flags: u32(p+4),
                         superclass: superclass == 0xffffffff ? nil : types[superclass],
                         interfaces: interfaceNames))

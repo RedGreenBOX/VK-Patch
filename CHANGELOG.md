@@ -1,3 +1,9 @@
+# 0.93.0
+
+- Extend preset MAX rebuild and independent max-verify to bounded whole-DEX class, field and method declaration preservation, including class flags, superclass, ordered interfaces, static flags and unexpected void stubs.
+- Keep targeted max-methods output compact and all 17 exact target checks. Independently count original MAX declarations, add two regression tests, preserve existing 2GIS shape scope.
+- No new disabling rules or Android runtime verification. CI not manually rerun.
+
 # 0.92.0
 
 - Add opt-in universal Firebase startup collection metadata policy, gated by exact SDK class presence and verified binary XML editing.

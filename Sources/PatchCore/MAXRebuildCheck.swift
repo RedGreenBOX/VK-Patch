@@ -68,8 +68,8 @@ public enum MAXRebuildCheck {
         let candidateArchive = try APKArchive.read(candidate, requireCaseInsensitivePaths: false)
         try originalArchive.verifyRebuilt(candidateArchive, preserveResources: true,
             allowManifestChange: FeatureManifest.canChangeManifest(Array(selected)))
-        let before = try MAXDEXVerification.snapshot(apk: input, archive: originalArchive)
-        let after = try MAXDEXVerification.snapshot(apk: candidate, archive: candidateArchive)
+        let before = try MAXDEXVerification.snapshot(apk: input, archive: originalArchive, fullInventory: true)
+        let after = try MAXDEXVerification.snapshot(apk: candidate, archive: candidateArchive, fullInventory: true)
         let dex = try MAXDEXVerification.verify(original: before, rebuilt: after, selected: selected)
         let manifest = try MAXManifestVerification.verify(original: APKInspector.readManifest(input),
             rebuilt: APKInspector.readManifest(candidate), selected: selected)
@@ -82,6 +82,6 @@ public enum MAXRebuildCheck {
         return .init(sourceSHA256: MAXSourceReference.sourceSHA, candidateSHA256: sha,
             selected: selected.sorted { $0.rawValue < $1.rawValue }, dex: dex, manifest: manifest,
             signatures: signatures,
-            limitation: "Проверены архив, подписи, объявления, выбранные заглушки, сеттеры, четыре частичных тела с обработчиками исключений и манифест. Семантика, сетевой трафик, авторизация и Android требуют отдельных проверок.")
+            limitation: "Проверены архив, подписи, все объявления классов, полей и методов, выбранные заглушки, сеттеры, четыре частичных тела с обработчиками исключений и манифест. Семантика, сетевой трафик, авторизация и Android требуют отдельных проверок.")
     }
 }

@@ -47,9 +47,12 @@ public struct MAXDEXVerificationResult: Codable, Sendable {
     public let verifiedPartialSetters: Int?
     public let verifiedPartialBodies: Int?
     public let limitation: String
+    public var preservedClasses: Int? = nil
+    public var preservedFields: Int? = nil
     public var lines: [String] {
         ["MAX DEX: сохранено \(preservedDeclarations) объявлений; заглушки \(verifiedVoidStubs)/\(expectedVoidStubs); целевые методы \(selectedMethodTargets).",
-         "Проверено точных изменений сеттеров: \(verifiedPartialSetters.map(String.init) ?? "не проверено"); других тел: \(verifiedPartialBodies.map(String.init) ?? "не проверено").", limitation]
+         "Проверено точных изменений сеттеров: \(verifiedPartialSetters.map(String.init) ?? "не проверено"); других тел: \(verifiedPartialBodies.map(String.init) ?? "не проверено").", limitation] +
+        (preservedClasses.map { ["MAX: сохранено классов \($0), полей \(preservedFields ?? 0), методов \(preservedDeclarations)."] } ?? [])
     }
 }
 
@@ -60,6 +63,9 @@ enum MAXDEXVerification {
         var methods: [String: Method] = [:]
         var setters: [String: MAXSetterDEX.State] = [:]
         var partialBodies: [String: MAXPartialDEX.Body] = [:]
+        var fullInventory = false
+        var fields: [String: GISMusicMembers.Field] = [:]
+        var shapes: [String: GISMusicMembers.Shape] = [:]
     }
     private static let invalid = PatchError("MAX: проверка объявлений или тел методов итогового DEX не пройдена. APK не опубликован.")
     // Only the precise MAX rules and three shared tracker event entries.
@@ -90,31 +96,52 @@ enum MAXDEXVerification {
         return result
     }
 
-    static func snapshot(apk: URL, archive: APKArchive) throws -> Snapshot {
+    static func snapshot(apk: URL, archive: APKArchive, fullInventory: Bool = false) throws -> Snapshot {
         let names = archive.dex.sorted()
         guard !names.isEmpty, names.count <= 32,
               names.reduce(UInt64(0), { $0 + (archive.entries[$1]?.size ?? 0) }) <= 256 * 1024 * 1024 else { throw invalid }
-        var result = Snapshot()
+        var result = Snapshot(fullInventory: fullInventory)
+        // Bound both count and retained descriptor bytes across all DEX files.
+        var descriptorBytes = 0
+        func account(_ key: String) throws {
+            descriptorBytes += key.utf8.count
+            guard descriptorBytes <= 128 * 1024 * 1024 else { throw invalid }
+        }
         for name in names {
             guard let entry = archive.entries[name], entry.size <= UInt64(GISMusicDEX.maxDexBytes) else { throw invalid }
             let data = try APKInspector.readEntry(apk, name: name, maxBytes: GISMusicDEX.maxDexBytes)
             guard UInt64(data.count) == entry.size else { throw invalid }
             var classes: [String] = []
             _ = try GISMusicDEX.inspect(data, name: name, visitClass: { owner in
-                if owners.contains(owner) { classes.append(owner) }
+                if fullInventory || owners.contains(owner) { classes.append(owner) }
             }, visitMethod: { key, method in
-                guard result.methods[key] == nil, result.methods.count < 4096 else { throw invalid }
+                guard result.methods[key] == nil, result.methods.count < (fullInventory ? 500_000 : 4096) else { throw invalid }
+                try account(key)
                 result.methods[key] = method
-            }, visitMAXSetter: { key, state in
+            }, visitField: fullInventory ? { key, field in
+                guard result.fields[key] == nil, result.fields.count < 500_000 else { throw invalid }
+                try account(key)
+                result.fields[key] = field
+            } : nil, visitShape: fullInventory ? { key, shape in
+                guard result.shapes[key] == nil, result.shapes.count < 100_000 else { throw invalid }
+                try account(key)
+                if let superclass = shape.superclass { try account(superclass) }
+                for name in shape.interfaces { try account(name) }
+                result.shapes[key] = shape
+            } : nil, visitMAXSetter: { key, state in
                 guard result.setters[key] == nil else { throw invalid }
                 result.setters[key] = state
             }, visitMAXPartial: { key, body in
                 guard result.partialBodies[key] == nil else { throw invalid }
                 result.partialBodies[key] = body
-            }, memberOwnerFilter: { owners.contains($0) })
+            }, visitAllShapes: fullInventory, memberOwnerFilter: { fullInventory || owners.contains($0) })
             for owner in classes {
-                guard result.classes.insert(owner).inserted else { throw invalid }
+                guard result.classes.count < 100_000, result.classes.insert(owner).inserted else { throw invalid }
+                try account(owner)
             }
+        }
+        if fullInventory {
+            guard !result.classes.isEmpty, Set(result.shapes.keys) == result.classes else { throw invalid }
         }
         return result
     }
@@ -133,6 +160,15 @@ enum MAXDEXVerification {
     static func verify(original: Snapshot, rebuilt: Snapshot, selected: Set<Patch>) throws -> MAXDEXVerificationResult {
         let targets = selectedTargets(selected)
         let expected = targets.intersection(stubIDs)
+        guard original.fullInventory == rebuilt.fullInventory else { throw invalid }
+        if original.fullInventory {
+            guard Set(original.shapes.keys) == original.classes,
+                  Set(rebuilt.shapes.keys) == rebuilt.classes,
+                  original.shapes == rebuilt.shapes,
+                  original.fields == rebuilt.fields else {
+                throw PatchError("MAX: изменился состав полей, флаги классов, наследование или интерфейсы. APK не опубликован.")
+            }
+        }
         guard !original.methods.isEmpty,
               original.classes == rebuilt.classes,
               Set(original.methods.keys) == Set(rebuilt.methods.keys),
@@ -155,6 +191,8 @@ enum MAXDEXVerification {
         let bodies = try MAXPartialDEX.verify(original:original.partialBodies,rebuilt:rebuilt.partialBodies,selected:targets)
         return .init(preservedDeclarations: original.methods.count, expectedVoidStubs: expected.count,
             verifiedVoidStubs: expected.count, selectedMethodTargets: targets.count, verifiedPartialSetters: partial, verifiedPartialBodies: bodies,
-            limitation: "Проверены объявления, выбранные заглушки, сеттеры и четыре частичных тела. Для четырёх частичных тел сравнены также защищённые диапазоны и обработчики исключений. JNI, семантика, прочие тела и работа Android требуют отдельных тестов.")
+            limitation: "Проверены объявления, выбранные заглушки, сеттеры и четыре частичных тела. Для четырёх частичных тел сравнены также защищённые диапазоны и обработчики исключений. Не проверены остальные инструкции, значения полей, аннотации, JNI, семантика и работа Android.",
+            preservedClasses: original.fullInventory ? original.classes.count : nil,
+            preservedFields: original.fullInventory ? original.fields.count : nil)
     }
 }

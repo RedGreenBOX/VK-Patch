@@ -362,7 +362,7 @@ public enum Pipeline {
             report.canPublish ? (universalAds ? "Пересборка APK · изменено \((report.universalAds?.changedCalls ?? 0) + (report.universalAds?.startup?.changed ?? 0)) точек…" : "Пересборка APK · \(report.appliedPatches?.count ?? 0) из \(report.selected.count) категорий…") : "Совместимость не подтверждена. APK не создан.")
         guard let output, report.canPublish else { return report }
         let maxOriginal = profile == .maxMessenger && !allowSplitBase && !universalAds
-            ? try MAXDEXVerification.snapshot(apk: input, archive: inventory) : nil
+            ? try MAXDEXVerification.snapshot(apk: input, archive: inventory, fullInventory: true) : nil
         let unsigned = root.appendingPathComponent("unsigned.apk"), aligned = root.appendingPathComponent("aligned.apk"), signed = root.appendingPathComponent("signed.apk")
         var pruneSource: GISMusicPruning.Snapshot?
         var pruneBinary: GISMusicBinaryAudit?
@@ -500,8 +500,8 @@ public enum Pipeline {
             activity("2ГИС: подтверждены классы, поля, методы, флаги, наследование и отсутствие удалённых типов в DEX.")
         }
         if let maxOriginal {
-            activity("MAX: проверка объявлений и выбранных заглушек в подписанном DEX…")
-            let rebuilt = try MAXDEXVerification.snapshot(apk: signed, archive: APKArchive.read(signed, requireCaseInsensitivePaths: false))
+            activity("MAX: проверка всех объявлений классов, полей, методов и выбранных тел в подписанном DEX…")
+            let rebuilt = try MAXDEXVerification.snapshot(apk: signed, archive: APKArchive.read(signed, requireCaseInsensitivePaths: false), fullInventory: true)
             report.maxDEXVerification = try MAXDEXVerification.verify(original: maxOriginal, rebuilt: rebuilt,
                 selected: Set(report.appliedPatches ?? []))
             if let verification = report.maxDEXVerification { activity(verification.lines.joined(separator: "\n")) }
