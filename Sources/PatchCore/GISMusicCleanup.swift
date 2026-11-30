@@ -136,6 +136,7 @@ enum GISMusicDEX {
                         visitMemberID: ((String, Bool) throws -> Void)? = nil,
                         visitMAXSetter: ((String, MAXSetterDEX.State) throws -> Void)? = nil,
                         visitMAXPartial: ((String, MAXPartialDEX.Body) throws -> Void)? = nil,
+                        visitMAXShortBody: ((String, MAXShortBody.Body) throws -> Void)? = nil,
                         visitAllShapes: Bool = false,
                         memberOwnerFilter: ((String) -> Bool)? = nil) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
@@ -342,6 +343,26 @@ enum GISMusicDEX {
                                     }
                             } else { state = .unsupported }
                             try visitMAXSetter(key, state)
+                        }
+                        if let visitMAXShortBody, !MAXDEXVerification.targetIDs.contains(key),
+                           code != 0, units <= MAXShortBody.maxUnits, u16(code+6) == 0 {
+                            let words = (0..<units).map { UInt16(u16(code+16+2*$0)) }
+                            if let body = try MAXShortBody.decode(registers: u16(code), incoming: u16(code+2),
+                                tries: u16(code+6), words: words, resolve: { kind, index in
+                                    switch kind {
+                                    case .string: return "" // deliberately unsupported
+                                    case .type:
+                                        guard index >= 0, index < types.count else { throw invalid }
+                                        return types[index]
+                                    case .method: return try methodReference(index)
+                                    case .field:
+                                        guard index >= 0, index < fieldCount else { throw invalid }
+                                        let f = fieldOffset + 8*index
+                                        return types[u16(f)] + "->" + (try memberName(u32(f+4))) + ":" + types[u16(f+2)]
+                                    }
+                                }) {
+                                try visitMAXShortBody(key, body)
+                            }
                         }
                         if let visitMAXPartial, MAXPartialDEX.specs[key] != nil, code != 0, units <= 1024 {
                             let words = (0..<units).map { UInt16(u16(code+16+2*$0)) }

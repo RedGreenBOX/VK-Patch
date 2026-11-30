@@ -43,9 +43,15 @@ enum MAXPartialDEX {
     ]
 
     static func decode(registers: Int, incoming: Int, tries: Int, words: [UInt16],
+                       shortBody: Bool = false,
                        resolve: (Ref, Int) throws -> String) throws -> Body? {
-        guard !words.isEmpty, words.count <= 1024, registers > 0, registers <= 32,
-              incoming == 1, tries <= 8 else { return nil }
+        if shortBody {
+            guard !words.isEmpty, words.count <= MAXShortBody.maxUnits,
+                  (0...32).contains(registers), (0...registers).contains(incoming), tries == 0 else { return nil }
+        } else {
+            guard !words.isEmpty, words.count <= 1024, registers > 0, registers <= 32,
+                  incoming == 1, (0...8).contains(tries) else { return nil }
+        }
         var offsets: [Int] = [], ops: [Op] = [], i = 0
         while i < words.count {
             let first = words[i], opcode = Int(first & 0xff)

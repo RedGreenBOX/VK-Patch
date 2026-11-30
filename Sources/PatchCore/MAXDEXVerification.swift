@@ -49,10 +49,12 @@ public struct MAXDEXVerificationResult: Codable, Sendable {
     public let limitation: String
     public var preservedClasses: Int? = nil
     public var preservedFields: Int? = nil
+    public var shortBodies: MAXShortBodyAudit? = nil
     public var lines: [String] {
         ["MAX DEX: сохранено \(preservedDeclarations) объявлений; заглушки \(verifiedVoidStubs)/\(expectedVoidStubs); целевые методы \(selectedMethodTargets).",
          "Проверено точных изменений сеттеров: \(verifiedPartialSetters.map(String.init) ?? "не проверено"); других тел: \(verifiedPartialBodies.map(String.init) ?? "не проверено").", limitation] +
-        (preservedClasses.map { ["MAX: сохранено классов \($0), полей \(preservedFields ?? 0), методов \(preservedDeclarations)."] } ?? [])
+        (preservedClasses.map { ["MAX: сохранено классов \($0), полей \(preservedFields ?? 0), методов \(preservedDeclarations)."] } ?? []) +
+        (shortBodies?.lines ?? [])
     }
 }
 
@@ -66,6 +68,7 @@ enum MAXDEXVerification {
         var fullInventory = false
         var fields: [String: GISMusicMembers.Field] = [:]
         var shapes: [String: GISMusicMembers.Shape] = [:]
+        var shortBodies = MAXShortBody.Inventory()
     }
     private static let invalid = PatchError("MAX: проверка объявлений или тел методов итогового DEX не пройдена. APK не опубликован.")
     // Only the precise MAX rules and three shared tracker event entries.
@@ -134,7 +137,9 @@ enum MAXDEXVerification {
             }, visitMAXPartial: { key, body in
                 guard result.partialBodies[key] == nil else { throw invalid }
                 result.partialBodies[key] = body
-            }, visitAllShapes: fullInventory, memberOwnerFilter: { fullInventory || owners.contains($0) })
+            }, visitMAXShortBody: fullInventory ? { key, body in
+                try result.shortBodies.add(key, body)
+            } : nil, visitAllShapes: fullInventory, memberOwnerFilter: { fullInventory || owners.contains($0) })
             for owner in classes {
                 guard result.classes.count < 100_000, result.classes.insert(owner).inserted else { throw invalid }
                 try account(owner)
@@ -189,10 +194,15 @@ enum MAXDEXVerification {
         guard knownPartial.isSubset(of: Set(original.partialBodies.keys)),
               knownPartial.isSubset(of: Set(rebuilt.partialBodies.keys)) else { throw invalid }
         let bodies = try MAXPartialDEX.verify(original:original.partialBodies,rebuilt:rebuilt.partialBodies,selected:targets)
+        let shortAudit: MAXShortBodyAudit? = original.fullInventory ? MAXShortBody.compare(
+            original: original.shortBodies, rebuilt: rebuilt.shortBodies,
+            originalCodeMethods: original.methods.reduce(0) { count, entry in
+                count + (entry.value.codeUnits > 0 && !targetIDs.contains(entry.key) ? 1 : 0)
+            }) : nil
         return .init(preservedDeclarations: original.methods.count, expectedVoidStubs: expected.count,
             verifiedVoidStubs: expected.count, selectedMethodTargets: targets.count, verifiedPartialSetters: partial, verifiedPartialBodies: bodies,
-            limitation: "Проверены объявления, выбранные заглушки, сеттеры и четыре частичных тела. Для четырёх частичных тел сравнены также защищённые диапазоны и обработчики исключений. Не проверены остальные инструкции, значения полей, аннотации, JNI, семантика и работа Android.",
+            limitation: "Проверены объявления, выбранные заглушки, сеттеры и четыре частичных тела. Для четырёх частичных тел сравнены также защищённые диапазоны и обработчики исключений. Часть нецелевых тел сопоставляется диагностически. Не проверены остальные инструкции, значения полей, аннотации, JNI, семантика и работа Android.",
             preservedClasses: original.fullInventory ? original.classes.count : nil,
-            preservedFields: original.fullInventory ? original.fields.count : nil)
+            preservedFields: original.fullInventory ? original.fields.count : nil, shortBodies: shortAudit)
     }
 }

@@ -1,3 +1,8 @@
+# 0.100.0
+
+- Add bounded normalized short non-target DEX body comparison for MAX; report equal/different/unavailable bodies and explicit coverage limits.
+- Keep existing strict target/declaration checks unchanged; diagnostic only for unselected bodies. Add regression tests and independent source instruction-width inventory. No runtime verification.
+
 # 0.99.0
 
 - Add bounded binary method-name review for already inert telemetry methods: ASCII, UTF-16LE and candidate JNI suffixes, with coverage and examples.
