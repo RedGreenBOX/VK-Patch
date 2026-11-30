@@ -17,7 +17,19 @@ enum MAX6936Profile {
             VKVideo57043Profile.trackerEngine + "->a(Ljava/lang/String;Ljava/util/Map;)V": "Lp6n;->c(Lr95;)V"
         ]
     ]
-    static let rules: [PrivacyProfile.Rule] = [
+    // 6936 has an obfuscated OneLog implementation; 6856 uses named
+    // OneLogImpl. Keep existing queue cleanup/flush and transports intact.
+    static let oneLogRules: [PrivacyProfile.Rule] = [
+        .init(patch: .maxOneLog, owner: "Lru/ok/android/onelog/GlobalOneLogAppender;",
+              signature: "a(Lpid;)V", action: .guardedNoReport(false, ["Lnid;->a(Lpid;)V"])),
+        .init(patch: .maxOneLog, owner: "Lnid;", signature: "a(Lpid;)V",
+              action: .guardedNoReport(false, ["Lpid;->b()Ljava/lang/String;",
+                  "Lzo4;->f(Ljava/lang/String;)Lzo4;", "Lzo4;->a(Lpid;)V"])),
+        .init(patch: .maxOneLog, owner: "Lzo4;", signature: "a(Lpid;)V",
+              action: .guardedNoReport(false, ["Lzo4;->h()Lc2n;", "Lc2n;->a(Lpid;)V"]))
+    ]
+
+    static let rules: [PrivacyProfile.Rule] = oneLogRules + [
         .init(patch: .maxTrackerStartup, owner: tracker,
               signature: "initTracker(Ljava/lang/String;Landroid/app/Application;)V",
               action: .guardedNoReport(true, [

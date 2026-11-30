@@ -1,3 +1,9 @@
+# 0.56.0
+
+- Fix 0.55.0 regression failures: update catalog counts and preserve regression coverage for unsupported MAX inventory-call selections.
+- Add separate opt-in MAX OneLog new-event suppression at three structurally guarded entry points; preserve existing flush, initialization and transport.
+- Document version differences from WhiteMAX and MyTracker config findings; no Android runtime or login validation.
+
 # 0.55.1
 
 - Restore a persistent two-pane workspace after file selection, with a reduced-motion-aware welcome transition, stable summary/footer geometry, and a mounted journal with an idle overlay.

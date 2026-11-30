@@ -8,11 +8,41 @@ import FoundationXML
 final class MAXProfileTests: XCTestCase {
     func testProfileDoesNotExposeUnrelatedPatches() throws {
         XCTAssertEqual(ApplicationProfile(rawValue: "ru.oneme.app"), .maxMessenger)
-        XCTAssertEqual(Set(ApplicationProfile.maxMessenger.patches), [.videoMyTracker, .maxTrackerStartup, .maxTracer, .manifestPrivacy])
+        XCTAssertEqual(Set(ApplicationProfile.maxMessenger.patches), [.videoMyTracker, .maxTrackerStartup, .maxTracer, .maxOneLog, .manifestPrivacy])
         XCTAssertEqual(ApplicationProfile.maxMessenger.recommended, [.videoMyTracker])
         XCTAssertFalse(ApplicationProfile.vk.patches.contains(.maxTracer))
         XCTAssertFalse(ApplicationProfile.video.patches.contains(.maxTrackerStartup))
         try RuleCatalog.validate()
+    }
+
+    func testOneLogRequiresAllThreeGuardedEntries() throws {
+        let cases: [(String, [String])] = [
+            ("Lru/ok/android/onelog/GlobalOneLogAppender;", ["Lnid;->a(Lpid;)V"]),
+            ("Lnid;", ["Lpid;->b()Ljava/lang/String;", "Lzo4;->f(Ljava/lang/String;)Lzo4;", "Lzo4;->a(Lpid;)V"]),
+            ("Lzo4;", ["Lzo4;->h()Lc2n;", "Lc2n;->a(Lpid;)V"])
+        ]
+        var hits: [Hit] = []
+        for (owner, calls) in cases {
+            let code = calls.map { "    invoke-virtual {v0, p1}, " + $0 }.joined(separator: "\n")
+            let flush = ".method public flush()V\n    .locals 0\n    invoke-static {}, Lzo4;->d()V\n    return-void\n.end method\n"
+            let source = ".class public " + owner + "\n.super Ljava/lang/Object;\n.method public final a(Lpid;)V\n    .locals 1\n" + code + "\n    return-void\n.end method\n" + flush
+            let (output, matched) = Engine.transformSmali(source, selected: [.maxOneLog], file: "fixture", structuralOnly: true)
+            XCTAssertEqual(matched.count, 1)
+            XCTAssertTrue(output.contains(flush))
+            XCTAssertTrue(output.contains(".locals 0\n    return-void"))
+            hits += matched
+            let wrong = source.replacingOccurrences(of: calls[0], with: "Lunknown;->a()V")
+            XCTAssertEqual(Engine.transformSmali(wrong, selected: [.maxOneLog], file: "fixture", structuralOnly: true).0, wrong)
+            let other = Engine.transformSmali(source, selected: [.videoMyTracker], file: "fixture", structuralOnly: true)
+            XCTAssertEqual(other.0, source)
+        }
+        XCTAssertEqual(hits.count, 3)
+        XCTAssertTrue(CompatibilityCatalog.assess(selected: [.maxOneLog], hits: hits, candidates: [], profile: .maxMessenger)[0].ready)
+        XCTAssertFalse(CompatibilityCatalog.assess(selected: [.maxOneLog], hits: Array(hits.dropLast()), candidates: [], profile: .maxMessenger)[0].ready)
+        XCTAssertFalse(ApplicationProfile.vk.patches.contains(.maxOneLog))
+        XCTAssertFalse(ApplicationProfile.gis.patches.contains(.maxOneLog))
+        XCTAssertFalse(ApplicationProfile.video.patches.contains(.maxOneLog))
+        XCTAssertFalse(ApplicationProfile.maxMessenger.recommended.contains(.maxOneLog))
     }
 
     func testSharedTrackerGuardsAndMAXCompatibility() {
