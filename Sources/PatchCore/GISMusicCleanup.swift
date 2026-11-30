@@ -133,7 +133,8 @@ enum GISMusicDEX {
                         visitMethod: ((String, GISMusicCompaction.Method) throws -> Void)? = nil,
                         visitField: ((String, GISMusicMembers.Field) throws -> Void)? = nil,
                         visitShape: ((String, GISMusicMembers.Shape) throws -> Void)? = nil,
-                        visitMemberID: ((String, Bool) throws -> Void)? = nil) throws -> GISMusicInventory.Dex {
+                        visitMemberID: ((String, Bool) throws -> Void)? = nil,
+                        memberOwnerFilter: ((String) -> Bool)? = nil) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
             func u32(_ i: Int) -> Int { Int(UInt32(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt32.self))) }
@@ -321,7 +322,7 @@ enum GISMusicDEX {
                 guard index < types.count, seen.insert(index).inserted else { throw invalid }
                 let owner = types[index]
                 visitClass?(owner)
-                if GISMusicGroupPruning.allowed(owner), visitMethod != nil || visitField != nil {
+                if (memberOwnerFilter?(owner) ?? GISMusicGroupPruning.allowed(owner)), visitMethod != nil || visitField != nil {
                     try declaredMethods(index, at: u32(p+24), visit: visitMethod, fieldVisitor: visitField)
                 }
                 guard owner.hasPrefix("L"), owner.hasSuffix(";") else { throw invalid }

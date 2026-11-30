@@ -981,6 +981,18 @@ struct ContentView: View {
                                 }
                             }.font(.subheadline)
                         }
+                        if let verification = report.maxDEXVerification {
+                            ForEach(Array(verification.lines.enumerated()), id: \.offset) { _, line in
+                                Text(line).font(.caption2).textSelection(.enabled)
+                            }
+                        }
+                        if let methods = report.maxMethodAudit {
+                            DisclosureGroup("MAX: объявления DEX") {
+                                ForEach(Array(methods.lines.enumerated()), id: \.offset) { _, line in
+                                    Text(line).font(.caption2).textSelection(.enabled)
+                                }
+                            }.font(.subheadline)
+                        }
                         if let maxAudit = report.maxPrivacyAudit {
                             DisclosureGroup("MAX: диагностика SDK") {
                                 ForEach(Array(maxAudit.lines.enumerated()), id: \.offset) { _, line in

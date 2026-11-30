@@ -323,6 +323,7 @@ public enum Pipeline {
             if analysis {
                 activity("MAX: инвентаризация именованных SDK и компонентов манифеста…")
                 report.maxPrivacyAudit = MAXPrivacyScanner.inspect(input, archive: inventory)
+                report.maxMethodAudit = try MAXMethodAudit.inspect(input)
             }
         }
         if profile == .gis && analysis && !universalAds {
@@ -355,6 +356,8 @@ public enum Pipeline {
         event(2, analysis ? "Анализ завершён · " + report.analysisSummary :
             report.canPublish ? (universalAds ? "Пересборка APK · отключено \(report.universalAds?.changedCalls ?? 0) рекламных вызовов…" : "Пересборка APK · \(report.appliedPatches?.count ?? 0) из \(report.selected.count) категорий…") : "Совместимость не подтверждена. APK не создан.")
         guard let output, report.canPublish else { return report }
+        let maxOriginal = profile == .maxMessenger && !allowSplitBase && !universalAds
+            ? try MAXDEXVerification.snapshot(apk: input, archive: inventory) : nil
         let unsigned = root.appendingPathComponent("unsigned.apk"), aligned = root.appendingPathComponent("aligned.apk"), signed = root.appendingPathComponent("signed.apk")
         var pruneSource: GISMusicPruning.Snapshot?
         var pruneBinary: GISMusicBinaryAudit?
@@ -490,6 +493,13 @@ public enum Pipeline {
                 try GISMusicCompaction.verify(original: original.methods, actual: rebuilt.methods, changed: compact.methods, groups: result.groups ?? [])
             }
             activity("2ГИС: подтверждены классы, поля, методы, флаги, наследование и отсутствие удалённых типов в DEX.")
+        }
+        if let maxOriginal {
+            activity("MAX: проверка объявлений и выбранных заглушек в подписанном DEX…")
+            let rebuilt = try MAXDEXVerification.snapshot(apk: signed, archive: APKArchive.read(signed, requireCaseInsensitivePaths: false))
+            report.maxDEXVerification = try MAXDEXVerification.verify(original: maxOriginal, rebuilt: rebuilt,
+                selected: Set(report.appliedPatches ?? []))
+            if let verification = report.maxDEXVerification { activity(verification.lines.joined(separator: "\n")) }
         }
         let signedManifest = try APKInspector.readManifest(signed)
         guard signedManifest == expectedManifest, try APKInspector.parse(signedManifest) == identity else { throw PatchError("Проверка итогового манифеста не пройдена.") }

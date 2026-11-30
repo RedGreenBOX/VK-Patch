@@ -165,6 +165,8 @@ public struct Report: Codable, Sendable {
     public internal(set) var arm64Only: Bool? = nil
     public internal(set) var universalAds: UniversalAdReport? = nil
     public internal(set) var maxPrivacyAudit: MAXPrivacyAudit? = nil
+    public internal(set) var maxMethodAudit: MAXMethodAudit? = nil
+    public internal(set) var maxDEXVerification: MAXDEXVerificationResult? = nil
     public internal(set) var sourceSigning: APKSigningAudit? = nil
     public internal(set) var resultSigning: APKSigningAudit? = nil
     public var canApply: Bool {
@@ -245,6 +247,8 @@ public struct Report: Codable, Sendable {
         }
         lines += signingLines
         if let maxPrivacyAudit { lines += maxPrivacyAudit.lines }
+        if let maxMethodAudit { lines += maxMethodAudit.lines }
+        if let maxDEXVerification { lines += maxDEXVerification.lines }
         if let gisNativeAudit { lines += gisNativeAudit.lines }
         if let gisMusicInventory { lines += gisMusicInventory.lines }
         if let gisMusicBinaryAudit { lines += gisMusicBinaryAudit.lines }

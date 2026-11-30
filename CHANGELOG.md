@@ -1,3 +1,9 @@
+# 0.66.0
+
+- Add MAX targeted DEX declaration inventory and post-signature verification of selected exact void stubs, access flags and preserved method/class declarations for known rule owners and named Tracer/OneLog components.
+- Add read-only max-methods CLI and regression tests; preserve optional partial-rule verification limitations. No changes to authentication or shared Tracer.
+- Document sampling profiler and upload worker findings; no Android runtime or full semantic validation.
+
 # 0.65.0
 
 - Add independent universal modification categories and per-category available/changed counters; user chooses categories after APK analysis. Preserve source SHA binding and refuse a selected category with no matching callsites.
