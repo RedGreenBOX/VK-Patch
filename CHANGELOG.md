@@ -1,3 +1,8 @@
+# 0.23.0
+- Include exact compatibility diagnostics in live log; distinguish missing, ambiguous and unreadable targets.
+- Optional compatible-only mode applies complete validated categories; strict default retained, mixed-file rewrites rechecked before writes.
+- Record applied categories and clearly mark partial APK; add three regression tests.
+
 # 0.22.0
 - Simplify the native workspace: drag-and-drop APK, preset cards, always-visible live journal, separate advanced settings and report.
 - Automatically choose a non-existing sibling APK output name; keep explicit save-as and analysis in the action menu.

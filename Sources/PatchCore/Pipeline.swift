@@ -86,7 +86,7 @@ public enum Pipeline {
         guard process.terminationStatus == 0, process.terminationReason == .exit else { throw PatchError("\(URL(fileURLWithPath: path).lastPathComponent): код \(process.terminationStatus)\n\(text.suffix(5000))") }
         return text
     }
-    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         let identity = try APKInspector.identify(input)
@@ -139,12 +139,13 @@ public enum Pipeline {
         event(0, "Декомпиляция APK…")
         _ = try run(tools.apktool, ["d", "-p", framework.path, "-o", decoded.path, input.path], 1)
         event(1, "Поиск \(selected.count) категорий правил…")
-        let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity) { scanned, matches, message in
+        let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly) { scanned, matches, message in
             activity(message, scanned: scanned, matches: matches)
         }
+        progress(Event(step: completed, total: total, message: report.diagnosticLines.joined(separator: "\n"), kind: .output))
         event(2, analysis ? "Анализ завершён: \(report.hits.count) совпадений." :
-            report.canApply ? "Пересборка APK · \(report.hits.count) совпадений…" : "Совместимость не подтверждена.")
-        guard let output, report.canApply else { return report }
+            report.canPublish ? "Пересборка APK · \(report.appliedPatches?.count ?? 0) из \(report.selected.count) категорий…" : "Совместимость не подтверждена. APK не создан.")
+        guard let output, report.canPublish else { return report }
         let unsigned = root.appendingPathComponent("unsigned.apk"), aligned = root.appendingPathComponent("aligned.apk"), signed = root.appendingPathComponent("signed.apk")
         _ = try run(tools.apktool, ["b", "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
         event(3, "Пересборка завершена. Выравнивание…")

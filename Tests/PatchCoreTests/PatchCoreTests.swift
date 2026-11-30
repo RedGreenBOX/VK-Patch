@@ -1019,3 +1019,60 @@ extension PatchCoreTests {
         XCTAssertTrue(fm.fileExists(atPath: input.path))
     }
 }
+
+extension PatchCoreTests {
+    func testCompatibleOnlyDoesNotWriteIncompleteCategory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = root.appendingPathComponent("smali")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.vkontakte.android\"><application/></manifest>"
+            .write(to: root.appendingPathComponent("AndroidManifest.xml"), atomically: true, encoding: .utf8)
+        let owner = "Lcom/vk/api/generated/audio/dto/AudioAdsConfigDto;"
+        let input = smali(owner, "a()Ljava/util/List;", body: "    .locals 1\n    iget-object v0, p0, \(owner)->sections:Ljava/util/List;\n    return-object v0")
+        let path = dir.appendingPathComponent("Audio.smali")
+        try input.write(to: path, atomically: true, encoding: .utf8)
+        let report = try Engine.inspect(root: root, selected: [.music, .manifestPrivacy], analysisOnly: false, compatibleOnly: true)
+        XCTAssertFalse(report.canApply)
+        XCTAssertTrue(report.canPublish)
+        XCTAssertEqual(report.appliedPatches, [.manifestPrivacy])
+        XCTAssertEqual(report.excludedPatches, [.music])
+        XCTAssertEqual(try String(contentsOf: path, encoding: .utf8), input)
+        XCTAssertTrue(try String(contentsOf: root.appendingPathComponent("AndroidManifest.xml"), encoding: .utf8).contains("firebase_analytics_collection_deactivated"))
+        XCTAssertTrue(report.diagnosticLines.joined(separator: "\n").contains("->typesAllowed"))
+    }
+
+    func testCompatibleOnlyPreservesStrictDefaultAndRejectsUnreadableFile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = root.appendingPathComponent("smali")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manifest = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.vkontakte.android\"><application/></manifest>"
+        let url = root.appendingPathComponent("AndroidManifest.xml")
+        try manifest.write(to: url, atomically: true, encoding: .utf8)
+        let selection: Set<Patch> = [.music, .manifestPrivacy]
+        let strict = try Engine.inspect(root: root, selected: selection, analysisOnly: false)
+        XCTAssertFalse(strict.canPublish)
+        XCTAssertEqual(strict.compatiblePatches, [.manifestPrivacy])
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), manifest)
+        try Data([0xff, 0xff]).write(to: dir.appendingPathComponent("broken.smali"))
+        let rejected = try Engine.inspect(root: root, selected: selection, analysisOnly: false, compatibleOnly: true)
+        XCTAssertEqual(rejected.skippedFiles, 1)
+        XCTAssertTrue(rejected.compatiblePatches.isEmpty)
+        XCTAssertFalse(rejected.canPublish)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), manifest)
+    }
+
+    func testCompatibleOnlyAnalysisNeverPublishes() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = root.appendingPathComponent("smali")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try "<manifest package=\"com.vkontakte.android\"><application/></manifest>"
+            .write(to: root.appendingPathComponent("AndroidManifest.xml"), atomically: true, encoding: .utf8)
+        let selection: Set<Patch> = [.music, .manifestPrivacy]
+        let analysis = try Engine.inspect(root: root, selected: selection, analysisOnly: true, compatibleOnly: true)
+        XCTAssertFalse(analysis.canPublish)
+        XCTAssertNil(analysis.appliedPatches)
+    }
+}

@@ -95,7 +95,7 @@ import PatchCore
             }
         }
     }
-    func start(analysis: Bool, chooseDestination: Bool = false) {
+    func start(analysis: Bool, chooseDestination: Bool = false, compatibleOnly: Bool = false) {
         guard let input, profile != nil, !busy, !selected.isEmpty else { return }
         var destination: URL? = nil
         if !analysis {
@@ -123,16 +123,20 @@ import PatchCore
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     defer { continuation.finish() }
-                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings) { event in
+                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly) { event in
                         continuation.yield(event)
                     }
                 }.value
                 await consumer.value
                 report = result
                 if analysis { status = "Анализ завершён. APK не изменён." }
-                else if !result.canApply { status = "Совместимость не подтверждена для всех выбранных правил. APK не создан; проверьте отчёт." }
-                else { output = target; status = "APK собран, подписан и проверен." }
-                if (analysis || result.canApply) && step < total {
+                else if !result.canPublish { status = "APK не создан: \(result.compatiblePatches.count) из \(result.selected.count) категорий совместимы. Подробности в журнале." }
+                else {
+                    output = target
+                    status = result.excludedPatches.isEmpty ? "APK собран, подписан и проверен." :
+                        "APK собран частично: \(result.appliedPatches?.count ?? 0)/\(result.selected.count) категорий. Исключено: \(result.excludedPatches.count)."
+                }
+                if (analysis || result.canPublish) && step < total {
                     status += " Очистка не завершена полностью."
                 }
             } catch { await consumer.value; failed = true; status = error.localizedDescription; appendLog(status) }
@@ -323,17 +327,22 @@ struct ContentView: View {
             Image(systemName: model.output != nil ? "checkmark.circle.fill" : "doc.text.magnifyingglass")
                 .foregroundStyle(model.output != nil ? Color.green : Color.secondary)
             VStack(alignment: .leading, spacing: 3) {
-                Text(model.output != nil ? "APK готов" : model.report?.canApply == true ? "Совместимость подтверждена" : "Требуется проверка")
+                Text(model.output != nil ? (model.report?.excludedPatches.isEmpty == false ? "APK готов с частью патчей" : "APK готов") : model.report?.canApply == true ? "Совместимость подтверждена" : "Требуется проверка")
                     .font(.subheadline.weight(.semibold))
                 if let output = model.output {
                     Text(output.lastPathComponent).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 } else if let report = model.report {
-                    Text("\(report.hits.count) совпадений · \(report.compatibility.filter { $0.ready }.count) из \(report.selected.count) категорий")
+                    Text("\(report.hits.count) совпадений · \(report.compatiblePatches.count) из \(report.selected.count) категорий")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 4)
             Button("Подробности") { showReport = true }.disabled(model.report == nil || model.busy)
+            if let report = model.report, model.output == nil, !report.canApply,
+               !report.compatiblePatches.isEmpty, Set(report.selected) == model.selected {
+                Button("Только совместимые") { model.start(analysis: false, compatibleOnly: true) }
+                    .disabled(model.busy).help("Исключить неполные категории, повторно проверить и собрать APK")
+            }
             if let output = model.output {
                 Button("Показать APK") { NSWorkspace.shared.activateFileViewerSelecting([output]) }
                     .buttonStyle(.borderedProminent)
@@ -363,6 +372,7 @@ struct ContentView: View {
                 Spacer(minLength: 8)
                 Menu {
                     Button("Только анализ") { model.start(analysis: true) }
+                    Button("Применить только совместимые категории") { model.start(analysis: false, compatibleOnly: true) }
                     Button("Сохранить APK в другом месте…") { model.start(analysis: false, chooseDestination: true) }
                 } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton).fixedSize().disabled(!ready)
@@ -452,6 +462,14 @@ struct ContentView: View {
             if let report = model.report {
                 Text("\(report.hits.count) совпадений · \(report.scannedFiles) файлов · \(report.skippedFiles) пропущено")
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                if let applied = report.appliedPatches {
+                    Text("Применено: \(applied.count)/\(report.selected.count) · Исключено: \(report.excludedPatches.count)")
+                        .font(.caption).foregroundStyle(report.excludedPatches.isEmpty ? Color.secondary : Color.orange)
+                    if !report.excludedPatches.isEmpty {
+                        Text(report.excludedPatches.map(\.title).joined(separator: ", "))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         ForEach(report.compatibility) { item in

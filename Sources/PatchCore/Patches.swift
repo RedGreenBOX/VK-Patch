@@ -94,6 +94,9 @@ public struct Report: Codable, Sendable {
     public let candidates: [Hit]
     public let compatibility: [Compatibility]
     public let strict: Bool
+    /// Categories actually written into the decoded workspace. Nil in an
+    /// analysis-only or rejected operation; not proof of an Android install.
+    public internal(set) var appliedPatches: [Patch]? = nil
     public var canApply: Bool {
         guard !selected.isEmpty, !hits.isEmpty else { return false }
         if !strict { return true }
@@ -105,6 +108,52 @@ public struct Report: Codable, Sendable {
             Set(hits.map { $0.file + "\u{0}" + $0.target }).count == hits.count
     }
     public var missing: [Patch] { selected.filter { p in !hits.contains { $0.patch == p } } }
+    private func validatesSubset(_ subset: Set<Patch>) -> Bool {
+        guard strict, !subset.isEmpty, subset.isSubset(of: Set(selected)), skippedFiles == 0 else { return false }
+        let items = compatibility.filter { subset.contains($0.patch) }
+        let matches = hits.filter { subset.contains($0.patch) }
+        let projected = Report(package: package, analysisOnly: analysisOnly,
+            selected: selected.filter { subset.contains($0) }, hits: matches,
+            scannedFiles: scannedFiles, skippedFiles: skippedFiles,
+            versionName: versionName, versionCode: versionCode,
+            candidates: candidates.filter { subset.contains($0.patch) },
+            compatibility: items, strict: true)
+        return projected.canApply
+    }
+    public var compatiblePatches: [Patch] {
+        let ready = Set(compatibility.filter(\.ready).map(\.patch))
+        return validatesSubset(ready) ? selected.filter { ready.contains($0) } : []
+    }
+    public var excludedPatches: [Patch] {
+        guard let appliedPatches else { return [] }
+        return selected.filter { !appliedPatches.contains($0) }
+    }
+    public var canPublish: Bool {
+        guard !analysisOnly, let appliedPatches, !appliedPatches.isEmpty,
+              Set(appliedPatches).count == appliedPatches.count else { return false }
+        return validatesSubset(Set(appliedPatches))
+    }
+    public var diagnosticLines: [String] {
+        let matched = compatibility.reduce(0) { $0 + $1.matched }
+        let expected = compatibility.reduce(0) { $0 + $1.expected }
+        var lines = ["Проверено файлов: \(scannedFiles) · Пропущено: \(skippedFiles)",
+                     "Совпадения правил: \(matched)/\(expected) · Совместимых категорий: \(compatiblePatches.count)/\(selected.count)"]
+        for item in compatibility {
+            lines.append("\(item.patch.title): \(item.matched)/\(item.expected) · \(item.status)")
+            lines += item.missingRules.map { "  Не найдено или не прошло проверку: " + $0 }
+            lines += item.ambiguousRules.map { "  Неоднозначное правило: " + $0 }
+            lines += item.unexpectedRules.map { "  Неожиданное правило: " + $0 }
+            if item.candidateCount > 0 { lines.append("  Эвристических кандидатов (не применяются): \(item.candidateCount)") }
+        }
+        if skippedFiles > 0 { lines.append("Запись запрещена: часть файлов не удалось безопасно проверить.") }
+        if let appliedPatches {
+            lines.append("Применено категорий: \(appliedPatches.count)/\(selected.count)")
+            lines += excludedPatches.map { "  Исключено: " + $0.title }
+        } else if !analysisOnly {
+            lines.append("Патчи не записаны.")
+        }
+        return lines
+    }
 }
 public struct PatchError: LocalizedError, Sendable {
     public let message: String
@@ -282,7 +331,7 @@ public enum Engine {
         walk(root)
         return (hits.isEmpty ? source : doc.xmlString, hits)
     }
-    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
+    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, compatibleOnly: Bool = false, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
         progress?(0, 0, "Проверка каталога правил и манифеста…")
         try RuleCatalog.validate()
         let root = root.resolvingSymlinksInPath().standardizedFileURL
@@ -323,12 +372,12 @@ public enum Engine {
             }
         }
         var hits: [Hit] = [], candidates: [Hit] = [], scanned = 0, skipped = 0
-        var pending: [(URL, String)] = []
+        var pending: [(url: URL, replacement: String, hits: [Hit])] = []
         if selected.contains(.manifestPrivacy) {
             let result = ManifestPrivacy.plan(manifest)
             hits += result.hits
             if !analysisOnly, let updated = result.updated {
-                pending.append((root.appendingPathComponent("AndroidManifest.xml"), updated))
+                pending.append((root.appendingPathComponent("AndroidManifest.xml"), updated, result.hits))
             }
         }
         progress?(0, hits.count, "Сканирование Smali и XML…")
@@ -362,23 +411,52 @@ public enum Engine {
                     // Reuse the first pass whenever it found no heuristic edits.
                     let replacement = found.allSatisfy { $0.ruleID != nil } ? changed :
                         transformSmali(source, selected: selected, file: path, availableClasses: availableClasses, structuralOnly: true, plan: strictPlan).0
-                    pending.append((url, replacement))
+                    pending.append((url, replacement, structural))
                 }
             } else {
                 hits += found
-                if !analysisOnly, !found.isEmpty { pending.append((url, changed)) }
+                if !analysisOnly, !found.isEmpty { pending.append((url, changed, found)) }
             }
         }
         progress?(scanned, hits.count, "Проверка полноты и конфликтов правил…")
         let selection = Patch.allCases.filter { selected.contains($0) }
-        let report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: identity?.versionName ?? element.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: identity?.versionCode ?? element.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates), strict: strict)
-        if !analysisOnly, report.canApply {
-            progress?(scanned, hits.count, "Запись \(pending.count) изменённых файлов…")
-            for (index, item) in pending.enumerated() {
-                try item.1.write(to: item.0, atomically: true, encoding: .utf8)
-                if (index + 1) % 16 == 0 || index + 1 == pending.count {
-                    progress?(scanned, hits.count, "Записано: \(index + 1)/\(pending.count)")
+        var report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: identity?.versionName ?? element.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: identity?.versionCode ?? element.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates), strict: strict)
+        if !analysisOnly {
+            let approved = report.canApply ? selected : compatibleOnly && strict ? Set(report.compatiblePatches) : []
+            if !approved.isEmpty {
+                // A mixed file must be transformed again from the unmodified
+                // source with the approved selection. Never reuse edits for an
+                // excluded category, and verify the resulting exact hit list
+                // before writing any file. No second directory-wide scan.
+                let partialPlan = ScanPlan(selected: approved, structuralOnly: true)
+                var writes: [(URL, String)] = []
+                for item in pending {
+                    let allowedHits = item.hits.filter { approved.contains($0.patch) }
+                    guard !allowedHits.isEmpty else { continue }
+                    if allowedHits.count == item.hits.count {
+                        writes.append((item.url, item.replacement))
+                    } else {
+                        guard item.url.pathExtension == "smali" else {
+                            throw PatchError("Не удалось безопасно разделить изменения файла.")
+                        }
+                        let source = try String(contentsOf: item.url, encoding: .utf8)
+                        let path = String(item.url.standardizedFileURL.resolvingSymlinksInPath().path.dropFirst(prefix.count))
+                        let (replacement, found) = transformSmali(source, selected: approved, file: path,
+                            availableClasses: availableClasses, structuralOnly: true, plan: partialPlan)
+                        guard found == allowedHits else {
+                            throw PatchError("Повторная проверка выбранных правил не совпала: \(path)")
+                        }
+                        writes.append((item.url, replacement))
+                    }
                 }
+                progress?(scanned, hits.count, "Запись \(writes.count) изменённых файлов · категорий: \(approved.count)/\(selected.count)…")
+                for (index, item) in writes.enumerated() {
+                    try item.1.write(to: item.0, atomically: true, encoding: .utf8)
+                    if (index + 1) % 16 == 0 || index + 1 == writes.count {
+                        progress?(scanned, hits.count, "Записано: \(index + 1)/\(writes.count)")
+                    }
+                }
+                report.appliedPatches = selection.filter { approved.contains($0) }
             }
         }
         return report
