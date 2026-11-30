@@ -314,18 +314,24 @@ enum UniversalAds {
         progress(scanned, total)
         let summaries = forwarding.resolve()
         var flowScanned = 0
-        if !summaries.isEmpty {
+        var cfgAudit = UniversalControlFlowAudit()
+        cfgAudit.expectedClasses = total
+        if !flowFiles.isEmpty {
             for item in flowFiles.sorted(by: { $0.relative < $1.relative }) {
                 let info = try item.url.resourceValues(forKeys: Set(keys))
                 guard info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == item.size,
                       Engine.scanPath(item.url.resolvingSymlinksInPath().path) == rootPath + "/" + item.relative else { throw invalid }
                 let source = try String(contentsOf:item.url,encoding:.utf8)
-                UniversalForwarding.scan(source,file:item.relative,summaries:summaries,privacy:&privacy)
-                flowScanned += 1
-                if flowScanned % 1024 == 0 { progress(flowScanned,total) }
+                if !summaries.isEmpty {
+                    UniversalForwarding.scan(source,file:item.relative,summaries:summaries,privacy:&privacy)
+                    flowScanned += 1
+                }
+                UniversalControlFlow.scan(source,file:item.relative,summaries:summaries,audit:&cfgAudit,privacy:&privacy)
+                if cfgAudit.scannedClasses % 1024 == 0 { progress(cfgAudit.scannedClasses,total) }
             }
-            progress(flowScanned,total)
+            progress(cfgAudit.scannedClasses,total)
         }
+        privacy?.controlFlow = cfgAudit
         privacy?.interprocedural = .init(wrapperCandidates:forwarding.candidates.count,
             resolvedWrappers:summaries.count,scannedClasses:flowScanned,expectedClasses:total,truncated:forwarding.truncated)
         if let archive { privacy?.inspectArchive(root:root,archive:archive,progress:nativeProgress) }

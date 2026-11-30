@@ -1,3 +1,9 @@
+# 0.71.0
+
+- Add bounded instruction CFG for conditional branches, goto and loops; propagate identical register provenance at joins and ignore unreachable nodes. Resolve static forwarding summaries in CFG.
+- Emit evidence only after convergence, with per-APK coverage and unsupported/budget counts. Exclude exceptional control flow, switch and payloads. Add regression tests for joins, loops, malformed targets and limits.
+- Diagnostic only; existing modification catalog unchanged.
+
 # 0.70.1
 
 - Remove the custom header and journal focus mode, including its shortcut and conditional layout.

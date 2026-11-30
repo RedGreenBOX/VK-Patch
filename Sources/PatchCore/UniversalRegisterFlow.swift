@@ -59,7 +59,7 @@ enum UniversalRegisterFlow {
         "Ljava/lang/String;->getBytes()[B": .init(opcode:"invoke-virtual",words:1,input:.object),
         "Ljava/lang/String;->getBytes(Ljava/lang/String;)[B": .init(opcode:"invoke-virtual",words:2,input:.object)
     ]
-    struct Trace {
+    struct Trace: Equatable {
         let category: PrivacyCategory
         let source: String
         let line: Int
@@ -80,6 +80,16 @@ enum UniversalRegisterFlow {
         private var inAnnotation = false
 
         init() {}
+        var cfgReady: Bool { total != nil && !disabled && !inAnnotation }
+        mutating func cfgPrepareStep() { steps = 0 }
+        mutating func cfgBoundary() { pending = nil }
+        // Intersection retains only identical provenance across all incoming edges.
+        mutating func cfgIntersect(_ other: Method) -> Bool {
+            let old = values, oldPending = pending
+            values = values.filter { other.values[$0.key] == $0.value }
+            if pending != other.pending { pending = nil }
+            return old != values || oldPending != pending
+        }
         mutating func begin(_ header: String) {
             self = Method()
             let words = header.split(whereSeparator:\.isWhitespace)
