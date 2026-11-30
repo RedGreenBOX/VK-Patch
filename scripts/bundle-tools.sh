@@ -90,28 +90,66 @@ if [[ "${1:-}" == --raw-build ]]; then
   exec "$here/../jdk/bin/java" -Djava.awt.headless=true "-Xmx$heap" "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" b "$@"
 fi
 if [[ "${1:-}" == b || "${1:-}" == build || "${1:-}" == --check-aapt2 ]]; then
-  # Apktool calls setExecutable on aapt2. App Translocation and mounted
-  # DMGs are read-only; never ask it to mutate the signed app bundle.
-  temp_root="$(cd "${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" && pwd -P)"
-  work="$(mktemp -d "$temp_root/vkpatch-aapt.XXXXXXXX")"
-  trap 'rm -rf "$work"' EXIT
-  /usr/bin/codesign --verify --strict --all-architectures "$here/aapt2-apktool" || {
-    echo 'ERROR: bundled AAPT2 signature is invalid; reinstall a verified DMG.' >&2
-    exit 1
-  }
-  /usr/bin/ditto "$here/aapt2-apktool" "$work/aapt2"
-  chmod 700 "$work/aapt2"
-  /usr/bin/codesign --verify --strict --all-architectures "$work/aapt2" || {
-    echo 'ERROR: temporary AAPT2 signature is invalid.' >&2
-    exit 1
-  }
-  echo "Apktool: using a private writable aapt2 copy (signed Apktool patched compiler)" >&2
-  if ! "$work/aapt2" version; then
-    echo 'ERROR: AAPT2 could not start. Check macOS Privacy & Security and the exact system alert. This development build is not notarized.' >&2
-    exit 1
+  # Use a durable, content-addressed compiler path for the explicit permission
+  # check and every later full build. Never remove quarantine or re-sign here.
+  source="$here/aapt2-apktool"
+  if ! /usr/bin/codesign --verify --strict --all-architectures "$source"; then
+    echo 'AAPT2_SIGNATURE_INVALID: bundled compiler failed signature verification.' >&2
+    exit 41
   fi
+  digest="$(/usr/bin/shasum -a 256 "$source" | /usr/bin/awk '{print $1}')"
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || exit 41
+  umask 077
+  support="$HOME/Library/Application Support"
+  appdir="$support/VKPatchStudio"
+  cache="$appdir/aapt2"
+  work="$cache/$digest"
+  private_dir() {
+    local dir="$1" attrs
+    if [[ -L "$dir" ]]; then return 1; fi
+    if [[ ! -d "$dir" ]]; then /bin/mkdir -m 700 "$dir" || return 1; fi
+    attrs="$(/usr/bin/stat -f '%u %Lp' "$dir")" || return 1
+    [[ "$attrs" == "$(/usr/bin/id -u) 700" && ! -L "$dir" ]]
+  }
+  if [[ ! -d "$support" || -L "$appdir" ]]; then
+    echo 'AAPT2_STORAGE_ERROR: Application Support unavailable or unsafe.' >&2
+    exit 43
+  fi
+  if [[ ! -d "$appdir" ]]; then /bin/mkdir -m 700 "$appdir"; fi
+  if [[ ! -d "$appdir" || -L "$appdir" || "$(/usr/bin/stat -f '%u' "$appdir")" != "$(/usr/bin/id -u)" ]] ||
+     ! private_dir "$cache" || ! private_dir "$work"; then
+    echo 'AAPT2_STORAGE_ERROR: compiler storage is not a private owned directory.' >&2
+    exit 43
+  fi
+  compiler="$work/aapt2"
+  if [[ ! -e "$compiler" && ! -L "$compiler" ]]; then
+    stage="$(/usr/bin/mktemp -d "$work/.stage.XXXXXXXX")"
+    trap 'rm -rf "$stage"' EXIT
+    /usr/bin/ditto "$source" "$stage/aapt2"
+    /bin/chmod 700 "$stage/aapt2"
+    # Publish without replacing a previously approved file. Preserve metadata.
+    /bin/ln "$stage/aapt2" "$compiler" || {
+      [[ -f "$compiler" && ! -L "$compiler" ]] || exit 43
+    }
+    /bin/rm -rf "$stage"
+    trap - EXIT
+  fi
+  if [[ ! -f "$compiler" || -L "$compiler" || ! -x "$compiler" ||
+        "$(/usr/bin/stat -f '%u %Lp %l' "$compiler")" != "$(/usr/bin/id -u) 700 1" ]] ||
+     ! /usr/bin/cmp -s "$source" "$compiler" ||
+     ! /usr/bin/codesign --verify --strict --all-architectures "$compiler"; then
+    echo 'AAPT2_SIGNATURE_INVALID: stored compiler differs from the signed bundle or has unsafe attributes. Reinstall a verified DMG or ask the developer for help.' >&2
+    exit 41
+  fi
+  echo "Apktool: using verified persistent AAPT2: $compiler" >&2
+  echo "AAPT2 SHA-256: $digest" >&2
+  if ! "$compiler" version; then
+    echo 'AAPT2_LAUNCH_FAILED: signature and content verified, but macOS did not allow a successful launch. Check the exact system alert. This dev build is not notarized.' >&2
+    exit 42
+  fi
+  echo 'AAPT2_LAUNCH_OK' >&2
   if [[ "$1" == --check-aapt2 ]]; then exit 0; fi
-  "$here/../jdk/bin/java" -Djava.awt.headless=true "-Xmx$heap" "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@" --aapt "$work/aapt2"
+  "$here/../jdk/bin/java" -Djava.awt.headless=true "-Xmx$heap" "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@" --aapt "$compiler"
   exit $?
 fi
 exec "$here/../jdk/bin/java" -Djava.awt.headless=true "-Xmx$heap" "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@"

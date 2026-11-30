@@ -47,3 +47,36 @@ extension Pipeline {
         check("keytool", "Keytool", tools.keytool, ["-help"])
     }
 }
+
+public struct AAPT2Check: Sendable {
+    public enum State: Sendable { case ready, launchFailed, invalidSignature, unavailable }
+    public let state: State
+    public let detail: String
+    static func classify(_ text: String, success: Bool) -> State {
+        if success && text.contains("AAPT2_LAUNCH_OK") { return .ready }
+        if text.contains("AAPT2_SIGNATURE_INVALID:") { return .invalidSignature }
+        if text.contains("AAPT2_LAUNCH_FAILED:") { return .launchFailed }
+        return .unavailable
+    }
+}
+
+extension Pipeline {
+    /// Explicit user-requested execution of the same compiler used by full builds.
+    /// No approval is persisted by this app: the OS decides on every launch.
+    public static func checkAAPT2(tools: Tools) -> AAPT2Check {
+        guard tools.bundledJavaCheck() != nil else {
+            return AAPT2Check(state: .unavailable, detail: "Для внешнего Apktool эта проверка недоступна. Выберите встроенные инструменты.")
+        }
+        var output = ""
+        do {
+            let workspace = try Workspace()
+            defer { workspace.cleanup() }
+            _ = try command(tools.apktool, ["--check-aapt2"],
+                log: workspace.root.appendingPathComponent("aapt2.log")) { output += $0 }
+            return AAPT2Check(state: AAPT2Check.classify(output, success: true), detail: output)
+        } catch {
+            return AAPT2Check(state: AAPT2Check.classify(output, success: false),
+                detail: error.localizedDescription + "\n" + output)
+        }
+    }
+}

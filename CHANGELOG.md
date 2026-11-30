@@ -1,3 +1,8 @@
+# 0.31.1
+- Add explicit AAPT2 launch check, actionable security guidance and retry in settings.
+- Share a persistent content-addressed signed compiler between probe and full builds; verify every use and preserve quarantine.
+- Separate invalid signature from launch failure and storage errors; keep raw APK builds independent of AAPT2.
+
 # 0.31.0
 - Keep resources raw in all normal APK processing, edit exact manifest privacy policies directly in binary XML.
 - Skip AAPT2 startup entirely for raw builds and normal diagnostics; preserve strict verification and compare expected manifest bytes.

@@ -30,6 +30,18 @@ import PatchCore
     @Published var checkingTools = false
     @Published var toolChecks: [ToolCheck] = []
     @Published var toolCheckError: String?
+    @Published var aapt2Check: AAPT2Check?
+    func diagnoseAAPT2() {
+        guard !busy, !checkingTools else { return }
+        let snapshot = tools
+        checkingTools = true
+        aapt2Check = nil
+        Task {
+            let result = await Task.detached(priority: .utility) { Pipeline.checkAAPT2(tools: snapshot) }.value
+            aapt2Check = result
+            checkingTools = false
+        }
+    }
     func diagnoseTools() {
         guard !busy, !checkingTools else { return }
         let snapshot = tools
@@ -48,7 +60,7 @@ import PatchCore
         }
     }
     func resetToolChecks() {
-        toolChecks = []; toolCheckError = nil
+        toolChecks = []; toolCheckError = nil; aapt2Check = nil
     }
     @Published var busy = false
     @Published var step = 0

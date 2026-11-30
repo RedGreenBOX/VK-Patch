@@ -271,6 +271,40 @@ struct StudioSettingsView: View {
                     }
                 }
             }
+            panel("Разрешение запуска AAPT2") {
+                Text("Компилятор не нужен для обычной модификации VK. При необходимости можно отдельно проверить его подпись и запуск. macOS может показать системное предупреждение.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button(model.aapt2Check == nil ? "Проверить запуск AAPT2" : "Повторить проверку") {
+                    model.diagnoseAAPT2()
+                }.buttonStyle(StudioPrimaryStyle()).disabled(locked || model.preferences.customTools != nil)
+                if let result = model.aapt2Check {
+                    switch result.state {
+                    case .ready:
+                        Label("Подпись проверена, запуск успешен", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        Text("Разрешение не сохраняется приложением: при использовании компилятор проверяется повторно.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    case .launchFailed:
+                        Label("Компилятор не запустился", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text("Если macOS сообщает, что Apple не удалось проверить файл, и вы уверены в происхождении файла: закройте предупреждение, откройте «Конфиденциальность и безопасность», в разделе «Безопасность» найдите AAPT2 и выберите «Всё равно открыть», если кнопка доступна. Подтвердите действие и вернитесь сюда для повторной проверки. Если система сообщает о вредоносном ПО или повреждении файла, не разрешайте запуск. Если кнопки нет, используйте обычную обработку без AAPT2 или дождитесь нотарифицированной сборки.")
+                            .font(.caption).fixedSize(horizontal: false, vertical: true)
+                        Button("Открыть настройки безопасности") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    case .invalidSignature:
+                        Label("Проверка подписи не пройдена", systemImage: "xmark.shield.fill").foregroundStyle(.red)
+                        Text("Не разрешайте запуск. Установите проверенный DMG заново или обратитесь к разработчику.").font(.caption)
+                    case .unavailable:
+                        Label("Проверка недоступна", systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+                        Text("Проверьте встроенные инструменты и доступ к каталогу Application Support.").font(.caption)
+                    }
+                    DisclosureGroup("Технические подробности") {
+                        Text(result.detail).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
             panel("Версии встроенного комплекта") {
                 componentRow("Oracle JDK", "27.0.1.1")
                 componentRow("Apktool", "3.0.3")
