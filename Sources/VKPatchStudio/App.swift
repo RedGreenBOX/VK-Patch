@@ -393,10 +393,10 @@ struct ContentView: View {
                     Text("Нативные патчи · экспериментально").font(.caption.weight(.semibold))
                     Toggle("Отключить рекламные и FMCG-истории", isOn: $model.gisAdStories).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                     Toggle("Отключить флаг Салюта", isOn: $model.gisSaluteFlag).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
-                    Toggle("Отключить баннеры организаций и поиска", isOn: $model.gisBrandedBanners).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
-                    Toggle("Скрыть коммерческое оформление меток карты", isOn: $model.gisCommercialMarkers).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                    Toggle("Отключить баннеры организаций, поиска и скидок", isOn: $model.gisBrandedBanners).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                    Toggle("Отключить коммерческие метки и рекламу по краям карты", isOn: $model.gisCommercialMarkers).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                     Toggle("Отключить брендированную рекламу в навигации", isOn: $model.gisNavigationAds).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
-                    Toggle("Отключить флаги «Звук»", isOn: $model.gisZvukFlags).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                    Toggle("Отключить интеграцию и промо «Звук» (без удаления SDK)", isOn: $model.gisZvukFlags).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                     Text("Только точная библиотека 282010641. Шесть независимых экспериментальных опций. Не удаляют всю рекламу, интерфейс или музыкальный SDK. Не применяются при анализе.")
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }

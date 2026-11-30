@@ -28,7 +28,7 @@ final class GISNativePlanTests: XCTestCase {
         var hashes = Set<String>(), crcs = Set<UInt32>()
         for mask in UInt8(1)...UInt8(63) {
             let plan = try GISNativePlan(GISNativeOptions(rawValue: mask))
-            let counts = [2, 2, 2, 3, 1, 1]
+            let counts = [2, 2, 3, 6, 2, 1]
             let expected = counts.enumerated().reduce(0) { total, pair in
                 total + (mask & (UInt8(1) << pair.offset) != 0 ? pair.element : 0)
             }
@@ -39,22 +39,35 @@ final class GISNativePlanTests: XCTestCase {
             XCTAssertTrue(hashes.insert(plan.sha).inserted)
             XCTAssertTrue(crcs.insert(plan.crc).inserted)
         }
-        XCTAssertEqual(try GISNativePlan(GISNativeOptions(rawValue: 63)).sha, "1de7ed183d146c4b798f4aac3e9cf56696f3b1c7b1cf8e1b8f0235c0b3fcce5f")
+        XCTAssertEqual(try GISNativePlan(GISNativeOptions(rawValue: 63)).sha, "6cb35a8b10a9007982d7ccf72956f6750d1f5683dc72df4143b6f7481346090c")
     }
 
     func testIndependentMapAndNavigationGates() throws {
         let map = try GISNativePlan(.commercialMarkers)
         let nav = try GISNativePlan(.navigationAds)
         let stories = try GISNativePlan(.adStories)
-        XCTAssertEqual(map.edits.map(\.offset), [0x10c6894c])
-        XCTAssertEqual(map.edits.first?.old, 0x37000c60)
-        XCTAssertEqual(map.edits.first?.new, 0x14000063)
+        XCTAssertEqual(map.edits.map(\.offset), [0x0fed47c8, 0x10c6894c])
+        XCTAssertEqual(map.edits.last?.old, 0x37000c60)
+        XCTAssertEqual(map.edits.last?.new, 0x14000063)
         XCTAssertEqual(nav.edits.map(\.offset), [0x0f853bd0])
         XCTAssertEqual(nav.edits.first?.old, 0x360002e0)
         XCTAssertEqual(nav.edits.first?.new, 0x14000017)
         XCTAssertEqual(stories.edits.map(\.offset), [0x0e88629c, 0x0e8868fc])
         XCTAssertEqual(try GISNativePlan([.commercialMarkers, .navigationAds]).sha,
-                       "6b3e64af171615007cc3f3062f8d0f267fd8d0557a0296eaa04542204e35ebf9")
+                       "1c06d30254d6ba969cf17aa66e0aecf9bf902d607542d7acee0d18354cb62795")
+    }
+
+    func testExpandedPromoGates() throws {
+        let map = try GISNativePlan(.commercialMarkers)
+        let banners = try GISNativePlan(.brandedBanners)
+        let music = try GISNativePlan(.zvukFlags)
+        XCTAssertEqual(map.edits.first?.offset, 0x0fed47c8)
+        XCTAssertEqual(map.edits.first?.new, 0x2a1f03e0)
+        XCTAssertTrue(banners.edits.contains { $0.offset == 0x0d233c10 && $0.new == 0x140000f3 })
+        XCTAssertEqual(music.edits.count, 6)
+        XCTAssertTrue(music.edits.contains { $0.offset == 0x0c80a864 && $0.new == 0x2a1f03e8 })
+        XCTAssertTrue(music.edits.contains { $0.offset == 0x0c8167b8 && $0.new == 0x140000ee })
+        XCTAssertTrue(music.edits.contains { $0.offset == 0x0c81ed38 && $0.new == 0x1400000b })
     }
 
     func testAllWordsCheckedBeforeWrite() throws {

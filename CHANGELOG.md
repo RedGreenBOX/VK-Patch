@@ -1,3 +1,8 @@
+# 0.42.0
+
+- 2GIS ARM64: extend existing marker, banner and music options with five guarded instruction changes (viewport-edge ads, discounts promo, Zvuk sidebar, mini-player promo and secondary enable gate).
+- Recompute 63 native output combinations; 16 exact instruction edits. No SDK removal or Android runtime validation.
+
 # 0.41.0
 
 - 2GIS ARM64: separate opt-in commercial marker and branded navigation ad gates; extend ad stories to FMCG card stories.
