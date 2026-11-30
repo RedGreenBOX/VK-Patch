@@ -1,3 +1,8 @@
+# 0.83.0
+
+- Add bounded normalized DEX instruction comparison for the four remaining MAX partial bodies, including symbolic references and branch destinations. Check exact selected substitutions and preserve known unselected bodies.
+- Extend verification coverage to all 17 targeted methods; full exception handlers, JNI and runtime still unverified. Add two regression tests. No new disabling rules or manual CI reruns.
+
 # 0.82.0
 
 - Fix APK icons for compact resources.arsc entries, invalid raster candidates, activity fallback and density splits; bound image decoding and cache resource reads.

@@ -135,6 +135,7 @@ enum GISMusicDEX {
                         visitShape: ((String, GISMusicMembers.Shape) throws -> Void)? = nil,
                         visitMemberID: ((String, Bool) throws -> Void)? = nil,
                         visitMAXSetter: ((String, MAXSetterDEX.State) throws -> Void)? = nil,
+                        visitMAXPartial: ((String, MAXPartialDEX.Body) throws -> Void)? = nil,
                         memberOwnerFilter: ((String) -> Bool)? = nil) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
@@ -236,14 +237,14 @@ enum GISMusicDEX {
                 }
                 throw invalid
             }
-            func memberName(_ index: Int) throws -> String {
+            func memberName(_ index: Int, allowEmpty: Bool = false) throws -> String {
                 guard index < stringCount else { throw invalid }
                 var pos = u32(stringOffset+4*index)
                 guard pos >= 112, pos < data.count else { throw invalid }
                 _ = try leb(&pos)
                 let start = pos, limit = min(data.count,pos+4096)
                 while pos < limit && b[pos] != 0 { pos += 1 }
-                guard pos < limit, pos > start else { throw invalid }
+                guard pos < limit, allowEmpty || pos > start else { throw invalid }
                 return String(decoding: b[start..<pos], as: UTF8.self)
             }
             // IDs include both declarations and references in every DEX.
@@ -261,6 +262,18 @@ enum GISMusicDEX {
                         try visitMemberID(types[owner] + "->" + memberName(u32(p+4)), true)
                     }
                 }
+            }
+            func methodReference(_ index: Int) throws -> String {
+                guard index >= 0, index < methodCount else { throw invalid }
+                let m = methodOffset+8*index, proto = protoOffset+12*u16(m+2)
+                let params = u32(proto+8)
+                var signature = types[u16(m)] + "->" + (try memberName(u32(m+4))) + "("
+                if params != 0 {
+                    let n = u32(params)
+                    guard n <= 255 else { throw invalid }
+                    for j in 0..<n { signature += types[u16(params+4+j*2)] }
+                }
+                return signature + ")" + types[u32(proto+4)]
             }
             func declaredMethods(_ owner: Int, at start: Int,
                                  visit: ((String, GISMusicCompaction.Method) throws -> Void)?,
@@ -329,6 +342,25 @@ enum GISMusicDEX {
                             } else { state = .unsupported }
                             try visitMAXSetter(key, state)
                         }
+                        if let visitMAXPartial, MAXPartialDEX.specs[key] != nil, code != 0, units <= 1024 {
+                            let words = (0..<units).map { UInt16(u16(code+16+2*$0)) }
+                            if let body = try MAXPartialDEX.decode(registers:u16(code),incoming:u16(code+2),
+                                tries:u16(code+6),words:words,resolve:{ kind, index in
+                                    switch kind {
+                                    case .string: return try memberName(index,allowEmpty:true)
+                                    case .type:
+                                        guard index >= 0, index < typeCount else { throw invalid }
+                                        return types[index]
+                                    case .method: return try methodReference(index)
+                                    case .field:
+                                        guard index >= 0, index < fieldCount else { throw invalid }
+                                        let f = fieldOffset+8*index
+                                        return types[u16(f)] + "->" + (try memberName(u32(f+4))) + ":" + types[u16(f+2)]
+                                    }
+                                }) {
+                                try visitMAXPartial(key,body)
+                            }
+                        }
                     }
                 }
             }
@@ -340,7 +372,7 @@ enum GISMusicDEX {
                 guard index < types.count, seen.insert(index).inserted else { throw invalid }
                 let owner = types[index]
                 visitClass?(owner)
-                if (memberOwnerFilter?(owner) ?? GISMusicGroupPruning.allowed(owner)), visitMethod != nil || visitField != nil || visitMAXSetter != nil {
+                if (memberOwnerFilter?(owner) ?? GISMusicGroupPruning.allowed(owner)), visitMethod != nil || visitField != nil || visitMAXSetter != nil || visitMAXPartial != nil {
                     try declaredMethods(index, at: u32(p+24), visit: visitMethod, fieldVisitor: visitField)
                 }
                 guard owner.hasPrefix("L"), owner.hasSuffix(";") else { throw invalid }

@@ -45,10 +45,11 @@ public struct MAXDEXVerificationResult: Codable, Sendable {
     public let verifiedVoidStubs: Int
     public let selectedMethodTargets: Int
     public let verifiedPartialSetters: Int?
+    public let verifiedPartialBodies: Int?
     public let limitation: String
     public var lines: [String] {
         ["MAX DEX: сохранено \(preservedDeclarations) объявлений; заглушки \(verifiedVoidStubs)/\(expectedVoidStubs); целевые методы \(selectedMethodTargets).",
-         "Проверено точных изменений сеттеров: \(verifiedPartialSetters.map(String.init) ?? "не проверено").", limitation]
+         "Проверено точных изменений сеттеров: \(verifiedPartialSetters.map(String.init) ?? "не проверено"); других тел: \(verifiedPartialBodies.map(String.init) ?? "не проверено").", limitation]
     }
 }
 
@@ -58,6 +59,7 @@ enum MAXDEXVerification {
         var classes = Set<String>()
         var methods: [String: Method] = [:]
         var setters: [String: MAXSetterDEX.State] = [:]
+        var partialBodies: [String: MAXPartialDEX.Body] = [:]
     }
     private static let invalid = PatchError("MAX: проверка объявлений или тел методов итогового DEX не пройдена. APK не опубликован.")
     // Only the precise MAX rules and three shared tracker event entries.
@@ -106,6 +108,9 @@ enum MAXDEXVerification {
             }, visitMAXSetter: { key, state in
                 guard result.setters[key] == nil else { throw invalid }
                 result.setters[key] = state
+            }, visitMAXPartial: { key, body in
+                guard result.partialBodies[key] == nil else { throw invalid }
+                result.partialBodies[key] = body
             }, memberOwnerFilter: { owners.contains($0) })
             for owner in classes {
                 guard result.classes.insert(owner).inserted else { throw invalid }
@@ -144,8 +149,9 @@ enum MAXDEXVerification {
             }
         }
         let partial = try MAXSetterDEX.verify(original: original.setters, rebuilt: rebuilt.setters, selected: targets)
+        let bodies = try MAXPartialDEX.verify(original:original.partialBodies,rebuilt:rebuilt.partialBodies,selected:targets)
         return .init(preservedDeclarations: original.methods.count, expectedVoidStubs: expected.count,
-            verifiedVoidStubs: expected.count, selectedMethodTargets: targets.count, verifiedPartialSetters: partial,
-            limitation: "Проверены объявления, однокомандные void-заглушки и выбранные точные сеттеры. Остальные частичные правила, JNI и работа Android требуют отдельных тестов.")
+            verifiedVoidStubs: expected.count, selectedMethodTargets: targets.count, verifiedPartialSetters: partial, verifiedPartialBodies: bodies,
+            limitation: "Проверены объявления, выбранные заглушки, сеттеры и четыре частичных тела. Полные таблицы исключений, JNI, семантика и работа Android требуют отдельных тестов.")
     }
 }
