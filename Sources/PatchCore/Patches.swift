@@ -138,6 +138,7 @@ public struct Report: Codable, Sendable {
     public internal(set) var gisMusicGraph: GISMusicGraph? = nil
     public internal(set) var gisMusicBinaryAudit: GISMusicBinaryAudit? = nil
     public internal(set) var gisMusicCleanup: GISMusicCleanupResult? = nil
+    public internal(set) var gisMusicIsolation: GISMusicIsolationResult? = nil
     public internal(set) var arm64Only: Bool? = nil
     public var canApply: Bool {
         guard !selected.isEmpty, !hits.isEmpty else { return false }

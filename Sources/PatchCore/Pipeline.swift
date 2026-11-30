@@ -105,7 +105,7 @@ public enum Pipeline {
         }
         return text
     }
-    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         let inventory = try APKArchive.read(input, requireCaseInsensitivePaths: false)
@@ -116,7 +116,7 @@ public enum Pipeline {
         progress(Event(step: 0, total: total, message: "Структура APK: \(inventory.entries.count) файлов · \(inventory.dex.count) DEX · \(inventory.expandedSize / 1_048_576) МиБ распакованных данных.", kind: .activity))
         guard !identity.isSplit else { throw PatchError("Нужен самостоятельный APK, а не split APK.") }
         guard let profile = identity.profile else { throw PatchError("Неподдерживаемое приложение: \(identity.package).") }
-        if musicCleanup {
+        if musicCleanup || musicIsolation {
             guard !analysis, profile == .gis, arm64Only, nativeOptions.contains(.zvukFlags) else {
                 throw PatchError("2ГИС: очистка SDK требует выбранного нативного патча «Звук» и ARM64-only.")
             }
@@ -295,6 +295,13 @@ public enum Pipeline {
             activity("2ГИС: проверка SHA-256 и точечных ARM64-инструкций…")
             try nativePlan.apply(root: decoded)
             activity("2ГИС: изменено \(nativePlan.edits.count) ARM64-инструкций. SHA-256 соответствует плану.")
+        }
+        if musicIsolation {
+            guard nativePlan?.options.contains(.zvukFlags) == true else { throw PatchError("2ГИС: нативный патч «Звук» не применён.") }
+            activity("2ГИС: изоляция музыкального интерфейса и deeplink…")
+            let isolated = try GISMusicIsolation.apply(root: decoded)
+            report.gisMusicIsolation = isolated
+            activity("2ГИС: изолировано \(isolated.changedMethods + isolated.alreadyIsolated)/\(isolated.methods.count) методов «Звук».")
         }
         if musicCleanup {
             guard nativePlan?.options.contains(.zvukFlags) == true else { throw PatchError("2ГИС: нативный патч «Звук» не применён.") }

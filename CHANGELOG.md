@@ -1,3 +1,9 @@
+# 0.52.0
+
+- Add opt-in guarded isolation of four ZvukSdkWrapper UI/deeplink methods; preserve signatures, register declarations and supported metadata, JNI declarations and unrelated methods.
+- Require complete unique method set and idempotent transformation before writing. Add synthetic regression tests and result counters.
+- SDK classes/resources and initialization callbacks remain intact. No Android runtime validation.
+
 # 0.51.1
 
 - Fix valid case-distinct APK paths on default case-insensitive macOS filesystems. Probe the actual workspace, automatically mount a private case-sensitive APFS sparse image if necessary, and run all extraction/rebuild stages there.
