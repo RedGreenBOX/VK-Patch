@@ -1,3 +1,9 @@
+# 0.92.0
+
+- Add opt-in universal Firebase startup collection metadata policy, gated by exact SDK class presence and verified binary XML editing.
+- Keep shared providers, permissions and AndroidX initializers untouched; report selected startup declarations for review. Skip ambiguous/resource-backed settings.
+- Integrate manifest change verification and regression fixtures. CI deferred.
+
 # 0.91.0
 
 - Add bounded constant string and reflection lookup diagnostics, exact network configuration key argument review, and read-only JSON/properties key inventory with coverage limits.

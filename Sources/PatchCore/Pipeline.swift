@@ -359,7 +359,7 @@ public enum Pipeline {
         }
         progress(Event(step: completed, total: total, message: report.diagnosticLines.joined(separator: "\n"), kind: .output))
         event(2, analysis ? "Анализ завершён · " + report.analysisSummary :
-            report.canPublish ? (universalAds ? "Пересборка APK · отключено \(report.universalAds?.changedCalls ?? 0) рекламных вызовов…" : "Пересборка APK · \(report.appliedPatches?.count ?? 0) из \(report.selected.count) категорий…") : "Совместимость не подтверждена. APK не создан.")
+            report.canPublish ? (universalAds ? "Пересборка APK · изменено \((report.universalAds?.changedCalls ?? 0) + (report.universalAds?.startup?.changed ?? 0)) точек…" : "Пересборка APK · \(report.appliedPatches?.count ?? 0) из \(report.selected.count) категорий…") : "Совместимость не подтверждена. APK не создан.")
         guard let output, report.canPublish else { return report }
         let maxOriginal = profile == .maxMessenger && !allowSplitBase && !universalAds
             ? try MAXDEXVerification.snapshot(apk: input, archive: inventory) : nil
@@ -431,7 +431,7 @@ public enum Pipeline {
         _ = try run(tools.apktool, [rawCommand, "--jobs", String(jobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
         guard try APKInspector.readManifest(unsigned) == expectedManifest else { throw PatchError("Пересборка изменила бинарный манифест.") }
         activity("Проверка сохранности файлов и DEX после пересборки…")
-        try inventory.verifyRebuilt(APKArchive.read(unsigned, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
+        try inventory.verifyRebuilt(APKArchive.read(unsigned, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true || report.universalAds?.manifestChanged == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let result = report.gisMusicPruning, let original = pruneSource {
             let rebuilt = try GISMusicPruning.snapshot(apk: unsigned, archive: APKArchive.read(unsigned, requireCaseInsensitivePaths: false), collectMethods: true)
             try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed), grouped: result.groups != nil)
@@ -485,7 +485,7 @@ public enum Pipeline {
         _ = try run(tools.zipalign, ["-c", "-P", "16", "4", signed.path], 8)
         activity("Проверка CRC всех записей готового APK…")
         _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
-        try inventory.verifyRebuilt(APKArchive.read(signed, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
+        try inventory.verifyRebuilt(APKArchive.read(signed, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true || report.universalAds?.manifestChanged == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let result = report.gisMusicPruning, let original = pruneSource {
             let rebuilt = try GISMusicPruning.snapshot(apk: signed, archive: APKArchive.read(signed, requireCaseInsensitivePaths: false), collectMethods: true)
             try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed), grouped: result.groups != nil)

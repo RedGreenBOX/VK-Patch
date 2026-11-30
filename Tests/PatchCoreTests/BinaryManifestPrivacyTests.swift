@@ -60,6 +60,29 @@ final class BinaryManifestPrivacyTests: XCTestCase {
         }
     }
 
+    func testUniversalStartupDoesNotRemovePermissionsOrOtherMetadata() throws {
+        for utf8 in [true,false] {
+            let input = fixture(utf8:utf8)
+            let owners: Set<String> = ["Lcom/google/firebase/crashlytics/FirebaseCrashlytics;"]
+            let preview = try UniversalStartup.plan(input,owners:owners,apply:false)
+            XCTAssertEqual(preview.audit.available,1)
+            XCTAssertNil(preview.updated)
+            let applied = try UniversalStartup.plan(input,owners:owners,apply:true)
+            let updated = try XCTUnwrap(applied.updated)
+            XCTAssertEqual(applied.audit.changed,1)
+            XCTAssertEqual(try APKInspector.parse(input),try APKInspector.parse(updated))
+            var names: [String] = []
+            _ = try APKInspector.parse(updated) { node in
+                if let name = node.androidStrings["name"] { names.append(name) }
+            }
+            XCTAssertTrue(names.contains("com.google.android.gms.permission.AD_ID"))
+            XCTAssertTrue(names.contains("unrelated_metadata"))
+            XCTAssertTrue(names.contains(".activities.AssistantSendMsgActivity"))
+            XCTAssertEqual(try UniversalStartup.plan(updated,owners:owners,apply:true).audit.available,0)
+            XCTAssertNil(try UniversalStartup.plan(input,owners:[],apply:true).updated)
+        }
+    }
+
     func testFeatureManifestRemovesOnlySelectedComponentSubtrees() throws {
         let input = fixture(utf8: true)
         let assistant = try BinaryManifestPrivacy.plan(input, selected: [.vkMarusia])

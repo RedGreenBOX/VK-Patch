@@ -1,7 +1,7 @@
 import Foundation
 
 public enum UniversalModification: String, Codable, CaseIterable, Sendable {
-    case banners, analytics, attribution, crashes, telemetry, locationSharing, sdkLocation, sdkCollection, sdkIdentifiers, sdkNetworkData
+    case banners, analytics, attribution, crashes, telemetry, locationSharing, sdkLocation, sdkCollection, sdkIdentifiers, sdkNetworkData, sdkStartupCollection
     public var title: String {
         switch self {
         case .banners: return "Загрузка баннеров"
@@ -14,6 +14,7 @@ public enum UniversalModification: String, Codable, CaseIterable, Sendable {
         case .sdkCollection: return "Автоматический сбор и отправка аналитики"
         case .sdkIdentifiers: return "Сбор рекламных и аппаратных идентификаторов SDK"
         case .sdkNetworkData: return "Сбор данных оператора связи SDK"
+        case .sdkStartupCollection: return "Сбор Firebase при запуске (манифест)"
         }
     }
     public var detail: String {
@@ -28,6 +29,7 @@ public enum UniversalModification: String, Codable, CaseIterable, Sendable {
         case .sdkCollection: return "Firebase Analytics/Performance и AppMetrica: существующие переключатели сбора/отправки переводятся в false. Без найденного вызова изменения не выполняются."
         case .sdkIdentifiers: return "AppsFlyer: штатные переключатели Android ID, IMEI, OAID и рекламных ID. Не подменяет системные значения."
         case .sdkNetworkData: return "AppsFlyer: штатное отключение сбора имени мобильного и SIM-оператора."
+        case .sdkStartupCollection: return "Штатные флаги Firebase Analytics, Performance и Crashlytics при наличии классов SDK. Провайдеры, разрешения и общая инициализация остаются."
         }
     }
     public var privacyCategory: PrivacyCategory {
@@ -42,6 +44,7 @@ public enum UniversalModification: String, Codable, CaseIterable, Sendable {
         case .sdkCollection: return .analytics
         case .sdkIdentifiers: return .identifiers
         case .sdkNetworkData: return .telemetry
+        case .sdkStartupCollection: return .analytics
         }
     }
 }

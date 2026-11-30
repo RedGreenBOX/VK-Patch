@@ -10,11 +10,13 @@ enum BinaryManifestPrivacy {
     private static func chunk(_ kind: Int, _ header: Int, _ payload: [UInt8]) -> [UInt8] {
         h(kind) + h(header) + w(payload.count + 8) + payload
     }
-    static func plan(_ input: Data, verify: Bool = true, selected: Set<Patch> = [.manifestPrivacy]) throws -> (updated: Data?, hits: [Hit]) {
+    static func plan(_ input: Data, verify: Bool = true, selected: Set<Patch> = [.manifestPrivacy], metadataOverrides: [String:String]? = nil) throws -> (updated: Data?, hits: [Hit]) {
         let identity = try APKInspector.parse(input)
         let applyPrivacy = selected.contains(.manifestPrivacy)
+        let values = metadataOverrides ?? (applyPrivacy ? ManifestPrivacy.values : [:])
+        guard metadataOverrides == nil || selected.isEmpty else { throw PatchError("Несовместимые политики манифеста.") }
         let featureRules = FeatureManifest.rules.filter { selected.contains($0.patch) }
-        guard applyPrivacy || !featureRules.isEmpty else { return (nil, []) }
+        guard applyPrivacy || !values.isEmpty || !featureRules.isEmpty else { return (nil, []) }
         let invalid = PatchError("Бинарный манифест имеет неподдерживаемую структуру для точечного изменения. Снимите категорию приватности манифеста; ресурсы не будут перекомпилированы.")
         let bytes = [UInt8](input)
         func u16(_ i: Int) -> Int { Int(bytes[i]) | Int(bytes[i+1]) << 8 }
@@ -72,7 +74,7 @@ enum BinaryManifestPrivacy {
               let namespace = strings.firstIndex(of: ManifestPrivacy.uri) else { throw invalid }
         let valueIndex = map.firstIndex(of: 0x01010024) ?? 0
         let meta = strings.firstIndex(of: "meta-data") ?? 0
-        if applyPrivacy && (strings[valueIndex] != "value" || strings[meta] != "meta-data") { throw invalid }
+        if !values.isEmpty && (strings[valueIndex] != "value" || strings[meta] != "meta-data" || !map.contains(0x01010024) || !strings.contains("meta-data")) { throw invalid }
         let originalStringCount = strings.count
         func text(_ index: Int) throws -> String {
             guard index < strings.count else { throw invalid }; return strings[index]
@@ -120,7 +122,7 @@ enum BinaryManifestPrivacy {
                 let inRoot = stack == ["manifest"], inApp = stack == ["manifest","application"]
                 if inRoot && node == "application" { appCount += 1; guard activeAndroid > 0 else { throw invalid } }
                 let permission = applyPrivacy && inRoot && ["uses-permission","uses-permission-sdk-23","uses-permission-sdk-m"].contains(node)
-                let metadata = applyPrivacy && inApp && node == "meta-data"
+                let metadata = !values.isEmpty && inApp && node == "meta-data"
                 let component = inApp && featureRules.contains { $0.element == node }
                 if permission || metadata || component {
                     var attrs: [String:(type: Int, value: Int, raw: Int)] = [:]
@@ -149,7 +151,7 @@ enum BinaryManifestPrivacy {
                                 // Only the exact leaf metadata, never an arbitrary subtree.
                                 targeted = (i,stack.count+1,nil,false)
                             } else { componentStart = i }
-                        } else if metadata, let desired = ManifestPrivacy.values[key] {
+                        } else if metadata, let desired = values[key] {
                             guard !foreign, found.insert(key).inserted, Set(attrs.keys).isSubset(of: ["name","value","resource"]) else { throw invalid }
                             let value = attrs["value"]
                             let compliant = attrs["resource"] == nil && value?.type == 0x12 && value.map { ($0.value != 0) == (desired == "true") } == true && value?.raw == none
@@ -164,7 +166,7 @@ enum BinaryManifestPrivacy {
                     guard stack.count == target.depth, i == target.index+1 else { throw invalid }
                     if !target.compliant {
                         removals.insert(target.index); removals.insert(i)
-                        if let key = target.key, let value = ManifestPrivacy.values[key] { replacements[target.index] = try metadata(key,value) }
+                        if let key = target.key, let value = values[key] { replacements[target.index] = try metadata(key,value) }
                     }
                     targeted = nil
                 }
@@ -177,8 +179,8 @@ enum BinaryManifestPrivacy {
             } else if kind == 0x104 && targeted != nil { throw invalid }
         }
         guard appCount == 1, let appEnd, stack.isEmpty, activeAndroid == 0 else { throw invalid }
-        for key in ManifestPrivacy.values.keys.sorted() where applyPrivacy && !found.contains(key) {
-            guard let value = ManifestPrivacy.values[key] else { throw invalid }
+        for key in values.keys.sorted() where !found.contains(key) {
+            guard let value = values[key] else { throw invalid }
             replacements[appEnd, default: []] += try metadata(key,value)
         }
         let privacyHits = applyPrivacy ? ManifestPrivacy.ruleIDs.sorted().map {
@@ -199,7 +201,7 @@ enum BinaryManifestPrivacy {
         }
         let result = Data(chunk(3,8,payload))
         guard try APKInspector.parse(result) == identity else { throw invalid }
-        if verify { guard try plan(result, verify: false, selected: selected).updated == nil else { throw invalid } }
+        if verify { guard try plan(result, verify: false, selected: selected, metadataOverrides:metadataOverrides).updated == nil else { throw invalid } }
         return (result,hits)
     }
 }

@@ -22,13 +22,15 @@ public struct UniversalAdReport: Codable, Sendable {
     public let findings: [Finding]
     public let privacy: UniversalPrivacyAudit?
     public let modifications: [UniversalModificationCount]?
-    public var canApply: Bool { scannedFiles == expectedFiles && expectedFiles > 0 && patchableCalls > 0 }
+    public var startup: UniversalStartupAudit? = nil
+    public var manifestChanged: Bool { (startup?.changed ?? 0) > 0 }
+    public var canApply: Bool { scannedFiles == expectedFiles && expectedFiles > 0 && (patchableCalls > 0 || (startup?.available ?? 0) > 0) }
     public var lines: [String] {
         ["SDK: \(sdkNames.joined(separator: ", "))",
          "Проверено классов: \(scannedFiles)/\(expectedFiles). Точных вызовов: \(patchableCalls). Для проверки: \(reviewCalls).",
          "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles).",
          "До 300 примеров. Изменяются только выбранные точные вызовы. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. SDK и ресурсы не удаляются.",
-         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (privacy?.lines ?? [])
+         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (privacy?.lines ?? [])
     }
 }
 
@@ -346,9 +348,15 @@ enum UniversalAds {
         privacy?.interprocedural = .init(wrapperCandidates:forwarding.candidates.count,
             resolvedWrappers:summaries.count,scannedClasses:flowScanned,expectedClasses:total,truncated:forwarding.truncated)
         if let archive { privacy?.inspectArchive(root:root,archive:archive,progress:nativeProgress) }
+        let startupPlan = try UniversalStartup.plan(manifest,owners:owners,apply:apply && categories.contains(.sdkStartupCollection))
+        available[.sdkStartupCollection] = startupPlan.audit.available
         if apply {
             guard !categories.isEmpty, categories.allSatisfy({ (available[$0] ?? 0) > 0 }) else {
                 throw PatchError("Универсальный режим: одна или несколько выбранных категорий не имеют подтверждённых вызовов.")
+            }
+            if let updated = startupPlan.updated {
+                guard try Data(contentsOf:manifestURL) == manifest else { throw invalid }
+                try updated.write(to:manifestURL,options:.atomic)
             }
             for change in changes {
                 guard try String(contentsOf: change.url, encoding: .utf8) == change.before else { throw invalid }
@@ -358,11 +366,11 @@ enum UniversalAds {
         return .init(sourceSHA256: sha, scannedFiles: scanned, expectedFiles: total,
                      sdkNames: names.sorted(), manifestComponents: components.sorted(),
                      patchableCalls: patchable, reviewCalls: review, changedCalls: apply ? patchable : 0,
-                     changedFiles: changes.count, findings: findings, privacy: privacy?.report(),
+                     changedFiles: changes.count + (startupPlan.updated == nil ? 0 : 1), findings: findings, privacy: privacy?.report(),
                      modifications: UniversalModification.allCases.map { category in
                          let count = available[category] ?? 0
                          return .init(category:category,available:count,selected:apply && categories.contains(category),
                                       changed:apply && categories.contains(category) ? count : 0)
-                     })
+                     },startup:startupPlan.audit)
     }
 }
