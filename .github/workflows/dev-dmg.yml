@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      benchmark:
+        description: Measure cold and warm SwiftPM build/test times
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -77,6 +82,9 @@ jobs:
           time bash build-dmg.sh 2>&1 | tee diagnostics/build-dmg.log
       - name: Record successful compiler inputs
         run: python3 scripts/ci_swift_cache.py snapshot --key "${{ steps.swift-key.outputs.id }}"
+      - name: Benchmark cold and warm builds (manual only)
+        if: github.event_name == 'workflow_dispatch' && inputs.benchmark
+        run: python3 scripts/benchmark-swift.py
       - name: Preserve diagnostics
         if: always()
         uses: actions/upload-artifact@v7.0.2

@@ -1,3 +1,9 @@
+# 0.76.2
+
+- Add an isolated, reproducible cold/warm SwiftPM benchmark with complete test execution, per-pass logs and JSON timings. Optional existing-cache measurement.
+- Expose benchmarks via manual Linux/macOS workflow inputs only; no extra work on normal pushes. Preserve existing build and release checks.
+- Document manual full-row hit-testing checks for macOS. Full project CI remains unverified due to runner startup failures.
+
 # 0.76.1
 
 - Add optional unique-UID live TCP/UDP socket snapshots across IPv4/IPv6 before launch, after observation and in background; distinguish established/listening/other TCP and connected/unconnected UDP.
