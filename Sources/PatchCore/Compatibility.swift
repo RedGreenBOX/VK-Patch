@@ -39,10 +39,14 @@ enum CompatibilityCatalog {
                 let sites = groups.keys.filter { $0.hasPrefix(policy + ":") }
                 if !sites.isEmpty { expected = Set(sites) }
             }
-            let matched = expected.filter { groups[$0]?.count == 1 }
+            let refused = Dictionary(grouping: (leads[patch] ?? []).compactMap(\.rejectedRuleID), by: { $0 })
+            let ambiguous = expected.filter { id in
+                (groups[id]?.count ?? 0) + (refused[id]?.count ?? 0) > 1
+            }
+            let matched = expected.filter { groups[$0]?.count == 1 && !ambiguous.contains($0) }
             return Compatibility(patch: patch, expected: expected.count, matched: matched.count,
                                  missingRules: expected.filter { groups[$0] == nil }.sorted(),
-                                 ambiguousRules: expected.filter { (groups[$0]?.count ?? 0) > 1 }.sorted(),
+                                 ambiguousRules: ambiguous.sorted(),
                                  unexpectedRules: Set(groups.keys).subtracting(expected).sorted(),
                                  candidateCount: leads[patch]?.count ?? 0)
         }

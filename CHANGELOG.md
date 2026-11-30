@@ -1,3 +1,9 @@
+# 0.79.0
+
+- Report exact MAX/MyTracker method targets rejected by structural guards, distinct from absent targets and heuristic candidates.
+- Reject ambiguous duplicate declarations even if only one matches; never apply rejection diagnostics as patches. Keep old JSON readable.
+- Add three regression tests; no new disabling rules or Android verification. CI unavailable due to exhausted Actions quota.
+
 # 0.78.0
 
 - Add bounded ARM64 symbolic call graph from nonoverlapping STT_FUNC ranges, exact BL targets and canonical GOT stubs linked to imported symbols.

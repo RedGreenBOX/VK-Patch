@@ -242,6 +242,41 @@ enum MAX6936Profile {
         return result
     }
 
+    static let diagnosticIDs = eventIDs.union(rules.map(\.id))
+
+    /// Explain refusal without relaxing any predicate or exposing method body
+    /// strings. Called only after the actual transformation has failed.
+    static func rejectionReason(rule: PrivacyProfile.Rule, modifiers: [String], body: [String]) -> String {
+        if modifiers.contains(where: { ["native","abstract","synchronized","declared-synchronized"].contains($0) }) {
+            return "неподдерживаемые модификаторы метода"
+        }
+        guard let parsed = PrivacyProfile.parse(body) else {
+            return "неподдерживаемая структура регистров или метаданных"
+        }
+        let reg = parsed.registers.trimmingCharacters(in: .whitespacesAndNewlines)
+        let instructions = VK62209Profile.instructions(parsed.code)
+        let isStatic = modifiers.contains("static")
+        var acceptedRegisters: [String]?
+        var expectedStatic = false
+        switch rule.action {
+        case .maxTrackerDefaults: acceptedRegisters = [".locals 3", ".registers 4"]
+        case .maxTrackerSetter, .maxTrackerLocation: acceptedRegisters = [".locals 1", ".registers 3"]
+        case .maxDailyPermissionEvent: acceptedRegisters = [".locals 12", ".registers 13"]
+        case .maxOneLogEnqueue: acceptedRegisters = [".locals 5", ".registers 6"]
+        case .maxProfilerUpload: acceptedRegisters = [".locals 7", ".registers 8"]
+        case let .guardedNoReport(flag, _): expectedStatic = flag
+        default: return "структурная проверка не пройдена"
+        }
+        if expectedStatic != isStatic { return "не совпадает тип метода (static/instance)" }
+        if let acceptedRegisters, !acceptedRegisters.contains(reg) {
+            return "не совпадает ожидаемая схема регистров"
+        }
+        if instructions == ["return-void"] {
+            return "уже пустое тело; исходный шаблон не подтверждён"
+        }
+        return "тело метода не соответствует точному шаблону или уже изменено"
+    }
+
     static let rules: [PrivacyProfile.Rule] = oneLogRules + schedulingRules + configRules + locationRules + dailyRules + profilerRules + [
         .init(patch: .maxTrackerStartup, owner: tracker,
               signature: "initTracker(Ljava/lang/String;Landroid/app/Application;)V",

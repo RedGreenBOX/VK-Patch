@@ -134,8 +134,10 @@ public struct Hit: Codable, Sendable, Equatable {
     public let file: String
     public let target: String
     public let ruleID: String?
-    public init(patch: Patch, file: String, target: String, ruleID: String? = nil) {
-        self.patch = patch; self.file = file; self.target = target; self.ruleID = ruleID
+    /// A named target rejected by its structural predicate, never an applied hit.
+    public let rejectedRuleID: String?
+    public init(patch: Patch, file: String, target: String, ruleID: String? = nil, rejectedRuleID: String? = nil) {
+        self.patch = patch; self.file = file; self.target = target; self.ruleID = ruleID; self.rejectedRuleID = rejectedRuleID
     }
 }
 public struct Report: Codable, Sendable {
@@ -239,7 +241,13 @@ public struct Report: Codable, Sendable {
             lines += item.missingRules.map { "  Не найдено или не прошло проверку: " + $0 }
             lines += item.ambiguousRules.map { "  Неоднозначное правило: " + $0 }
             lines += item.unexpectedRules.map { "  Неожиданное правило: " + $0 }
-            if item.candidateCount > 0 { lines.append("  Эвристических кандидатов (не применяются): \(item.candidateCount)") }
+            let rejected = candidates.filter { $0.patch == item.patch && $0.rejectedRuleID != nil }
+            let heuristic = item.candidateCount - rejected.count
+            if heuristic > 0 { lines.append("  Эвристических кандидатов (не применяются): \(heuristic)") }
+            for candidate in rejected.prefix(50) {
+                lines.append("  Точная цель отклонена: " + candidate.target + " · " + candidate.file)
+            }
+            if rejected.count > 50 { lines.append("  Остальные отклонения: \(rejected.count - 50) (полный список в отчёте)") }
         }
         if skippedFiles > 0 { lines.append("Запись запрещена: часть файлов не удалось безопасно проверить.") }
         if let appliedPatches {
@@ -445,6 +453,18 @@ public enum Engine {
                let (rule, replacement) = PrivacyProfile.transform(cls: cls, signature: sig, modifiers: words, body: Array(body)) {
                 out += [lines[i]] + replacement + [lines[end]]
                 hits.append(Hit(patch: rule.patch, file: file, target: cls + "->" + sig, ruleID: rule.id))
+                i = end + 1
+                continue
+            }
+            // Exact MAX/ shared MyTracker targets that fail their guard must
+            // not fall through to a heuristic or look like absent methods.
+            if let rule = PrivacyProfile.byID[cls + "->" + sig],
+               selected.contains(rule.patch), MAX6936Profile.diagnosticIDs.contains(rule.id) {
+                if !structuralOnly {
+                    let reason = MAX6936Profile.rejectionReason(rule: rule, modifiers: words, body: Array(body))
+                    hits.append(Hit(patch: rule.patch, file: file, target: rule.id + " · " + reason, rejectedRuleID: rule.id))
+                }
+                out += lines[i...end]
                 i = end + 1
                 continue
             }
@@ -655,8 +675,9 @@ public enum Engine {
                             result.pending.append((url, replacement, structural))
                         }
                     } else {
-                        result.hits += found
-                        if !analysisOnly, !found.isEmpty { result.pending.append((url, changed, found)) }
+                        let applicable = found.filter { $0.rejectedRuleID == nil }
+                        result.hits += applicable
+                        if !analysisOnly, !applicable.isEmpty { result.pending.append((url, changed, applicable)) }
                     }
                 }
                 return result
