@@ -23,6 +23,7 @@ public struct UniversalAdReport: Codable, Sendable {
     public let privacy: UniversalPrivacyAudit?
     public let modifications: [UniversalModificationCount]?
     public var startup: UniversalStartupAudit? = nil
+    public var sdkDependencies: UniversalSDKDependencyAudit? = nil
     public var manifestChanged: Bool { (startup?.changed ?? 0) > 0 }
     public var canApply: Bool { scannedFiles == expectedFiles && expectedFiles > 0 && (patchableCalls > 0 || (startup?.available ?? 0) > 0) }
     public var lines: [String] {
@@ -30,7 +31,7 @@ public struct UniversalAdReport: Codable, Sendable {
          "Проверено классов: \(scannedFiles)/\(expectedFiles). Точных вызовов: \(patchableCalls). Для проверки: \(reviewCalls).",
          "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles).",
          "До 300 примеров. Изменяются только выбранные точные вызовы. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. SDK и ресурсы не удаляются.",
-         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (privacy?.lines ?? [])
+         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (privacy?.lines ?? [])
     }
 }
 
@@ -278,6 +279,7 @@ enum UniversalAds {
         var available: [UniversalModification:Int] = [:]
         var changes: [(url: URL, before: String, after: String)] = []
         var forwarding = UniversalForwarding.Index()
+        var dependencies = UniversalSDKDependencies.Index()
         var flowFiles: [(url:URL,relative:String,size:Int)] = []
         let total = expected.values.reduce(0,+)
         for dir in dirs.sorted(by: { $0.path < $1.path }) {
@@ -303,6 +305,7 @@ enum UniversalAds {
                 let result = try inspect(source, file: relative, apply: apply, findingLimit: max(0,300-findings.count), privacy: &privacy, categories: categories)
                 guard owners.insert(result.owner).inserted else { throw invalid }
                 forwarding.collect(source,owner:result.owner)
+                dependencies.add(owner:result.owner,source:apply ? result.output : source)
                 privacy?.jniIndex.collect(source,owner:result.owner,file:relative)
                 flowFiles.append((file,relative,size))
                 names.formUnion(result.sdkNames); findings += result.findings
@@ -354,6 +357,7 @@ enum UniversalAds {
         privacy?.interprocedural = .init(wrapperCandidates:forwarding.candidates.count,
             resolvedWrappers:summaries.count,scannedClasses:flowScanned,expectedClasses:total,truncated:forwarding.truncated)
         if let archive { privacy?.inspectArchive(root:root,archive:archive,progress:nativeProgress) }
+        let dependencyAudit = dependencies.finish(expected:total,manifest:manifest,package:identity.package,archive:archive,projected:apply)
         let startupPlan = try UniversalStartup.plan(manifest,owners:owners,apply:apply && categories.contains(.sdkStartupCollection))
         available[.sdkStartupCollection] = startupPlan.audit.available
         if apply {
@@ -377,6 +381,6 @@ enum UniversalAds {
                          let count = available[category] ?? 0
                          return .init(category:category,available:count,selected:apply && categories.contains(category),
                                       changed:apply && categories.contains(category) ? count : 0)
-                     },startup:startupPlan.audit)
+                     },startup:startupPlan.audit,sdkDependencies:dependencyAudit)
     }
 }

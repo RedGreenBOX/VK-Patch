@@ -198,6 +198,12 @@ enum UniversalPrivacy {
             return Signal(category: category, kind: kind, explanation: "Имя содержит " + marker + "; назначение требует проверки.")
         }
     }
+    static var dependencyPrefixes: [String] {
+        Array(Set(families.map(\.prefix) + UniversalAds.sdks.map { $0.0 })).sorted()
+    }
+    static func dependencyFamily(_ owner: String) -> String? {
+        UniversalAds.sdk(owner) ?? families.first(where: { owner.hasPrefix($0.prefix) })?.name
+    }
     static func classSignals(_ owner: String) -> [Signal] {
         var signals = nameSignals(owner)
         if let sdk = UniversalAds.sdk(owner) {

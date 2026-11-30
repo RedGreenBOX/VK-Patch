@@ -1,3 +1,9 @@
+# 0.95.0
+
+- Add bounded universal lexical SDK dependency graph for original/planned Smali, manifest roots, native declarations and dynamic-loading indicators, cross-family relations and reachability.
+- Report only manual-review candidates, explicit unscanned native/resource coverage and limits; no class or resource removal.
+- Add synthetic dependency and manifest fixtures. CI deferred.
+
 # 0.94.0
 
 - Add an optional, disjoint network telemetry modification category for existing exact void SDK calls with a locally traced network argument.
