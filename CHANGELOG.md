@@ -1,3 +1,8 @@
+# 0.22.0
+- Simplify the native workspace: drag-and-drop APK, preset cards, always-visible live journal, separate advanced settings and report.
+- Automatically choose a non-existing sibling APK output name; keep explicit save-as and analysis in the action menu.
+- Keep strict verification and bottom stage progress; add output naming regression test.
+
 # 0.21.0
 - Redesign native SwiftUI workspace with always-visible live log and collapsible compatibility details.
 - Pin actions and stage progress at the bottom, including counts, elapsed time and last output.

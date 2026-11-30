@@ -1002,3 +1002,20 @@ extension PatchCoreTests {
         XCTAssertEqual(Pipeline.totalStages(analysis: false), 8)
     }
 }
+
+extension PatchCoreTests {
+    func testAutomaticOutputNamingNeverReusesExistingAPKOrDanglingLink() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        let input = root.appendingPathComponent("VK Видео.apk")
+        try Data().write(to: input)
+        XCTAssertEqual(OutputNaming.next(to: input)?.lastPathComponent, "VK Видео-patched.apk")
+        try Data().write(to: root.appendingPathComponent("VK Видео-patched.apk"))
+        try fm.createSymbolicLink(atPath: root.appendingPathComponent("VK Видео-patched-2.apk").path,
+                                  withDestinationPath: root.appendingPathComponent("missing").path)
+        XCTAssertEqual(OutputNaming.next(to: input)?.lastPathComponent, "VK Видео-patched-3.apk")
+        XCTAssertTrue(fm.fileExists(atPath: input.path))
+    }
+}

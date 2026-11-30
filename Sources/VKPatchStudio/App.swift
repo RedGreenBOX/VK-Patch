@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 import PatchCore
 
 @main struct VKPatchStudioApp: App {
-    var body: some Scene { WindowGroup("VK Patch Studio") { ContentView().frame(minWidth: 860, minHeight: 640) } }
+    var body: some Scene { WindowGroup("VK Patch Studio") { ContentView().frame(minWidth: 720, minHeight: 650) } }
 }
 @MainActor final class Model: ObservableObject {
     @Published var input: URL?
@@ -68,6 +68,10 @@ import PatchCore
     func choose() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]; panel.allowsMultipleSelection = false; panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        load(url)
+    }
+    func load(_ url: URL) {
+        guard !busy else { return }
         input = url; identity = nil; selected = []; report = nil; output = nil
         step = 0; total = 0; failed = false; activity = ""; log = ""
         scanned = nil; matches = nil; startedAt = nil; endedAt = nil; lastMessageAt = nil
@@ -91,17 +95,27 @@ import PatchCore
             }
         }
     }
-    func start(analysis: Bool) {
+    func start(analysis: Bool, chooseDestination: Bool = false) {
         guard let input, profile != nil, !busy, !selected.isEmpty else { return }
         var destination: URL? = nil
         if !analysis {
-            let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]; panel.nameFieldStringValue = input.deletingPathExtension().lastPathComponent + "-patched.apk"
-            guard panel.runModal() == .OK, let url = panel.url else { return }
-            destination = url
+            let suggested = OutputNaming.next(to: input)
+            if !chooseDestination, let suggested,
+               FileManager.default.isWritableFile(atPath: suggested.deletingLastPathComponent().path) {
+                destination = suggested
+            } else {
+                let panel = NSSavePanel()
+                panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
+                panel.directoryURL = input.deletingLastPathComponent()
+                panel.nameFieldStringValue = suggested?.lastPathComponent ?? input.deletingPathExtension().lastPathComponent + "-patched.apk"
+                guard panel.runModal() == .OK, let url = panel.url else { return }
+                destination = url
+            }
         }
         let settings = tools, patches = selected, target = destination
         busy = true; failed = false; step = 0; total = Pipeline.totalStages(analysis: analysis); report = nil; output = nil; status = "Запуск…"
         activity = ""; log = ""; scanned = nil; matches = nil
+        if let target { appendLog("Результат: " + target.path) }
         startedAt = Date(); lastMessageAt = Date(); endedAt = nil
         let (events, continuation) = AsyncStream<Event>.makeStream()
         let consumer = Task { for await event in events { accept(event) } }
@@ -136,203 +150,195 @@ import PatchCore
 struct ContentView: View {
     @StateObject private var model = Model()
     @State private var showTools = false
+    @State private var showPatches = false
+    @State private var showReport = false
+    @State private var dropTarget = false
+    private var ready: Bool { model.profile != nil && !model.selected.isEmpty && !model.busy }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-                .padding(.horizontal, 22).padding(.vertical, 16)
+            header.padding(.horizontal, 24).padding(.vertical, 16)
             Divider()
-            HStack(alignment: .top, spacing: 16) {
-                VStack(spacing: 12) {
-                    sourceCard
-                    patchCard
-                }.frame(width: 350)
-                VStack(spacing: 12) {
-                    journalCard
-                    reportCard
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 14) {
+                source
+                if model.profile != nil { presets }
+                journal
+                if model.report != nil || model.output != nil { result }
             }
-            .padding(18)
+            .padding(22)
+            .frame(maxWidth: 850)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
-            bottomPanel
+            footer
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .sheet(isPresented: $showTools) { toolsSheet }
+        .sheet(isPresented: $showPatches) { patchesSheet }
+        .sheet(isPresented: $showReport) { reportSheet }
     }
 
     private var header: some View {
         HStack(spacing: 12) {
-            Image(systemName: "shippingbox.fill")
+            Image(systemName: "shield.lefthalf.filled")
                 .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
-                .frame(width: 42, height: 42)
-                .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 11))
+                .frame(width: 44, height: 44)
+                .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 3) {
                 Text("VK Patch Studio").font(.title2.bold())
-                Text("Локальная модификация Android APK").font(.caption).foregroundStyle(.secondary)
+                Text("ВКонтакте и VK Видео").font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
-            Button { showTools = true } label: { Label("Инструменты", systemImage: "gearshape") }
-                .disabled(model.busy)
+            Button { showTools = true } label: { Image(systemName: "gearshape").font(.system(size: 16)) }
+                .help("Настройки инструментов").accessibilityLabel("Настройки инструментов").disabled(model.busy)
         }
     }
 
-    private var sourceCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Исходное приложение", systemImage: "doc.zipper").font(.headline)
+    private var source: some View {
+        VStack(alignment: .leading, spacing: 9) {
             if let info = model.identity {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: info.profile == nil ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(info.profile == nil ? Color.orange : Color.green)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(info.profile?.title ?? (info.isSplit ? "Split APK" : "Не поддерживается"))
-                            .font(.subheadline.weight(.semibold))
+                HStack(spacing: 14) {
+                    Image(systemName: info.profile == nil ? "exclamationmark.triangle" : info.profile == .video ? "play.rectangle.fill" : "bubble.left.and.bubble.right.fill")
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(info.profile == nil ? Color.orange : Color.accentColor)
+                        .frame(width: 50, height: 50)
+                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(info.profile?.title ?? (info.isSplit ? "Split APK" : "Неподдерживаемый APK"))
+                            .font(.title3.weight(.semibold))
                         Text("Версия \(info.versionName ?? "—") · Сборка \(info.versionCode ?? "—")")
-                            .font(.caption).monospacedDigit()
-                        Text(info.package).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
-                        if info.profile != nil && !info.knownBuild {
-                            Text("Неизвестная сборка: нужна проверка совместимости.")
-                                .font(.caption).foregroundStyle(.orange)
-                        }
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(model.input?.lastPathComponent ?? info.package)
+                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 4)
+                    Button("Заменить…") { model.choose() }.disabled(model.busy)
+                }
+                if info.profile != nil && !info.knownBuild {
+                    Label("Новая сборка: совместимость будет проверена перед обработкой.", systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+            } else {
+                HStack(spacing: 14) {
+                    Image(systemName: "arrow.down.doc")
+                        .font(.system(size: 30, weight: .light)).foregroundStyle(Color.accentColor)
+                        .frame(width: 50, height: 50)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(model.busy ? "Распознавание APK…" : "Выберите или перетащите APK")
+                            .font(.title3.weight(.semibold))
+                        Text("Приложение и доступные патчи определяются автоматически.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Button("Выбрать APK…") { model.choose() }
+                        .buttonStyle(.borderedProminent).disabled(model.busy)
                 }
             }
-            Text(model.input?.lastPathComponent ?? "APK не выбран")
-                .font(.caption).foregroundStyle(.secondary)
-                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-            Button { model.choose() } label: {
-                Label("Выбрать APK…", systemImage: "folder").frame(maxWidth: .infinity)
-            }.disabled(model.busy)
-        }.padding(14).modifier(PanelStyle())
+        }
+        .padding(16).modifier(PanelStyle())
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(dropTarget ? Color.accentColor : Color.clear, lineWidth: 2))
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !model.busy, urls.count == 1, let url = urls.first, url.isFileURL,
+                  url.pathExtension.lowercased() == "apk" else { return false }
+            model.load(url)
+            return true
+        } isTargeted: { dropTarget = $0 && !model.busy }
     }
 
-    private var patchCard: some View {
+    private var presets: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Модификации").font(.headline)
                 Spacer()
-                Text("\(model.selected.count) / \(model.availablePatches.count)")
-                    .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
+                Text("\(model.selected.count) из \(model.availablePatches.count) выбрано")
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             HStack(spacing: 8) {
-                Button("Все") { model.selected = Set(model.availablePatches) }
-                Button("Рекомендуемые") { model.selected = model.profile?.recommended ?? [] }
-                Button("Снять") { model.selected.removeAll() }
-                Spacer(minLength: 0)
-            }.controlSize(.small).disabled(model.busy || model.profile == nil)
-            Divider()
-            if model.availablePatches.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "checklist").font(.system(size: 26)).foregroundStyle(.secondary)
-                    Text("Выберите поддерживаемый APK").font(.caption).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(model.availablePatches) { patch in
-                            Toggle(isOn: Binding(get: { model.selected.contains(patch) }, set: { enabled in
-                                if enabled { model.selected.insert(patch) } else { model.selected.remove(patch) }
-                            })) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(patch.title).font(.subheadline.weight(.medium))
-                                    Text(patch.detail).font(.caption).foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                            }.toggleStyle(.checkbox)
-                        }
-                    }.padding(.vertical, 2)
-                }.disabled(model.busy)
-            }
-            Text("Патчи экспериментальные. Совместимость проверяется перед сборкой.")
-                .font(.caption2).foregroundStyle(.secondary)
-        }.padding(14).frame(maxHeight: .infinity).modifier(PanelStyle())
+                preset("Рекомендуемые", icon: "checkmark.shield",
+                       detail: "Подбор для этого приложения",
+                       active: model.selected == model.profile?.recommended) {
+                    model.selected = model.profile?.recommended ?? []
+                }
+                preset("Все патчи", icon: "square.stack.3d.up",
+                       detail: "Расширенная обработка",
+                       active: model.selected == Set(model.availablePatches)) {
+                    model.selected = Set(model.availablePatches)
+                }
+                preset("Настроить", icon: "slider.horizontal.3",
+                       detail: "Выбор отдельных правил",
+                       active: model.selected != model.profile?.recommended && model.selected != Set(model.availablePatches)) {
+                    showPatches = true
+                }
+            }.disabled(model.busy)
+        }.padding(14).modifier(PanelStyle())
     }
 
-    private var journalCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Журнал выполнения", systemImage: "terminal").font(.headline)
-                Spacer()
-                if model.busy {
-                    ProgressView().controlSize(.small)
+    private func preset(_ title: String, icon: String, detail: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(systemName: icon).foregroundStyle(active ? Color.accentColor : Color.secondary)
+                    Spacer(minLength: 0)
+                    if active { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) }
                 }
-                Button { model.exportLog() } label: { Label("Сохранить", systemImage: "square.and.arrow.down") }
-                    .controlSize(.small).disabled(model.log.isEmpty)
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                .background(active ? Color.accentColor.opacity(0.08) : Color.secondary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(active ? Color.accentColor.opacity(0.65) : Color.secondary.opacity(0.13)))
+        }.buttonStyle(.plain)
+    }
+
+    private var journal: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("Журнал выполнения").font(.headline)
+                Spacer()
+                if model.busy { ProgressView().controlSize(.small) }
+                Button { model.exportLog() } label: { Image(systemName: "square.and.arrow.down") }
+                    .help("Сохранить журнал").accessibilityLabel("Сохранить журнал").disabled(model.log.isEmpty)
             }
             if !model.activity.isEmpty {
-                Text(model.activity).font(.caption).lineLimit(2)
-                    .truncationMode(.middle).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(model.activity).font(.caption).lineLimit(2).truncationMode(.middle)
+                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(model.log.isEmpty ? "Здесь появится ход выполнения операции." : model.log)
+                        Text(model.log.isEmpty ? "Готов к работе. Выберите APK и начните обработку." : model.log)
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(model.log.isEmpty ? Color.secondary : Color.primary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Color.clear.frame(height: 1).id("journal-end")
-                    }.padding(10)
-                }
-                .onChange(of: model.log) { _ in proxy.scrollTo("journal-end", anchor: .bottom) }
+                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        Color.clear.frame(height: 1).id("end")
+                    }.padding(12)
+                }.onChange(of: model.log) { _ in proxy.scrollTo("end", anchor: .bottom) }
             }
-            .frame(minHeight: 90, maxHeight: .infinity)
+            .frame(minHeight: 75, maxHeight: .infinity)
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.15)))
         }.padding(14).frame(maxHeight: .infinity).modifier(PanelStyle())
     }
 
-    private var reportCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Совместимость", systemImage: "checkmark.shield").font(.headline)
-                Spacer()
-                Button { model.exportReport() } label: { Label("Отчёт", systemImage: "square.and.arrow.down") }
-                    .controlSize(.small).disabled(model.report == nil || model.busy)
-            }
-            if let report = model.report {
-                HStack {
-                    Label(report.canApply ? "Проверка пройдена" : "Неполное совпадение",
-                          systemImage: report.canApply ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(report.canApply ? Color.green : Color.orange)
-                    Spacer()
-                    Text("\(report.hits.count) совпадений").font(.caption).monospacedDigit()
+    private var result: some View {
+        HStack(spacing: 10) {
+            Image(systemName: model.output != nil ? "checkmark.circle.fill" : "doc.text.magnifyingglass")
+                .foregroundStyle(model.output != nil ? Color.green : Color.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(model.output != nil ? "APK готов" : model.report?.canApply == true ? "Совместимость подтверждена" : "Требуется проверка")
+                    .font(.subheadline.weight(.semibold))
+                if let output = model.output {
+                    Text(output.lastPathComponent).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                } else if let report = model.report {
+                    Text("\(report.hits.count) совпадений · \(report.compatibility.filter { $0.ready }.count) из \(report.selected.count) категорий")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(report.compatibility) { item in
-                            DisclosureGroup {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(item.status).font(.caption).foregroundStyle(.secondary)
-                                    if item.candidateCount > 0 { Text("Кандидатов: \(item.candidateCount)").font(.caption) }
-                                    ForEach(item.missingRules, id: \.self) { rule in Text("Нет: \(rule)").font(.caption2).textSelection(.enabled) }
-                                    ForEach(item.ambiguousRules, id: \.self) { rule in Text("Дубликат: \(rule)").font(.caption2).textSelection(.enabled) }
-                                    ForEach(item.unexpectedRules, id: \.self) { rule in Text("Неожиданно: \(rule)").font(.caption2).textSelection(.enabled) }
-                                    ForEach(Array(report.hits.filter { $0.patch == item.patch }.enumerated()), id: \.offset) { _, hit in
-                                        Text("\(hit.file): \(hit.target)").font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
-                                    }
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                            } label: {
-                                HStack {
-                                    Text(item.patch.title).font(.caption)
-                                    Spacer()
-                                    Text("\(item.matched)/\(item.expected)").monospacedDigit().font(.caption.weight(.medium))
-                                        .foregroundStyle(item.ready ? Color.green : Color.orange)
-                                }
-                            }
-                        }
-                    }.padding(.trailing, 4)
-                }
-            } else {
-                Text("После анализа здесь появится результат проверки выбранных правил.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
-        }.padding(14).frame(minHeight: 112, idealHeight: 160, maxHeight: 220).modifier(PanelStyle())
+            Spacer(minLength: 4)
+            Button("Подробности") { showReport = true }.disabled(model.report == nil || model.busy)
+            if let output = model.output {
+                Button("Показать APK") { NSWorkspace.shared.activateFileViewerSelecting([output]) }
+                    .buttonStyle(.borderedProminent)
+            }
+        }.padding(12).modifier(PanelStyle())
     }
 
     private var progressColor: Color {
@@ -342,44 +348,46 @@ struct ContentView: View {
         return .accentColor
     }
 
-    private var bottomPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                Button("Только анализ") { model.start(analysis: true) }
-                    .disabled(model.busy || model.profile == nil || model.selected.isEmpty)
-                Button { model.start(analysis: false) } label: { Label("Модифицировать APK", systemImage: "hammer") }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.busy || model.profile == nil || model.selected.isEmpty)
-                Spacer()
-                if let output = model.output {
-                    Button { NSWorkspace.shared.activateFileViewerSelecting([output]) } label: {
-                        Label("Показать APK", systemImage: "folder")
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.status).font(.subheadline.weight(.medium))
+                        .foregroundStyle(model.failed ? Color.red : Color.primary)
+                        .lineLimit(2).textSelection(.enabled)
+                    if model.total == 0 && !model.busy {
+                        Text("Готовый APK сохраняется рядом с исходным, без перезаписи.")
+                            .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
+                Spacer(minLength: 8)
+                Menu {
+                    Button("Только анализ") { model.start(analysis: true) }
+                    Button("Сохранить APK в другом месте…") { model.start(analysis: false, chooseDestination: true) }
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).fixedSize().disabled(!ready)
+                    .help("Дополнительные действия")
+                Button {
+                    model.start(analysis: false)
+                } label: {
+                    Label(model.busy ? "Обработка…" : "Модифицировать APK", systemImage: "wand.and.stars")
+                        .padding(.horizontal, 7).padding(.vertical, 4)
+                }.buttonStyle(.borderedProminent).controlSize(.large).disabled(!ready)
             }
-            Divider()
-            Text(model.status)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(model.failed ? Color.red : Color.primary)
-                .lineLimit(3).textSelection(.enabled)
             if model.total > 0 {
                 let done = min(max(model.step, 0), model.total)
-                let percent = done * 100 / model.total
                 HStack {
                     Text("Выполнено \(done) из \(model.total)").font(.caption.weight(.semibold))
+                    Text("·  Осталось \(model.total - done)").font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    if model.busy && done < model.total { Text("Этап \(done + 1) из \(model.total)").font(.caption).foregroundStyle(.secondary) }
-                    Text("\(percent)%").font(.subheadline.weight(.semibold)).foregroundStyle(progressColor)
+                    Text("\(done * 100 / model.total)%").font(.subheadline.weight(.semibold)).foregroundStyle(progressColor)
                 }.monospacedDigit()
-                ProgressView(value: Double(done), total: Double(model.total))
-                    .tint(progressColor)
-                    .accessibilityLabel("Выполнено этапов")
-                    .accessibilityValue("\(done) из \(model.total)")
+                ProgressView(value: Double(done), total: Double(model.total)).tint(progressColor)
+                    .accessibilityLabel("Выполнено этапов").accessibilityValue("\(done) из \(model.total)")
                 HStack {
-                    Text("Осталось: \(model.total - done)")
                     if let scanned = model.scanned {
-                        Text("·  Файлов: \(scanned)  ·  Совпадений: \(model.matches ?? 0)")
-                    }
+                        Text("Файлов: \(scanned) · Совпадений: \(model.matches ?? 0)")
+                    } else if model.busy && done < model.total { Text("Этап \(done + 1) из \(model.total)") }
                     Spacer()
                     elapsedView
                 }.font(.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -387,10 +395,8 @@ struct ContentView: View {
                 ProgressView().progressViewStyle(.linear)
             } else {
                 ProgressView(value: 0, total: 1).tint(.secondary)
-                Text("Ожидание запуска").font(.caption).foregroundStyle(.secondary)
             }
-        }.padding(.horizontal, 22).padding(.vertical, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.horizontal, 24).padding(.vertical, 14)
             .background(.regularMaterial)
     }
 
@@ -405,9 +411,85 @@ struct ContentView: View {
         }
     }
 
+    private var patchesSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Выбор модификаций").font(.title2.bold())
+                Spacer()
+                Text("\(model.selected.count) / \(model.availablePatches.count)").monospacedDigit().foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("Все") { model.selected = Set(model.availablePatches) }
+                Button("Рекомендуемые") { model.selected = model.profile?.recommended ?? [] }
+                Button("Снять все") { model.selected.removeAll() }
+                Spacer()
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    ForEach(model.availablePatches) { patch in
+                        Toggle(isOn: Binding(get: { model.selected.contains(patch) }, set: { enabled in
+                            if enabled { model.selected.insert(patch) } else { model.selected.remove(patch) }
+                        })) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(patch.title).font(.subheadline.weight(.medium))
+                                Text(patch.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.toggleStyle(.checkbox)
+                    }
+                }.padding(4)
+            }.frame(height: 340)
+            HStack {
+                Text("Патчи экспериментальные. Строгая проверка обязательна.").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Готово") { showPatches = false }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(24).frame(width: 620)
+    }
+
+    private var reportSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Отчёт совместимости").font(.title2.bold())
+            if let report = model.report {
+                Text("\(report.hits.count) совпадений · \(report.scannedFiles) файлов · \(report.skippedFiles) пропущено")
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ForEach(report.compatibility) { item in
+                            DisclosureGroup {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.status).font(.caption).foregroundStyle(.secondary)
+                                    if item.candidateCount > 0 { Text("Кандидатов: \(item.candidateCount)").font(.caption) }
+                                    ForEach(item.missingRules, id: \.self) { Text("Нет: \($0)").font(.caption2).textSelection(.enabled) }
+                                    ForEach(item.ambiguousRules, id: \.self) { Text("Дубликат: \($0)").font(.caption2).textSelection(.enabled) }
+                                    ForEach(item.unexpectedRules, id: \.self) { Text("Неожиданно: \($0)").font(.caption2).textSelection(.enabled) }
+                                    ForEach(Array(report.hits.filter { $0.patch == item.patch }.enumerated()), id: \.offset) { _, hit in
+                                        Text("\(hit.file): \(hit.target)").font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                                    }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            } label: {
+                                HStack {
+                                    Text(item.patch.title)
+                                    Spacer()
+                                    Text("\(item.matched)/\(item.expected)").monospacedDigit()
+                                        .foregroundStyle(item.ready ? Color.green : Color.orange)
+                                }.font(.subheadline)
+                            }
+                        }
+                    }.padding(4)
+                }.frame(height: 340)
+            }
+            HStack {
+                Button("Сохранить JSON…") { model.exportReport() }
+                Spacer()
+                Button("Закрыть") { showReport = false }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(24).frame(width: 660)
+    }
+
     private var toolsSheet: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Пути к инструментам").font(.title2.bold())
+            Text("Инструменты").font(.title2.bold())
+            Text("Встроенные инструменты определяются автоматически.").font(.caption).foregroundStyle(.secondary)
             TextField("apktool", text: $model.tools.apktool)
             TextField("zipalign", text: $model.tools.zipalign)
             TextField("apksigner", text: $model.tools.apksigner)
@@ -424,8 +506,8 @@ struct ContentView: View {
 private struct PanelStyle: ViewModifier {
     func body(content: Content) -> some View {
         content.frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.13)))
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.secondary.opacity(0.13)))
     }
 }
 
