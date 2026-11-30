@@ -1,3 +1,9 @@
+# 0.45.0
+
+- Fix Swift optional ELF range compilation error in 0.44.0.
+- Add 22 exact nine-instruction native relocation signatures, bounded ambiguity reporting, JSON and UI integration, and regression tests.
+- Unknown libraries remain read-only; exact original patch plan unchanged.
+
 # 0.44.0
 
 - Integrate bounded read-only ELF64/AArch64 feature scan into Swift analysis, report sheet, log and JSON export.

@@ -18,6 +18,8 @@ public struct GISNativeAudit: Codable, Sendable {
     public let matchedInstructions: Int
     public let expectedInstructions: Int
     public let features: [Feature]
+    public let signatures: [GISNativeSignatureMatch]?
+    public var uniqueSignatures: Int { (signatures ?? []).filter(\.unique).count }
     public let sdkCandidates: [String]
     public let sdkInventoryTruncated: Bool
     public let error: String?
@@ -31,6 +33,9 @@ public struct GISNativeAudit: Codable, Sendable {
             result.append("Ключи: \(found)/\(features.count) · Со ссылками: \(referenced)/\(features.count)")
             result.append(knownLibrary ? "Известная библиотека: \(matchedInstructions)/\(expectedInstructions) исходных инструкций совпали." :
                           "Неизвестная библиотека: автоматическое нативное патчирование запрещено.")
+            if let signatures {
+                result.append("Сигнатуры: \(uniqueSignatures)/\(signatures.count) однозначных · \(signatures.filter { $0.offsets.count > 1 }.count) неоднозначных")
+            }
             result += features.map { "  \($0.key): \($0.anchors.count) строк, \($0.references.count) кандидатов" + ($0.truncated ? " (лимит)" : "") }
         }
         result.append("Файлы с именами SDK: \(sdkCandidates.count)" + (sdkInventoryTruncated ? "+" : "") + " · Только инвентаризация, удаление не разрешено.")
@@ -133,8 +138,15 @@ enum GISNativeScanner {
     static func scan(_ data: Data, keys: [String] = keys) throws -> [GISNativeAudit.Feature] {
         let segments = try segments(data)
         let sections = sectionRanges(data, loads: segments)
-        let stringRanges = sections?.strings ?? segments.filter { $0.flags & 4 != 0 }
-        let codeRanges = sections?.code ?? segments.filter { $0.flags & 1 != 0 }
+        let stringRanges: [Segment]
+        let codeRanges: [Segment]
+        if let sections {
+            stringRanges = sections.strings
+            codeRanges = sections.code
+        } else {
+            stringRanges = segments.filter { $0.flags & 4 != 0 }
+            codeRanges = segments.filter { $0.flags & 1 != 0 }
+        }
         var features = keys.map { GISNativeAudit.Feature(key: $0) }
         var pages: [UInt64: [UInt64: [Int]]] = [:]
         for (index, key) in keys.enumerated() {
@@ -224,14 +236,15 @@ enum GISNativeScanner {
                 return data[pos..<(pos+4)].elementsEqual(GISNativePlan.bytes(edit.old))
             }.count : 0
             let features = try scan(data)
+            let signatures = try GISNativeSignatures.scan(data)
             return GISNativeAudit(sha256: digest, knownLibrary: exact && matched == expected,
                                   matchedInstructions: matched, expectedInstructions: expected,
-                                  features: features, sdkCandidates: candidates,
+                                  features: features, signatures: signatures, sdkCandidates: candidates,
                                   sdkInventoryTruncated: truncated, error: nil)
         } catch {
             return GISNativeAudit(sha256: sha, knownLibrary: false,
                                   matchedInstructions: 0, expectedInstructions: expected,
-                                  features: [], sdkCandidates: candidates, sdkInventoryTruncated: truncated,
+                                  features: [], signatures: nil, sdkCandidates: candidates, sdkInventoryTruncated: truncated,
                                   error: error.localizedDescription)
         }
     }

@@ -621,6 +621,22 @@ struct ContentView: View {
                                             .font(.caption).foregroundStyle(audit.knownLibrary ? Color.green : Color.orange)
                                         Text("Найдено: \(audit.found)/\(audit.features.count) ключей · Со ссылками: \(audit.referenced)")
                                             .font(.caption).monospacedDigit()
+                                        if let signatures = audit.signatures {
+                                            DisclosureGroup("Сигнатуры: \(audit.uniqueSignatures)/\(signatures.count) однозначных") {
+                                                ForEach(signatures) { site in
+                                                    VStack(alignment: .leading, spacing: 2) {
+                                                        Text("Исходное смещение: 0x" + String(site.originalOffset, radix: 16))
+                                                            .font(.caption2).textSelection(.enabled)
+                                                        Text(site.offsets.isEmpty ? "Не найдено" : site.offsets.count > 1 ? "Неоднозначно (2 или более)" : "Один кандидат")
+                                                            .font(.caption2).foregroundStyle(site.unique ? Color.secondary : Color.orange)
+                                                        ForEach(site.offsets, id: \.self) { offset in
+                                                            Text("Кандидат: 0x" + String(offset, radix: 16))
+                                                                .font(.caption2).textSelection(.enabled)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                         ForEach(audit.features) { feature in
                                             DisclosureGroup {
                                                 ForEach(feature.anchors, id: \.self) { offset in
