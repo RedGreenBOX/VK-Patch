@@ -219,7 +219,14 @@ public struct Report: Codable, Sendable {
         return selected.filter { !appliedPatches.contains($0) }
     }
     public var canPublish: Bool {
-        if let universalAds { return !analysisOnly && universalAds.canApply && universalAds.changedCalls == universalAds.patchableCalls }
+        if let universalAds {
+            let selected = (universalAds.modifications ?? []).filter(\.selected)
+            return !analysisOnly && universalAds.canApply &&
+                universalAds.changedCalls == universalAds.patchableCalls &&
+                selected.allSatisfy { $0.available > 0 && $0.changed == $0.available } &&
+                (!selected.contains { $0.category == .sdkStartupCollection } ||
+                    (universalAds.startup?.changed ?? 0) > 0)
+        }
         guard !analysisOnly, let appliedPatches, !appliedPatches.isEmpty,
               Set(appliedPatches).count == appliedPatches.count else { return false }
         return validatesSubset(Set(appliedPatches))
@@ -228,7 +235,7 @@ public struct Report: Codable, Sendable {
     public var expectedRules: Int { compatibility.reduce(0) { $0 + $1.expected } }
     public var analysisSummary: String {
         if let universalAds {
-            return "Точные вызовы: \(universalAds.patchableCalls) · отключено \(universalAds.changedCalls) · признаки приватности: \(universalAds.privacy?.total ?? 0)"
+            return "Точные вызовы: \(universalAds.patchableCalls) · отключено \(universalAds.changedCalls) · параметры автосбора: \(universalAds.startup?.changed ?? 0)/\(universalAds.startup?.available ?? 0) · признаки приватности: \(universalAds.privacy?.total ?? 0)"
         }
         return "Правил: \(matchedRules)/\(expectedRules) · Категорий к применению: \(compatiblePatches.count)/\(selected.count)"
     }

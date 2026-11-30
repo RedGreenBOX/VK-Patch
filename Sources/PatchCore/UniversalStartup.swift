@@ -77,6 +77,6 @@ enum UniversalStartup {
             updated = try BinaryManifestPrivacy.plan(input,selected:[],metadataOverrides:values).updated
             guard let updated,try APKInspector.parse(updated) == identity else { throw PatchError("Не удалось проверить параметры автосбора SDK.") }
         } else { updated = nil }
-        return (updated,.init(settings:settings,available:values.count,changed:updated == nil ? 0 : values.count,providerReview:review.sorted()))
+        return (updated,.init(settings:settings,available:values.count,changed:updated == nil ? 0 : values.count,providerReview:Array(review.sorted().prefix(128))))
     }
 }

@@ -600,7 +600,9 @@ struct ContentView: View {
                 }
                 else { Text("Найдено: \(ads.patchableCalls) · для проверки: \(ads.reviewCalls)").font(.caption.monospacedDigit()) }
                 if !ads.sdkNames.isEmpty { Text(ads.sdkNames.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary) }
-                if ads.changedCalls > 0 { Text("Отключено: \(ads.changedCalls)").font(.caption) }
+                if ads.changedCalls > 0 || ads.manifestChanged {
+                    Text("Отключено вызовов: \(ads.changedCalls) · изменено параметров автосбора: \(ads.startup?.changed ?? 0)").font(.caption)
+                }
                 Button("Подробности анализа") { showReport = true }.buttonStyle(.bordered)
             } else {
                 Text("1. Анализ APK\n2. Просмотр найденных точек\n3. Модификация и подпись").font(.caption)
