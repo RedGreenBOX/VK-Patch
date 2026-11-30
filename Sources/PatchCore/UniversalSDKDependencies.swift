@@ -38,6 +38,8 @@ public struct UniversalSDKDependencyAudit: Codable, Sendable {
     public let unscannedNativeFiles: Int?
     public let unscannedResourceFiles: Int?
     public let limited: Bool
+    public var binary: UniversalSDKBinaryAudit? = nil
+    public var reviewSmaliBytes: UInt64? = nil
     public var lines: [String] {
         var result = [
             "Зависимости SDK (\(projected ? "планируемый Smali" : "исходный Smali")): \(scannedClasses)/\(expectedClasses) классов, SDK \(sdkClasses), ссылок \(lexicalEdges).",
@@ -45,6 +47,8 @@ public struct UniversalSDKDependencyAudit: Codable, Sendable {
             "Неразрешённые имена \(missingDefinitions); классов вне SDK с динамическими API \(externalDynamicClasses)."
         ]
         if let n = reviewCandidates { result.append("Без найденного статического пути: \(n) классов, только для ручной проверки.") }
+        if let bytes = reviewSmaliBytes { result.append("Объём Smali кандидатов: \(bytes) байт; это не оценка экономии APK.") }
+        result.append(contentsOf:binary?.lines ?? [])
         if limited { result.append("Бюджет графа исчерпан или инвентарь неполный. Кандидаты не публикуются.") }
         if let n = unscannedNativeFiles,let r = unscannedResourceFiles {
             result.append("В этом графе не проверены ссылки из \(n) нативных файлов и \(r) ресурсов/assets.")
@@ -116,6 +120,8 @@ enum UniversalSDKDependencies {
 
     struct Index {
         private var graph: [String:Set<String>] = [:]
+        private var sourceSizes: [String:UInt64] = [:]
+        var definitions: Set<String> { Set(graph.keys) }
         private var familyByOwner: [String:String] = [:]
         private var external = Set<String>()
         private var native = Set<String>(), dynamic = Set<String>()
@@ -129,7 +135,7 @@ enum UniversalSDKDependencies {
 
         private mutating func limit() {
             limited = true
-            graph.removeAll(); familyByOwner.removeAll(); external.removeAll()
+            graph.removeAll(); familyByOwner.removeAll(); external.removeAll(); sourceSizes.removeAll()
             native.removeAll(); dynamic.removeAll(); examples.removeAll()
         }
         mutating func add(owner: String,source: String) {
@@ -147,6 +153,7 @@ enum UniversalSDKDependencies {
             if let family {
                 guard familyByOwner[owner] == nil else { limit(); return }
                 graph[owner] = refs; familyByOwner[owner] = family
+                sourceSizes[owner] = UInt64(source.utf8.count)
                 if nativeDeclaration(source) { native.insert(owner) }
                 if hasDynamic { dynamic.insert(owner) }
             } else {
@@ -159,7 +166,7 @@ enum UniversalSDKDependencies {
             }
         }
 
-        func finish(expected: Int,manifest: Data,package: String,archive: APKArchive?,projected: Bool) -> UniversalSDKDependencyAudit {
+        func finish(expected: Int,manifest: Data,package: String,archive: APKArchive?,projected: Bool,binary: UniversalSDKBinaryScan? = nil) -> UniversalSDKDependencyAudit {
             var manifestRefs = Set<String>(), manifestBudget = budget, failed = limited || scanned != expected || expected <= 0
             if !failed {
                 do {
@@ -178,7 +185,9 @@ enum UniversalSDKDependencies {
             }
             let definitions = Set(graph.keys)
             let direct = external.intersection(definitions), declared = manifestRefs.intersection(definitions)
-            var seen = direct.union(declared).union(native).union(dynamic)
+            let binaryRoots = (binary?.nativeRoots ?? []).union(binary?.resourceRoots ?? []).intersection(definitions)
+            if binary?.audit.complete == false { failed = true }
+            var seen = direct.union(declared).union(native).union(dynamic).union(binaryRoots)
             var queue = seen.sorted(), cursor = 0
             var missing = external.union(manifestRefs).subtracting(definitions)
             var cross: [String:[String:Int]] = [:]
@@ -196,6 +205,7 @@ enum UniversalSDKDependencies {
                 }
             }
             let candidates = failed ? [] : definitions.subtracting(seen)
+            let reviewBytes = failed ? nil : candidates.reduce(UInt64(0)) { $0 + (sourceSizes[$1] ?? 0) }
             var byFamily: [String:[String]] = [:]
             for (owner,family) in familyByOwner { byFamily[family,default:[]].append(owner) }
             let families = byFamily.keys.sorted().map { family -> UniversalSDKDependencyAudit.Family in
@@ -220,9 +230,9 @@ enum UniversalSDKDependencies {
                 reachable:seen.count,missingDefinitions:missing.count,reviewCandidates:failed ? nil : candidates.count,
                 families:families,crossFamily:crossFamily,externalExamples:examples.sorted(),
                 candidateExamples:Array(candidates.sorted().prefix(maxExamples)),
-                unscannedNativeFiles:archive.map { $0.entries.keys.filter { $0.hasPrefix("lib/") && $0.hasSuffix(".so") }.count },
-                unscannedResourceFiles:archive.map { $0.entries.keys.filter { $0 == "resources.arsc" || $0.hasPrefix("res/") || $0.hasPrefix("assets/") }.count },
-                limited:failed)
+                unscannedNativeFiles:binary.map { $0.audit.nativeExpected - $0.audit.nativeScanned } ?? archive.map { $0.entries.keys.filter { $0.hasPrefix("lib/") && $0.hasSuffix(".so") }.count },
+                unscannedResourceFiles:binary.map { $0.audit.resourceExpected - $0.audit.resourceScanned } ?? archive.map { $0.entries.keys.filter { $0 == "resources.arsc" || $0.hasPrefix("res/") || $0.hasPrefix("assets/") }.count },
+                limited:failed,binary:binary?.audit,reviewSmaliBytes:reviewBytes)
         }
     }
 }

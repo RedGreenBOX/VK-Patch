@@ -364,8 +364,12 @@ enum UniversalAds {
         privacy?.interprocedural = .init(wrapperCandidates:forwarding.candidates.count,
             resolvedWrappers:summaries.count,scannedClasses:flowScanned,expectedClasses:total,truncated:forwarding.truncated)
         if let archive { privacy?.inspectArchive(root:root,archive:archive,progress:nativeProgress) }
-        let dependencyAudit = dependencies.finish(expected:total,manifest:manifest,package:identity.package,archive:archive,projected:apply)
         let startupPlan = try UniversalStartup.plan(manifest,owners:owners,apply:apply && categories.contains(.sdkStartupCollection))
+        let binaryDependencies = archive.map {
+            UniversalSDKBinaryDependencies.scan(root:root,archive:$0,definitions:dependencies.definitions,progress:nativeProgress)
+        }
+        let dependencyAudit = dependencies.finish(expected:total,manifest:startupPlan.updated ?? manifest,
+            package:identity.package,archive:archive,projected:apply,binary:binaryDependencies)
         available[.sdkStartupCollection] = startupPlan.audit.available
         if apply {
             guard !categories.isEmpty, categories.allSatisfy({ (available[$0] ?? 0) > 0 }) else {

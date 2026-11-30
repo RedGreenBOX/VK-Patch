@@ -1,3 +1,8 @@
+# 0.97.0
+
+- Extend SDK graph with bounded ASCII/UTF-16LE and JNI class-name roots from native libraries, resources and other APK files; protect transitive dependencies.
+- Suppress review candidates on incomplete binary scan, report coverage and candidate Smali bytes, not APK savings. No deletion. Add regression fixtures; CI deferred.
+
 # 0.96.0
 
 - Remove unused local register preparations exclusively associated with a suppressed terminal telemetry SDK event; preserve calls, shared code and control flow.
