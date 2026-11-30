@@ -1,3 +1,9 @@
+# 0.70.1
+
+- Remove the custom header and journal focus mode, including its shortcut and conditional layout.
+- Move live status, version, Android diagnostics and settings into a persistent bottom-right status row.
+- Keep native window chrome, side-by-side workspace, frosted material and welcome transitions; retain the wordmark only on the welcome screen.
+
 # 0.70.0
 
 - Add bounded cross-class static forwarding summaries, exact parameter/return validation and iterative resolution across DEX files.

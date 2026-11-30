@@ -322,7 +322,6 @@ struct ContentView: View {
     @State private var showPatches = false
     @State private var showReport = false
     @State private var dropTarget = false
-    @State private var focusJournal = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var ready: Bool { !model.busy && !model.checkingTools && (model.universalAdMode ? model.canUseUniversalAds : model.profile != nil && !model.selected.isEmpty) }
@@ -334,9 +333,8 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header.padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 10)
-            // The window, header and footer never change identity. After
-            // selection the workspace stays mounted through every log event.
+            // The workspace and footer remain mounted throughout recognition,
+            // processing and completion. No extra application header.
             ZStack {
                 // Persistent surfaces: do not insert an AppKit view mid-transition.
                 workspace
@@ -360,7 +358,6 @@ struct ContentView: View {
             footer.fixedSize(horizontal: false, vertical: true)
         }
         .background { StudioBackdrop() }
-        .onChange(of: model.input) { _ in focusJournal = false }
         .sheet(isPresented: $showTools) { StudioSettingsView(model: model, isSheet: true) }
         .sheet(isPresented: $showPatches) { patchesSheet }
         .sheet(isPresented: $showReport) { reportSheet }
@@ -384,16 +381,9 @@ struct ContentView: View {
     private var workspace: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
-                ZStack {
-                    if focusJournal {
-                        contextBar.transition(.opacity)
-                    } else {
-                        sourceCard(isWelcome: false).transition(.opacity)
-                    }
-                }
-                .frame(height: 62)
-                .padding(.horizontal, 6)
-                .animation(workspaceAnimation, value: focusJournal)
+                sourceCard(isWelcome: false)
+                    .frame(height: 62)
+                    .padding(.horizontal, 6)
                 StudioSeparator()
                     .padding(.horizontal, 16)
 
@@ -406,43 +396,39 @@ struct ContentView: View {
                     .padding(.horizontal, 16)
 
                 HStack(alignment: .top, spacing: 0) {
-                    if !focusJournal {
-                        ScrollView {
-                            ZStack(alignment: .top) {
-                            if panelState == 2 {
-                                universalPanel.transition(.opacity)
-                            } else if panelState == 1 {
-                                presets.transition(.opacity)
-                            } else {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text("Модификации").font(.headline)
-                                    if model.busy { ProgressView().controlSize(.small) }
-                                    Text(model.failed ? "Откройте поддерживаемый APK или APKS." : "Распознаём приложение и доступные правила.")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(12)
-                                .transition(.opacity)
+                    ScrollView {
+                        ZStack(alignment: .top) {
+                        if panelState == 2 {
+                            universalPanel.transition(.opacity)
+                        } else if panelState == 1 {
+                            presets.transition(.opacity)
+                        } else {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("Модификации").font(.headline)
+                                if model.busy { ProgressView().controlSize(.small) }
+                                Text(model.failed ? "Откройте поддерживаемый APK или APKS." : "Распознаём приложение и доступные правила.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            }
-                            .animation(workspaceAnimation, value: panelState)
-                        }
-                        .frame(width: min(310, max(240, (geometry.size.width - 32) * 0.32)))
-                        .accessibilityLabel("Модификации")
-                        .transition(.opacity)
-                        StudioSeparator(vertical: true)
-                            .padding(.vertical, 14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
                             .transition(.opacity)
+                        }
+                        }
+                        .animation(workspaceAnimation, value: panelState)
                     }
+                    .frame(width: min(310, max(240, (geometry.size.width - 32) * 0.32)))
+                    .accessibilityLabel("Модификации")
+                    StudioSeparator(vertical: true)
+                        .padding(.vertical, 14)
                     journal.layoutPriority(1)
                 }
                 .frame(maxHeight: .infinity)
-                .animation(workspaceAnimation, value: focusJournal)
             }
             .modifier(StudioWorkspaceSurface())
             .padding(.horizontal, 16)
-            .padding(.bottom, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 8)
         }
     }
 
@@ -476,46 +462,37 @@ struct ContentView: View {
         .animation(workspaceAnimation, value: summaryState)
     }
 
-    private var contextBar: some View {
+    /// Persistent, compact status bar; all former header actions remain
+    /// reachable on both the welcome screen and the workspace.
+    private var statusControls: some View {
         HStack(spacing: 10) {
-            applicationGlyph(size: 31)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.profile?.title ?? "Исходный APK").font(.subheadline.weight(.semibold))
-                Text("\(model.identity?.versionName ?? "—") · сборка \(model.identity?.versionCode ?? "—") · \(model.selected.count)/\(model.availablePatches.count) категорий")
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-            }
-            Spacer(minLength: 4)
-        }.padding(9)
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                StudioWordmark()
-                Text("Локальная модификация Android · " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev"))
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer()
-            LiveIndicator(active: model.busy)
+            LiveIndicator(active: model.busy || model.checkingTools)
+                .fixedSize()
+            Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev"))
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .accessibilityLabel("Версия VK Patch Studio")
+                .accessibilityValue(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev")
             Button { showAndroid = true } label: {
-                Label("Диагностика Android", systemImage: "iphone.and.arrow.forward").labelStyle(.iconOnly)
-            }.help("Проверка установленного 2ГИС на Android").accessibilityLabel("Диагностика Android").disabled(model.busy || model.checkingTools)
-            if hasInput {
-                Button { focusJournal.toggle() } label: {
-                    Label(focusJournal ? "Показать панель" : "Развернуть журнал",
-                          systemImage: focusJournal ? "sidebar.left" : "arrow.up.left.and.arrow.down.right")
-                        .labelStyle(.iconOnly)
-                }.help(focusJournal ? "Показать выбор APK и патчей" : "Развернуть журнал")
-                    .keyboardShortcut("l", modifiers: [.command, .shift])
+                Image(systemName: "iphone.and.arrow.forward")
+                    .font(.system(size: 13, weight: .medium))
             }
+            .buttonStyle(.borderless)
+            .help("Проверка установленного 2ГИС на Android")
+            .accessibilityLabel("Диагностика Android")
+            .disabled(model.busy || model.checkingTools)
             if #available(macOS 14.0, *) {
-                SettingsLink { Image(systemName: "gearshape").font(.system(size: 16, weight: .medium)) }
+                SettingsLink { Image(systemName: "gearshape").font(.system(size: 15, weight: .medium)) }
+                    .buttonStyle(.borderless)
                     .help("Настройки").accessibilityLabel("Настройки")
             } else {
-                Button { showTools = true } label: { Image(systemName: "gearshape").font(.system(size: 16, weight: .medium)) }
+                Button { showTools = true } label: { Image(systemName: "gearshape").font(.system(size: 15, weight: .medium)) }
+                    .buttonStyle(.borderless)
                     .help("Настройки").accessibilityLabel("Настройки")
             }
         }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     @ViewBuilder private func applicationGlyph(size: CGFloat) -> some View {
@@ -536,7 +513,7 @@ struct ContentView: View {
         Group {
             if isWelcome {
                 VStack(spacing: 12) {
-                    StudioGlyph(symbol: "doc.zipper", size: 60)
+                    StudioWordmark()
                     Text("Выберите или перетащите APK или APKS").font(.title2.weight(.semibold))
                     Text("ВКонтакте, VK Видео, 2ГИС и MAX").font(.callout).foregroundStyle(.secondary)
                     Button("Открыть файл…") { model.choose() }
@@ -867,9 +844,12 @@ struct ContentView: View {
                 if model.busy && done < total { Text("Этап \(done + 1) из \(total)") }
                 Text(model.activity.isEmpty ? model.status : model.activity).lineLimit(1).truncationMode(.middle)
                     .help(model.activity.isEmpty ? model.status : model.activity)
-                Spacer(minLength: 0)
-            }.font(.caption2).foregroundStyle(.secondary).monospacedDigit().frame(height: 14)
-        }.padding(.horizontal, 22).padding(.vertical, 12)
+                Spacer(minLength: 8)
+                statusControls
+            }
+            .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+            .frame(height: 26)
+        }.padding(.horizontal, 22).padding(.top, 10).padding(.bottom, 6)
     }
 
     @ViewBuilder private var elapsedView: some View {
