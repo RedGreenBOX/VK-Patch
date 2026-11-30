@@ -77,6 +77,7 @@ public enum Pipeline {
         let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = args
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = (env["PATH"] ?? "") + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        for key in ["UNZIP", "UNZIPOPT", "ZIP", "ZIPOPT"] { env.removeValue(forKey: key) }
         if let temporaryDirectory { env["TMPDIR"] = temporaryDirectory.path }
         process.environment = env; process.standardOutput = handle; process.standardError = handle; process.standardInput = FileHandle.nullDevice
         var buffer = LiveOutputBuffer()
@@ -184,6 +185,8 @@ public enum Pipeline {
             throw PatchError("Не удалось запустить Java или Apktool. Проверьте совместимость macOS и встроенного JDK.\n\(error.localizedDescription)")
         }
         activity("Проверка Java и Apktool пройдена.")
+        activity("Проверка CRC исходного APK…")
+        _ = try run("/usr/bin/unzip", ["-tq", input.path], -2)
         let decoded = root.appendingPathComponent("decoded")
         let preserveResources = !selected.contains(.manifestPrivacy)
         if preserveResources {

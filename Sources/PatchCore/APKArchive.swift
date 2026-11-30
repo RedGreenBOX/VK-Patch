@@ -76,7 +76,7 @@ struct APKArchive {
             let directory = name.hasSuffix("/")
             let path = directory ? String(name.dropLast()) : name
             let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-            guard !path.isEmpty, !path.contains("\\"), !path.contains(":"), !path.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }),
+            guard !path.isEmpty, !path.contains("\\"), !(parts.first.map { $0.count == 2 && $0.last == ":" } ?? false), !path.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }),
                   parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
                   seen.insert(name).inserted else { throw PatchError("Небезопасный или дублирующийся путь в APK: \(name)") }
             var prefix = ""

@@ -21,3 +21,7 @@ Sources: [Apktool CLI 3.x](https://apktool.org/docs/cli-parameters/), [FAQ](http
 | Long Smali filenames or vendor resource formats | Fail with original diagnostics; not universally recoverable |
 
 CRC and file inventory are integrity checks, not cryptographic authenticity or proof of runtime behavior. Full resource rebuilding may change resource IDs/content; no claim of byte-for-byte equality in that mode. APKs with unusual layouts can be rejected conservatively. Full Android installation and runtime tests remain necessary.
+
+## Actual input inventory cross-check
+
+Both supplied APKs were independently checked with Python zipfile (full CRC test and case-folded path/prefix inventory). VK 62209: 19,907 file entries, 21 root DEX, 430,338,516 expanded bytes; VK Video 57043: 15,081 entries, 13 root DEX, 332,064,342 expanded bytes. No case collisions and no CRC failures. Both contain legitimate META-INF Kotlin module filenames with colons; the preflight now accepts embedded colons in POSIX filenames and still rejects drive-like root prefixes. This was an independent archive check, not a complete Apktool roundtrip or Android test.

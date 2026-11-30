@@ -29,9 +29,9 @@ final class APKArchiveTests: XCTestCase {
         return url
     }
     func testInventoryAndRawPreservation() throws {
-        let original = try archive(["AndroidManifest.xml", "classes.dex", "classes2.dex", "resources.arsc", "res/a.xml", "lib/arm64-v8a/libx.so", "META-INF/X.RSA"])
+        let original = try archive(["AndroidManifest.xml", "classes.dex", "classes2.dex", "resources.arsc", "res/a.xml", "lib/arm64-v8a/libx.so", "META-INF/ru.ok.android:commons-app_release.kotlin_module", "META-INF/X.RSA"])
         defer { try? FileManager.default.removeItem(at: original) }
-        let rebuilt = try archive(["AndroidManifest.xml", "classes.dex", "classes2.dex", "resources.arsc", "lib/arm64-v8a/libx.so"])
+        let rebuilt = try archive(["AndroidManifest.xml", "classes.dex", "classes2.dex", "resources.arsc", "lib/arm64-v8a/libx.so", "META-INF/ru.ok.android:commons-app_release.kotlin_module"])
         defer { try? FileManager.default.removeItem(at: rebuilt) }
         let source = try APKArchive.read(original), target = try APKArchive.read(rebuilt)
         XCTAssertEqual(source.dex.count, 2)
@@ -39,7 +39,7 @@ final class APKArchiveTests: XCTestCase {
         XCTAssertNoThrow(try source.verifyRebuilt(target, preserveResources: false))
     }
     func testRejectsUnsafeOrAmbiguousArchive() throws {
-        for names in [["assets/X", "assets/x"], ["Assets/X", "assets/Y"], ["../evil"], ["assets/a", "assets/a"], ["assets/a", "assets/a/b"], ["assets\\bad"]] {
+        for names in [["assets/X", "assets/x"], ["Assets/X", "assets/Y"], ["../evil"], ["C:/evil"], ["assets/a", "assets/a"], ["assets/a", "assets/a/b"], ["assets\\bad"]] {
             let url = try archive(["AndroidManifest.xml", "classes.dex"] + names)
             defer { try? FileManager.default.removeItem(at: url) }
             XCTAssertThrowsError(try APKArchive.read(url), "\(names)")
