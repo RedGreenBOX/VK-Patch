@@ -26,6 +26,7 @@ public struct UniversalNativeAudit: Codable, Sendable {
         public let xrefScanned: Bool
         public let xrefTruncated: Bool
         public let links: UniversalNativeLinks?
+        public var callGraph: UniversalNativeGraphAudit? = nil
         public let error: String?
     }
     public var expectedARM64 = 0
@@ -41,6 +42,7 @@ public struct UniversalNativeAudit: Codable, Sendable {
             if let error = item.error { result.append(item.path + ": " + error); continue }
             result.append(item.path + ": dynsym \(item.dynamicSymbols), JNI \(item.jniExports), профильные импорты \(item.imports.count), ссылки \(item.xrefScanned ? String(item.xrefCandidates) : "не проверены")" + (item.xrefTruncated ? " (лимит)" : ""))
             result.append(contentsOf:item.links?.lines ?? [])
+            result.append(contentsOf:item.callGraph?.lines ?? [])
             for name in item.jniExamples.prefix(8) { result.append("  JNI: " + name) }
             for feature in item.xrefFeatures ?? [] {
                 result.append("  " + feature.key + ": " + String(feature.references.count) + " кандидатов ADRP/ADD" + (feature.truncated ? " (лимит)" : ""))
@@ -213,9 +215,11 @@ enum UniversalNativeELF {
             scanned = true
         }
         let links = UniversalNativeJNI.inspect(data,loads:loads,relative:parsed.5,exports:parsed.6,scanCode:scanXrefs && data.count <= maxXrefBytes)
+        let roots = parsed.6.union(links.registrations.map(\.functionVA))
+        let graph = UniversalNativeCallGraph.inspect(data,loads:loads,imports:parsed.4,roots:roots,scan:scanXrefs)
         return .init(path:path,dynamicSymbols:parsed.0,importedFunctions:parsed.1,jniExports:parsed.2,
             jniExamples:parsed.3,exportSymbols:parsed.7,exportSymbolsLimited:parsed.2 > parsed.7.count,imports:parsed.4,xrefCandidates:references,xrefFeatures:xrefFeatures,xrefScanned:scanned,
-            xrefTruncated:truncated,links:links,error:nil)
+            xrefTruncated:truncated,links:links,callGraph:graph,error:nil)
     }
 
     static func failure(_ path: String,_ error: Error) -> UniversalNativeAudit.Library {

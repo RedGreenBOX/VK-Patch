@@ -1,3 +1,9 @@
+# 0.78.0
+
+- Add bounded ARM64 symbolic call graph from nonoverlapping STT_FUNC ranges, exact BL targets and canonical GOT stubs linked to imported symbols.
+- Report bounded routes from JNI entry candidates to categorized system imports, unresolved calls and coverage limitations. Diagnostic only; no native dataflow or runtime guarantees.
+- Add synthetic graph and overlapping range regression tests. CI deferred.
+
 # 0.77.0
 
 - Correlate original Smali native declarations with bounded ARM64 JNI export names (short and long mangled forms) and candidate registration tables (name/descriptor only).

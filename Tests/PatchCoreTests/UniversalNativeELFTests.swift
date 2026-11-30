@@ -101,6 +101,40 @@ final class UniversalNativeELFTests: XCTestCase {
         XCTAssertFalse(UniversalNativeJNI.methodSignature("()[V"))
         XCTAssertFalse(UniversalNativeJNI.methodName("x/y"))
     }
+    func testGraphFromJNIToImportedFunction() throws {
+        var data = fixture()
+        func put<T:FixedWidthInteger>(_ x:T,_ at:Int) {
+            var v = x.littleEndian
+            withUnsafeBytes(of:&v) { data.replaceSubrange(at..<(at+$0.count),with:$0) }
+        }
+        // Give the exported JNI function a validated extent.
+        put(UInt64(0x20),0x380)
+        put(UInt32(0x94000008),0x220) // BL 0x1020 -> 0x1040
+        put(UInt32(0xb0000010),0x240) // ADRP x16, page 0x2000
+        put(UInt32(0xf9400000 | (28<<10) | (16<<5) | 17),0x244)
+        put(UInt32(0x91000000 | (224<<10) | (16<<5) | 16),0x248)
+        put(UInt32(0xd61f0220),0x24c) // BR x17; slot 0x20e0
+        let report = try UniversalNativeELF.inspect(data,path:"lib",xrefKeys:[],scanXrefs:true)
+        XCTAssertEqual(report.callGraph?.functionCount,1)
+        XCTAssertEqual(report.callGraph?.stubCount,1)
+        XCTAssertEqual(report.callGraph?.importEdges,1)
+        XCTAssertEqual(report.callGraph?.routeCount,1)
+        XCTAssertEqual(report.callGraph?.routes.first?.importedName,"AAudioStream_read")
+        XCTAssertEqual(report.callGraph?.routes.first?.functions,[0x1010])
+        // Mismatched ADD immediate breaks the GOT stub.
+        put(UInt32(0x91000210),0x248)
+        let bad = try UniversalNativeELF.inspect(data,path:"lib",xrefKeys:[],scanXrefs:true)
+        XCTAssertEqual(bad.callGraph?.routeCount,0)
+        XCTAssertEqual(bad.callGraph?.unresolvedCalls,1)
+    }
+    func testOverlappingRangesExcluded() {
+        let a = UniversalNativeCallGraph.Function(start:0x1000,size:16,offset:0)
+        let b = UniversalNativeCallGraph.Function(start:0x1008,size:16,offset:8)
+        let c = UniversalNativeCallGraph.Function(start:0x1020,size:8,offset:32)
+        let result = UniversalNativeCallGraph.nonoverlapping([a,b,c])
+        XCTAssertEqual(result.functions,[c])
+        XCTAssertEqual(result.excluded,2)
+    }
     func testMalformedSectionsAndSymbolOffsets() throws {
         var data = fixture()
         data[60]=0
