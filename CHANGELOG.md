@@ -1,3 +1,9 @@
+# 0.85.0
+
+- Add bounded compiled complex-color resource parsing: clamp linear/radial gradients, explicit stops, neutral-state color selectors and alpha.
+- Render gradient vector fills/strokes using native CoreGraphics clipping and preserve simple-color API and resource-cycle limits. Unsupported theme effects and tile modes retain fallback behavior.
+- Add parser and rendering fixtures. CI intentionally deferred.
+
 # 0.84.0
 
 - Add bounded binary Android XML VectorDrawable rendering via CoreGraphics; path commands including elliptical arcs, transforms, clipping, fills, strokes and simple color references.

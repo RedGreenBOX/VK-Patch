@@ -109,18 +109,24 @@ enum APKIconLookup {
             }
             return result
         }
-        func color(_ v: Value, visited: Set<UInt32>) -> UInt32? {
+        func paint(_ v: Value, source: Int, visited: Set<UInt32>) -> APKComplexColor.Paint? {
             guard work < 512 else { return nil }; work += 1
             switch v {
-            case .color(let rgba): return rgba
+            case .color(let rgba): return .solid(rgba)
             case .reference(let id):
                 guard visited.count < 12, !visited.contains(id) else { return nil }
                 var next = visited; next.insert(id)
                 for variant in (table[id] ?? []).prefix(16) {
-                    if let found = color(variant.variant.value, visited: next) { return found }
+                    if let found = paint(variant.variant.value,source:variant.source,visited:next) { return found }
                 }
                 return nil
-            case .file: return nil
+            case .file(let path):
+                guard URL(fileURLWithPath:path).pathExtension.lowercased() == "xml",
+                      let bytes = read(path,from:source),
+                      let nodes = try? GISResourceTable.drawableNodes(bytes) else { return nil }
+                return APKComplexColor.parse(nodes,resolve:{ id in
+                    paint(.reference(id),source:source,visited:visited)
+                })
             }
         }
         func render(_ value: Value, source: Int, seen: Set<UInt32>) -> [Data] {
@@ -135,8 +141,8 @@ enum APKIconLookup {
                 guard ext == "xml" else { return [] }
                 #if os(macOS)
                 if let nodes = try? GISResourceTable.drawableNodes(bytes), nodes.first?.name == "vector" {
-                    if let rendered = APKVectorDrawable.render(nodes,resolveColor:{ id in
-                        color(.reference(id),visited:seen)
+                    if let rendered = APKVectorDrawable.render(nodes,resolvePaint:{ id in
+                        paint(.reference(id),source:source,visited:seen)
                     }) { return [rendered] }
                     return []
                 }
@@ -148,7 +154,7 @@ enum APKIconLookup {
                 guard !fg.isEmpty else { return [] }
                 let bg = render(background, source: source, seen: seen)
                 #if os(macOS)
-                if let front = fg.first, let rendered = composite(front: front, back: bg.first, color: color(background, visited: seen)) {
+                if let front = fg.first, let rendered = composite(front: front, back: bg.first, color: paint(background,source:source,visited:seen)?.solid) {
                     return [rendered]
                 }
                 #endif

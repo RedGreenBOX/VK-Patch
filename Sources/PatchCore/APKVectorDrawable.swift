@@ -190,6 +190,10 @@ extension APKVectorDrawable {
     }
 
     static func render(_ nodes: [Node],resolveColor: (UInt32)->UInt32?) -> Data? {
+        render(nodes,resolvePaint:{ id in resolveColor(id).map { .solid($0) } })
+    }
+
+    static func render(_ nodes: [Node],resolvePaint: (UInt32)->APKComplexColor.Paint?) -> Data? {
         guard let root = nodes.first, root.name == "vector", !root.end,
               nodes.count <= 2048, nodes.last?.name == "vector", nodes.last?.end == true else { return nil }
         func number(_ a: [String:Attribute],_ key: String,_ fallback: Double) -> CGFloat? {
@@ -197,14 +201,29 @@ extension APKVectorDrawable {
             guard let n = item.number,n.isFinite,abs(n) <= 1_000_000 else { return nil }
             return CGFloat(n)
         }
-        func color(_ a: Attribute?) -> UInt32? {
-            guard let a else { return 0 }
-            if a.type == 1 || a.type == 7 { return resolveColor(a.value) }
-            return a.color
+        func paint(_ a: Attribute?) -> APKComplexColor.Paint? {
+            guard let a else { return .solid(0) }
+            return APKComplexColor.paint(a,resolve:resolvePaint)
         }
         func cg(_ c: UInt32,alpha: CGFloat) -> CGColor {
             CGColor(red:CGFloat((c>>16)&255)/255,green:CGFloat((c>>8)&255)/255,
                     blue:CGFloat(c&255)/255,alpha:CGFloat((c>>24)&255)/255*alpha)
+        }
+        func drawGradient(_ value: APKComplexColor.Gradient,alpha: CGFloat,ctx: CGContext) -> Bool {
+            let colors = value.stops.map { cg($0.color,alpha:alpha) }
+            let locations = value.stops.map { CGFloat($0.offset) }
+            guard let gradient = CGGradient(colorsSpace:CGColorSpaceCreateDeviceRGB(),
+                                            colors:colors as CFArray,locations:locations) else { return false }
+            let start = CGPoint(x:value.startX,y:value.startY)
+            let options: CGGradientDrawingOptions = [.drawsBeforeStartLocation,.drawsAfterEndLocation]
+            switch value.kind {
+            case .linear:
+                ctx.drawLinearGradient(gradient,start:start,end:CGPoint(x:value.endX,y:value.endY),options:options)
+            case .radial:
+                ctx.drawRadialGradient(gradient,startCenter:start,startRadius:0,
+                                       endCenter:start,endRadius:CGFloat(value.radius),options:options)
+            }
+            return true
         }
         let a = root.attributes
         guard let w = number(a,"viewportWidth",0),let h = number(a,"viewportHeight",0),
@@ -257,22 +276,45 @@ extension APKVectorDrawable {
             guard let trimStart = number(a,"trimPathStart",0),trimStart == 0,
                   let trimEnd = number(a,"trimPathEnd",1),trimEnd == 1,
                   let trimOffset = number(a,"trimPathOffset",0),trimOffset == 0,
-                  let fill = color(a["fillColor"]),let stroke = color(a["strokeColor"]),
+                  let fill = paint(a["fillColor"]),let stroke = paint(a["strokeColor"]),
                   let fa = number(a,"fillAlpha",1),(0...1).contains(fa),
                   let sa = number(a,"strokeAlpha",1),(0...1).contains(sa),
                   let width = number(a,"strokeWidth",0),width >= 0,width <= 10000,
                   let miter = number(a,"strokeMiterLimit",4),miter >= 1,miter <= 1000 else { return nil }
-            if fill>>24 != 0 && fa > 0 {
-                ctx.setFillColor(cg(fill,alpha:fa)); ctx.addPath(shape)
-                ctx.fillPath(using:evenOdd ? .evenOdd : .winding)
+            if fa > 0 {
+                switch fill {
+                case .solid(let c):
+                    if c>>24 != 0 {
+                        ctx.setFillColor(cg(c,alpha:fa)); ctx.addPath(shape)
+                        ctx.fillPath(using:evenOdd ? .evenOdd : .winding)
+                    }
+                case .gradient(let gradient):
+                    ctx.saveGState()
+                    ctx.addPath(shape); ctx.clip(using:evenOdd ? .evenOdd : .winding)
+                    let ok = drawGradient(gradient,alpha:fa,ctx:ctx)
+                    ctx.restoreGState()
+                    guard ok else { return nil }
+                }
             }
-            if stroke>>24 != 0 && width > 0 && sa > 0 {
+            if width > 0 && sa > 0 {
                 let cap: CGLineCap, join: CGLineJoin
                 switch a["strokeLineCap"]?.value ?? 0 { case 0: cap = .butt; case 1: cap = .round; case 2: cap = .square; default: return nil }
                 switch a["strokeLineJoin"]?.value ?? 0 { case 0: join = .miter; case 1: join = .round; case 2: join = .bevel; default: return nil }
-                ctx.setStrokeColor(cg(stroke,alpha:sa)); ctx.setLineWidth(width)
-                ctx.setLineCap(cap); ctx.setLineJoin(join); ctx.setMiterLimit(miter)
-                ctx.addPath(shape); ctx.strokePath()
+                switch stroke {
+                case .solid(let c):
+                    if c>>24 != 0 {
+                        ctx.setStrokeColor(cg(c,alpha:sa)); ctx.setLineWidth(width)
+                        ctx.setLineCap(cap); ctx.setLineJoin(join); ctx.setMiterLimit(miter)
+                        ctx.addPath(shape); ctx.strokePath()
+                    }
+                case .gradient(let gradient):
+                    ctx.saveGState()
+                    ctx.setLineWidth(width); ctx.setLineCap(cap); ctx.setLineJoin(join); ctx.setMiterLimit(miter)
+                    ctx.addPath(shape); ctx.replacePathWithStrokedPath(); ctx.clip()
+                    let ok = drawGradient(gradient,alpha:sa,ctx:ctx)
+                    ctx.restoreGState()
+                    guard ok else { return nil }
+                }
             }
         }
         guard stack.isEmpty,paths > 0 else { return nil }
