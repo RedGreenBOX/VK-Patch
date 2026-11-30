@@ -1,3 +1,8 @@
+# 0.40.0
+- Add independent exact-build ARM64 branded-banner/search-banner refusal and Zvuk configuration flag patches.
+- Pin all 15 nonempty native combinations to independently computed original-byte SHA-256/CRC results.
+- Add native variant coverage tests; all options remain opt-in.
+
 # 0.39.0
 - Add opt-in exact ARM64 2GIS native ad-story refusal and Salute feature-flag changes.
 - Pin original and all three output SHA-256/CRC values; validate all instruction words before writing and verify final signed APK library hash.

@@ -10,7 +10,7 @@ final class GISNativePlanTests: XCTestCase {
         XCTAssertEqual(salute.edits.count, 2)
         XCTAssertEqual(both.edits.count, 3)
         XCTAssertThrowsError(try GISNativePlan([]))
-        XCTAssertThrowsError(try GISNativePlan(GISNativeOptions(rawValue: 4)))
+        XCTAssertThrowsError(try GISNativePlan(GISNativeOptions(rawValue: 16)))
         let arm32 = "lib/armeabi-v7a/libv4android.so"
         let ordinary = APKArchive.Entry(size: 1, crc: 1, method: 8)
         let originalEntry = APKArchive.Entry(size: GISNativePlan.length, crc: GISNativePlan.originalCRC, method: 8)
@@ -22,6 +22,22 @@ final class GISNativePlanTests: XCTestCase {
         XCTAssertThrowsError(try original.verifyRebuilt(result, preserveResources: true, removedARM32: [arm32], nativePlan: ads))
         XCTAssertThrowsError(try original.verifyRebuilt(result, preserveResources: true, nativePlan: both))
         XCTAssertThrowsError(try both.validateOriginal(result))
+    }
+
+    func testAllNativeCombinations() throws {
+        var hashes = Set<String>(), crcs = Set<UInt32>()
+        for mask in UInt8(1)...UInt8(15) {
+            let plan = try GISNativePlan(GISNativeOptions(rawValue: mask))
+            let expected = (mask & 1 != 0 ? 1 : 0) + (mask & 2 != 0 ? 2 : 0) +
+                (mask & 4 != 0 ? 2 : 0) + (mask & 8 != 0 ? 3 : 0)
+            XCTAssertEqual(plan.edits.count, expected)
+            XCTAssertEqual(Set(plan.edits.map(\.offset)).count, expected)
+            XCTAssertTrue(plan.edits.allSatisfy { $0.offset % 4 == 0 && $0.offset + 4 <= GISNativePlan.length })
+            XCTAssertEqual(plan.sha.count, 64)
+            XCTAssertTrue(hashes.insert(plan.sha).inserted)
+            XCTAssertTrue(crcs.insert(plan.crc).inserted)
+        }
+        XCTAssertEqual(try GISNativePlan(GISNativeOptions(rawValue: 15)).sha, "a459c183624e2380897674267516a53be47e079bd5a8eae7640079488dea8e9f")
     }
 
     func testAllWordsCheckedBeforeWrite() throws {
