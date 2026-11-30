@@ -146,7 +146,7 @@ struct NativeJournalView: NSViewRepresentable {
 
         func update(_ parent: NativeJournalView) {
             guard let text, let storage = text.textStorage, let scroll else { return }
-            let key = parent.renderKey + "|" + String(parent.fontSize) + "|" + String(parent.timestamps)
+            let key = parent.renderKey + "|" + String(describing: parent.fontSize) + "|" + String(parent.timestamps)
             let append = JournalViewportPolicy.canAppend(previousCount: count, first: first, last: last,
                                                            to: parent.lines, sameStyle: style == key)
             let changed = !append || parent.lines.count != count
