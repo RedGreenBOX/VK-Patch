@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips, installedApps, deviceData, maxTrackerStartup, maxTracer, maxOneLog, maxTrackerConfig, maxDailyAnalytics, maxTrackerLocation, maxTracerStorage, maxOneLogScheduling, maxProfilerUpload
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips, installedApps, deviceData, maxTrackerStartup, maxTracer, maxOneLog, maxTrackerConfig, maxDailyAnalytics, maxTrackerLocation, maxTracerStorage, maxOneLogScheduling, maxProfilerUpload, yandexMetrica, yandexMetricaOptOut, yandexPushAnalytics, yandexAliceWakeup, yandexAliceSilentPush, yandexAppsFlyerEvents
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -47,6 +47,12 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .maxTracerStorage: return "MAX: диагностика памяти и диска Tracer"
     case .maxOneLogScheduling: return "MAX: фоновая отправка OneLog"
     case .maxProfilerUpload: return "MAX: отправка профилей Tracer"
+    case .yandexMetrica: return "Яндекс: события AppMetrica"
+    case .yandexMetricaOptOut: return "Яндекс: передача данных, рекламные ID и геолокация AppMetrica"
+    case .yandexPushAnalytics: return "Яндекс: аналитика push-уведомлений"
+    case .yandexAliceWakeup: return "Яндекс: голосовая активация Алисы"
+    case .yandexAliceSilentPush: return "Яндекс: тихие push напоминаний Алисы"
+    case .yandexAppsFlyerEvents: return "Яндекс: события и сеансы AppsFlyer"
     case .gisAppsFlyer: return "2ГИС: AppsFlyer"
     case .gisMyTracker: return "2ГИС: MyTracker"
     case .gisClickstream: return "2ГИС: Clickstream"
@@ -108,6 +114,12 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .maxTracerStorage: return "Убирает две точные записи запуска диагностики heap dump и использования диска Tracer; сохраняет общий Tracer, журнал, Firebase и OneLog."
     case .maxOneLogScheduling: return "Экспериментально: исключает одну постановку задания UploadService OneLog. Не отменяет уже запущенные задачи и не очищает очередь. Рекомендуется вместе с отключением новых событий OneLog."
     case .maxProfilerUpload: return "Экспериментально: пропускает подготовку и отправку профиля в одном SampleUploadWorker. Используется существующая ветка без результата; сбор профилей и локальные файлы могут сохраняться."
+    case .yandexMetrica: return "Блокирует 12 проверенных внутренних диспетчеров событий, ошибок и профилей AppMetrica. Не отключает весь SDK или его идентификаторы."
+    case .yandexMetricaOptOut: return "Выключает три внутренних настройки AppMetrica при вызове и задаёт приватные начальные значения в четырёх конструкторах AppMetricaConfig и ReporterConfig. Другие пути сбора требуют проверки."
+    case .yandexPushAnalytics: return "Отключает 11 входов аналитики AppMetrica Push и VK Push; регистрация, доставка, Passport и обработка уведомлений сохраняются. Возможны изменения подтверждений доставки."
+    case .yandexAliceWakeup: return "Экспериментально: блокирует два Java-входа включения и запуска JNI spotter. Не гарантирует отключение нативной активации и не удаляет весь ассистент."
+    case .yandexAliceSilentPush: return "Экспериментально: отключает обработчик silent push синхронизации напоминаний Алисы. Обновление конфигурации браузера, Passport и доставка обычных push сохраняются."
+    case .yandexAppsFlyerEvents: return "Экспериментально: отключает отчёты сеансов и вход событий без callback. Не изменяет сетевые возможности, атрибуцию с callback или проверки авторизации."
     case .gisAppsFlyer: return "Использует штатную ветку отключения атрибуции, блокирует получение UID и явную отправку событий."
     case .gisMyTracker: return "Не запускает провайдер статистики, блокирует отправку событий и установку пользовательских свойств."
     case .gisClickstream: return "Отключает постановку обычных и технических событий в очередь Clickstream. Не меняет транспорт карт."
@@ -586,8 +598,12 @@ public enum Engine {
             if element.attribute(forName: "split") != nil || (try? doc.nodes(forXPath: "//uses-split").isEmpty) == false || (try? doc.nodes(forXPath: "//application").compactMap { ($0 as? XMLElement)?.attribute(forLocalName: "isSplitRequired", uri: android)?.stringValue }.contains("true")) == true { throw PatchError("Нужен самостоятельный universal APK, а не split APK.") }
             package = name; manifest = doc; actualIdentity = identity; rawManifest = nil
         }
-        guard let profile = ApplicationProfile(rawValue: package) else { throw PatchError("Поддерживаются ВКонтакте, VK Видео, 2ГИС и MAX.") }
+        guard let profile = ApplicationProfile(rawValue: package) else { throw PatchError("Поддерживаются ВКонтакте, VK Видео, 2ГИС, MAX и Яндекс Браузер.") }
         if let identity, identity.package != package || (identity.isSplit && !allowSplitBase) { throw PatchError("Пакет APK изменился между распознаванием и декомпиляцией.") }
+        if profile == .yandexBrowser && !analysisOnly {
+            let build = actualIdentity?.versionCode ?? manifest?.rootElement()?.attribute(forLocalName: "versionCode", uri: android)?.stringValue
+            guard build == YandexBrowser1928364978Profile.versionCode, strict else { throw PatchError("Профиль Яндекс Браузера проверен только для сборки 1928364978 в строгом режиме. Для других сборок доступен анализ.") }
+        }
         let selected = autoSelect ? Set(profile.patches) : requested
         guard selected.isSubset(of: Set(profile.patches)) else { throw PatchError("Выбранные модификации не относятся к \(profile.title).") }
         let scanManifest = FeatureManifest.canChangeManifest(Array(selected))

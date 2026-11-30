@@ -27,6 +27,8 @@ enum PrivacyProfile {
         case maxDailyPermissionEvent
         case maxOneLogEnqueue
         case maxProfilerUpload
+        case yandexOptOut(Int, String)
+        case yandexConfigDefaults(Bool)
     }
     struct Rule {
         let patch: Patch
@@ -96,6 +98,7 @@ enum PrivacyProfile {
         r.append(contentsOf: VKVideoNetworkProfile.rules)
         r.append(contentsOf: GIS282010641Profile.rules)
         r.append(contentsOf: MAX6936Profile.rules)
+        r.append(contentsOf: YandexBrowser1928364978Profile.rules)
         return r
     }()
     // Duplicate declarations must fail preflight, not crash the Swift process.
@@ -192,6 +195,12 @@ enum PrivacyProfile {
         case .sequenceQueue, .sequenceSender:
             guard !isStatic, let instructions = SequenceTelemetryProfile.replacement(rule: rule, code: instructions) else { return nil }
             replacement = Array(instructions.prefix(1)) + parsed.metadata + Array(instructions.dropFirst())
+        case let .yandexConfigDefaults(copy):
+            guard !isStatic, let code = YandexBrowser1928364978Profile.configDefaultsBody(owner: cls, copy: copy, registers: parsed.registers, code: parsed.code) else { return nil }
+            replacement = [parsed.registers] + parsed.metadata + code
+        case let .yandexOptOut(locals, target):
+            guard isStatic, let code = YandexBrowser1928364978Profile.optOutBody(registers: parsed.registers, code: parsed.code, locals: locals, target: target) else { return nil }
+            replacement = [parsed.registers] + parsed.metadata + code
         case .noReport:
             guard signature.hasSuffix(")V"), !signature.hasPrefix("<"), isStatic == (cls == metrica), !instructions.isEmpty else { return nil }
             replacement = ["    .locals 0"] + parsed.metadata + ["    return-void"]

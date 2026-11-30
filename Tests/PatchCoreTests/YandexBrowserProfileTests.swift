@@ -1,0 +1,110 @@
+import XCTest
+@testable import PatchCore
+
+final class YandexBrowserProfileTests: XCTestCase {
+    func testIsolationAndCatalog() throws {
+        let profile = ApplicationProfile.yandexBrowser
+        XCTAssertEqual(profile.rawValue, "com.yandex.browser")
+        XCTAssertEqual(Set(profile.patches), [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .yandexAliceSilentPush, .yandexAppsFlyerEvents, .manifestPrivacy])
+        XCTAssertFalse(profile.recommended.contains(.yandexAliceWakeup))
+        for other in ApplicationProfile.allCases where other != profile {
+            XCTAssertFalse(other.patches.contains(.yandexMetrica))
+            XCTAssertFalse(other.patches.contains(.yandexAliceWakeup))
+        }
+        XCTAssertFalse(profile.recommended.contains(.yandexAliceSilentPush))
+        XCTAssertFalse(profile.recommended.contains(.yandexAppsFlyerEvents))
+        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 35)
+        try RuleCatalog.validate()
+    }
+
+    func testSpotterGuardAndUnselectedBehavior() throws {
+        let source = """
+        .class public Lcom/yandex/io/JniSpotterCapability;
+        .super Ljava/lang/Object;
+        .method public enable()V
+            .locals 0
+            invoke-direct {p0}, Lcom/yandex/io/JniSpotterCapability;->nativeEnable()V
+            return-void
+        .end method
+        .method public disable()V
+            .locals 0
+            invoke-direct {p0}, Lcom/yandex/io/JniSpotterCapability;->nativeDisable()V
+            return-void
+        .end method
+        """
+        let (output, hits) = Engine.transformSmali(source, selected: [.yandexAliceWakeup], file: "fixture", structuralOnly: true)
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertFalse(output.contains("->nativeEnable()V"))
+        XCTAssertTrue(output.contains("->nativeDisable()V"))
+        let changed = source.replacingOccurrences(of: "nativeEnable()", with: "nativeOther()")
+        XCTAssertEqual(Engine.transformSmali(changed, selected: [.yandexAliceWakeup], file: "fixture", structuralOnly: true).0, changed)
+        XCTAssertEqual(Engine.transformSmali(source, selected: [.yandexMetrica], file: "fixture", structuralOnly: true).0, source)
+    }
+
+    func testSilentPushObserverRequiresSchedulingMarker() throws {
+        let source = """
+        .class public Ljb1;
+        .super Ljava/lang/Object;
+        .method public a(Ljava/lang/String;Ljava/lang/String;)V
+            .locals 1
+            invoke-static {p2}, Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
+            move-result-object v0
+            invoke-virtual {v0, p1}, Landroid/net/Uri;->getQueryParameter(Ljava/lang/String;)Ljava/lang/String;
+            move-result-object p2
+            invoke-static {v0, p2}, Lf9f0;->s(Landroid/content/Context;Ljava/lang/String;)V
+            return-void
+        .end method
+        """
+        let (output, hits) = Engine.transformSmali(source, selected: [.yandexAliceSilentPush], file: "fixture", structuralOnly: true)
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertFalse(output.contains("Lf9f0;->s("))
+        let different = source.replacingOccurrences(of: "Lf9f0;->s(", with: "Lf9f0;->other(")
+        XCTAssertEqual(Engine.transformSmali(different, selected: [.yandexAliceSilentPush], file: "fixture", structuralOnly: true).0, different)
+        XCTAssertEqual(Engine.transformSmali(source, selected: [.yandexPushAnalytics], file: "fixture", structuralOnly: true).0, source)
+    }
+
+    func testReporterCopyDefaultsKeepOtherFields() throws {
+        let cls = YandexBrowser1928364978Profile.reporterConfigOwner
+        let fields = [
+            "apiKey:Ljava/lang/String;", "sessionTimeout:Ljava/lang/Integer;",
+            "logs:Ljava/lang/Boolean;", "dataSendingEnabled:Ljava/lang/Boolean;",
+            "maxReportsInDatabaseCount:Ljava/lang/Integer;", "userProfileID:Ljava/lang/String;",
+            "dispatchPeriodSeconds:Ljava/lang/Integer;", "maxReportsCount:Ljava/lang/Integer;",
+            "appEnvironment:Ljava/util/Map;", "errorEnvironment:Ljava/util/Map;",
+            "additionalConfig:Ljava/util/Map;"
+        ]
+        var body = ["invoke-direct {p0}, Ljava/lang/Object;-><init>()V"]
+        for field in fields {
+            let register = field.hasPrefix("additionalConfig:") ? "p1" : "v0"
+            body += ["iget-object " + register + ", p1, " + cls + "->" + field,
+                     "iput-object " + register + ", p0, " + cls + "->" + field]
+        }
+        body.append("return-void")
+        let patched = try XCTUnwrap(YandexBrowser1928364978Profile.configDefaultsBody(owner: cls, copy: true, registers: ".locals 1", code: body))
+        var expected = body
+        expected.insert("    sget-object v0, Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;", at: 8)
+        XCTAssertEqual(patched, expected)
+        XCTAssertNil(YandexBrowser1928364978Profile.configDefaultsBody(owner: cls, copy: true, registers: ".locals 1", code: patched))
+        var wrong = body
+        wrong[7] = "iget-object v0, p1, " + cls + "->logs:Ljava/lang/Boolean;"
+        XCTAssertNil(YandexBrowser1928364978Profile.configDefaultsBody(owner: cls, copy: true, registers: ".locals 1", code: wrong))
+        XCTAssertNil(YandexBrowser1928364978Profile.configDefaultsBody(owner: cls, copy: false, registers: ".locals 1", code: body))
+    }
+
+    func testMetricaOptOutPreservesDispatch() throws {
+        let target = "invoke-interface {p0, p1}, Lio/appmetrica/analytics/impl/Bd;->setDataSendingEnabled(Z)V"
+        let body = [
+            "iget-object p0, p0, Lio/appmetrica/analytics/impl/W0;->a:Lio/appmetrica/analytics/impl/F0;",
+            "invoke-virtual {p0}, Ljava/lang/Object;->getClass()Ljava/lang/Class;",
+            "invoke-static {}, Lio/appmetrica/analytics/impl/F0;->c()Lio/appmetrica/analytics/impl/Bd;",
+            "move-result-object p0",
+            target, "return-void"
+        ]
+        let patched = try XCTUnwrap(YandexBrowser1928364978Profile.optOutBody(registers: ".locals 0", code: body, locals: 0, target: target))
+        var expected = body
+        expected.insert("    const/4 p1, 0x0", at: 4)
+        XCTAssertEqual(patched, expected)
+        XCTAssertNil(YandexBrowser1928364978Profile.optOutBody(registers: ".locals 1", code: body, locals: 0, target: target))
+        XCTAssertNil(YandexBrowser1928364978Profile.optOutBody(registers: ".locals 0", code: patched, locals: 0, target: target))
+    }
+}
