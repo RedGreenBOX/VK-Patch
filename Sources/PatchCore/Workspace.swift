@@ -62,10 +62,17 @@ final class Workspace {
         lockFD = fd
     }
 
+    func processingRoot(caseSensitive: Bool, requiredBytes: UInt64) throws -> URL {
+        guard caseSensitive else { return root }
+        if try CaseSensitiveWorkspace.probe(root) { return root }
+        return try CaseSensitiveWorkspace.mount(in: root, requiredBytes: requiredBytes)
+    }
+
     @discardableResult func cleanup() -> Bool {
         guard !closed else { return true }
         closed = true
         defer { _ = close(lockFD) }
+        guard CaseSensitiveWorkspace.detachIfNeeded(in: root) else { return false }
         do { try FileManager.default.removeItem(at: root); return true }
         catch { return false }
     }
@@ -83,6 +90,7 @@ final class Workspace {
                       now.timeIntervalSince(date) >= max(1, olderThan),
                       let fd = acquire(url.appendingPathComponent(".lock")) else { continue }
                 defer { _ = close(fd) }
+                guard CaseSensitiveWorkspace.detachIfNeeded(in: url) else { result.failed += 1; continue }
                 do { try fm.removeItem(at: url); result.removed += 1 }
                 catch { result.failed += 1 }
             }

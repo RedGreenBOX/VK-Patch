@@ -1,3 +1,32 @@
+# 0.52.0
+
+- Add opt-in guarded isolation of four ZvukSdkWrapper UI/deeplink methods; preserve signatures, register declarations and supported metadata, JNI declarations and unrelated methods.
+- Require complete unique method set and idempotent transformation before writing. Add synthetic regression tests and result counters.
+- SDK classes/resources and initialization callbacks remain intact. No Android runtime validation.
+
+# 0.51.1
+
+- Fix valid case-distinct APK paths on default case-insensitive macOS filesystems. Probe the actual workspace, automatically mount a private case-sensitive APFS sparse image if necessary, and run all extraction/rebuild stages there.
+- Preserve case-sensitive archive verification, real duplicate/path protections, and lock-protected detach-before-cleanup. Add regression tests for both resource names, loss of a resource, and the workspace lifecycle.
+
+# 0.51.0
+
+- Inventory SDK class-name literals in native libraries, resources and assets (ASCII/UTF-16LE), JNI symbol candidates and resource-name tokens.
+- Include native/resource roots in conservative reachability and suppress review queue on incomplete binary scans.
+- Add bounded scanning tests and JSON/UI diagnostics. No class or resource deletion.
+
+# 0.50.0
+
+- Extend DEX SDK diagnostics to member IDs and external method/field signatures, including array and prototype parameter types.
+- Build a bounded conservative Smali reference graph, count external invoke/field source sites, calculate transitive reachability from manifest and external classes, and report a manual-review queue only for a complete scan.
+- Add graph regression tests and JSON/UI reporting. No class/resource deletion or runtime claims.
+
+# 0.49.0
+
+- Add bounded DEX inventory of named Zvuk classes and direct external inheritance/interface links, plus manifest component inventory.
+- Opt-in cleanup tied to the native Zvuk option: remove only the exact AndroidX Startup initializer metadata and numeric Smali .line directives in the SDK namespace. Keep all classes, services, resources and executable instructions.
+- Add regression tests and report counters. No claim of full SDK removal or Android validation.
+
 # 0.48.0
 
 - Add opt-in dynamic 2GIS ARM64 plan execution after full analysis of all 22 sites and validated ELF sections; re-scan against the approved source digest, never import JSON plans.

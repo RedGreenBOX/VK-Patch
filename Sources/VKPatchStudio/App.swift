@@ -35,6 +35,8 @@ import PatchCore
     @Published var gisSaluteFlag = false
     @Published var gisBrandedBanners = false
     @Published var gisZvukFlags = false
+    @Published var gisMusicCleanup = false
+    @Published var gisMusicIsolation = false
     @Published var gisCommercialMarkers = false
     @Published var gisNavigationAds = false
     var profile: ApplicationProfile? { identity?.profile }
@@ -135,7 +137,7 @@ import PatchCore
     }
     func load(_ url: URL) {
         guard !busy, !checkingTools else { return }
-        gisDynamicNative = false; gisDynamicSHA = nil
+        gisDynamicNative = false; gisDynamicSHA = nil; gisMusicCleanup = false; gisMusicIsolation = false
         gisARM64Only = false; gisAdStories = false; gisSaluteFlag = false; gisBrandedBanners = false; gisZvukFlags = false; gisCommercialMarkers = false; gisNavigationAds = false
         presentationTask?.cancel()
         input = url; identity = nil; selected = []; report = nil; output = nil
@@ -212,6 +214,8 @@ import PatchCore
             if gisNavigationAds { requestedNative.insert(.navigationAds) }
         }
         let nativeOptions = requestedNative
+        let musicCleanup = arm64Only && nativeOptions.contains(.zvukFlags) && gisMusicCleanup
+        let musicIsolation = arm64Only && nativeOptions.contains(.zvukFlags) && gisMusicIsolation
         let dynamicNativeSHA = arm64Only && gisDynamicNative ? gisDynamicSHA : nil
         if arm64Only && gisDynamicNative && (dynamicNativeSHA == nil || nativeOptions.isEmpty) {
             failed = true; status = "2ГИС: нужен полный анализ и хотя бы одна нативная категория."
@@ -229,7 +233,7 @@ import PatchCore
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     defer { continuation.finish() }
-                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA) { event in
+                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation) { event in
                         continuation.yield(event)
                     }
                 }.value
@@ -436,7 +440,17 @@ struct ContentView: View {
                     Toggle("Отключить коммерческие метки, окраску и рекламу по краям карты", isOn: $model.gisCommercialMarkers).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                     Toggle("Отключить брендированную рекламу в навигации", isOn: $model.gisNavigationAds).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                     Toggle("Отключить интеграцию и промо «Звук» (без удаления SDK)", isOn: $model.gisZvukFlags).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
-                    Text("Шесть экспериментальных опций применяются при сборке. SDK не удаляется.")
+                    if model.gisZvukFlags {
+                        Toggle("Изолировать музыкальный интерфейс и ссылки", isOn: $model.gisMusicIsolation)
+                            .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                        Text("Экспериментально: четыре метода «Звук»; объявления JNI и инициализация сохраняются. Android не проверен.")
+                            .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
+                        Toggle("Отключить автозапуск и очистить отладочные строки SDK", isOn: $model.gisMusicCleanup)
+                            .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                        Text("Экспериментально: классы, сервис и ресурсы остаются. Возможны сбои при прямом запуске плеера.")
+                            .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text("Шесть экспериментальных опций применяются при сборке. SDK не удаляется полностью.")
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -649,6 +663,14 @@ struct ContentView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                if let isolation = report.gisMusicIsolation {
+                    Text("Изоляция «Звук»: \(isolation.changedMethods + isolation.alreadyIsolated)/\(isolation.methods.count) методов")
+                        .font(.caption).foregroundStyle(Color.secondary)
+                }
+                if let cleanup = report.gisMusicCleanup {
+                    Text("Звук: \(cleanup.filesChanged)/\(cleanup.sdkFiles) файлов · удалено \(cleanup.debugLinesRemoved) директив .line · автозапуск \(cleanup.initializerRemoved ? "удалён" : "отсутствовал")")
+                        .font(.caption).foregroundStyle(Color.secondary)
+                }
                 if let verification = report.gisNativeVerification {
                     Text("ARM64: \(verification.instructionCount) инструкций · \(verification.dynamic ? "динамический" : "фиксированный") план · SHA-256 проверен")
                         .font(.caption).foregroundStyle(Color.secondary)
@@ -657,6 +679,75 @@ struct ContentView: View {
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
+                        if let music = report.gisMusicInventory {
+                            DisclosureGroup("SDK «Звук»: \(music.sdkClasses) классов · \(music.externalEdges) внешних связей") {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    ForEach(music.dex) { dex in
+                                        DisclosureGroup("\(dex.name): \(dex.sdkClasses)/\(dex.classCount)") {
+                                            Text("Классы интеграции: \(dex.integrationClasses) · внешние связи: \(dex.externalEdges)")
+                                                .font(.caption2)
+                                            if let refs = dex.memberReferences {
+                                                Text("SDK: \(refs.sdkMethodIDs) method_id · \(refs.sdkFieldIDs) field_id")
+                                                    .font(.caption2)
+                                                Text("Внешние сигнатуры: \(refs.externalMethodSignatures) методов · \(refs.externalFieldSignatures) полей")
+                                                    .font(.caption2)
+                                            }
+                                            ForEach(Array(dex.examples.enumerated()), id: \.offset) { _, edge in
+                                                Text(edge).font(.caption2).textSelection(.enabled)
+                                            }
+                                        }.font(.caption)
+                                    }
+                                    ForEach(Array(music.manifestComponents.enumerated()), id: \.offset) { _, component in
+                                        Text(component).font(.caption2).textSelection(.enabled)
+                                    }
+                                    if let error = music.error { Text(error).font(.caption2).foregroundStyle(Color.orange) }
+                                    Text("Неполный граф: JNI, рефлексия, вызовы и ресурсы могут содержать другие зависимости.")
+                                        .font(.caption2).foregroundStyle(Color.secondary)
+                                }
+                            }.font(.subheadline)
+                        }
+                        if let binary = report.gisMusicBinaryAudit {
+                            DisclosureGroup("SDK: JNI, нативные строки и ресурсы") {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ForEach(Array(binary.lines.enumerated()), id: \.offset) { _, line in
+                                        Text(line).font(.caption2).textSelection(.enabled)
+                                    }
+                                    ForEach(binary.nativeEvidence + binary.resourceEvidence) { file in
+                                        DisclosureGroup(file.path) {
+                                            ForEach(file.sdkClasses + file.integrationClasses + file.jniSymbols, id: \.self) { name in
+                                                Text(name).font(.caption2).textSelection(.enabled)
+                                            }
+                                        }.font(.caption2)
+                                    }
+                                    DisclosureGroup("Имена ресурсов zvuk_: \(binary.resourceNames.count)") {
+                                        ForEach(binary.resourceNames, id: \.self) { name in
+                                            Text(name).font(.caption2).textSelection(.enabled)
+                                        }
+                                    }
+                                }
+                            }.font(.subheadline)
+                        }
+                        if let graph = report.gisMusicGraph {
+                            DisclosureGroup("Граф SDK: \(graph.scannedClasses)/\(graph.expectedClasses) классов") {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ForEach(Array(graph.lines.enumerated()), id: \.offset) { _, line in
+                                        Text(line).font(.caption2).textSelection(.enabled)
+                                    }
+                                    DisclosureGroup("Примеры внешних зависимостей") {
+                                        ForEach(Array(graph.examples.enumerated()), id: \.offset) { _, edge in
+                                            Text(edge).font(.caption2).textSelection(.enabled)
+                                        }
+                                    }
+                                    if !graph.candidateExamples.isEmpty {
+                                        DisclosureGroup("Кандидаты только для ручной проверки") {
+                                            ForEach(graph.candidateExamples, id: \.self) { name in
+                                                Text(name).font(.caption2).textSelection(.enabled)
+                                            }
+                                        }
+                                    }
+                                }
+                            }.font(.subheadline)
+                        }
                         if let audit = report.gisNativeAudit {
                             DisclosureGroup {
                                 VStack(alignment: .leading, spacing: 5) {

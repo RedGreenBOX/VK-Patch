@@ -1,0 +1,338 @@
+import Foundation
+
+public struct GISMusicInventory: Codable, Sendable {
+    public struct Dex: Codable, Sendable, Identifiable {
+        public var id: String { name }
+        public let name: String
+        public let classCount: Int
+        public let sdkClasses: Int
+        public let integrationClasses: Int
+        public let externalEdges: Int
+        public let externalOwners: Int
+        public let examples: [String]
+        public let memberReferences: MemberReferences?
+    }
+    public struct MemberReferences: Codable, Sendable {
+        public let sdkTypeIDs: Int
+        public let sdkMethodIDs: Int
+        public let sdkFieldIDs: Int
+        public let externalMethodSignatures: Int
+        public let externalFieldSignatures: Int
+    }
+    public let dex: [Dex]
+    public let initializerPresent: Bool?
+    public let manifestComponents: [String]
+    public let error: String?
+    public var sdkClasses: Int { dex.reduce(0) { $0 + $1.sdkClasses } }
+    public var integrationClasses: Int { dex.reduce(0) { $0 + $1.integrationClasses } }
+    public var externalEdges: Int { dex.reduce(0) { $0 + $1.externalEdges } }
+    public var lines: [String] {
+        var result = ["Звук · классы SDK: \(sdkClasses) · классы интеграции: \(integrationClasses) · внешние связи наследования/интерфейсов: \(externalEdges)"]
+        result += dex.map { "  \($0.name): \($0.sdkClasses)/\($0.classCount) классов SDK, \($0.externalEdges) внешних связей" }
+        for file in dex {
+            if let refs = file.memberReferences {
+                result.append("  \(file.name): SDK method_id \(refs.sdkMethodIDs), field_id \(refs.sdkFieldIDs); внешние сигнатуры методов \(refs.externalMethodSignatures), полей \(refs.externalFieldSignatures)")
+            }
+        }
+        result += manifestComponents.map { "  Манифест: " + $0 }
+        if let error { result.append("Инвентаризация неполная: " + error) }
+        result.append("Не полный граф зависимостей: вызовы, JNI, рефлексия и ресурсы могут содержать дополнительные связи. Удаление классов не разрешено.")
+        return result
+    }
+}
+
+public struct GISMusicCleanupResult: Codable, Sendable {
+    public let initializerRemoved: Bool
+    public let manifestBytesRemoved: Int
+    public let sdkFiles: Int
+    public let filesChanged: Int
+    public let debugLinesRemoved: Int
+}
+
+enum GISMusicManifest {
+    static let initializer = "com.zvuk.playersdk.initializers.ZvukPlayerSDKInitializer"
+    static let provider = "androidx.startup.InitializationProvider"
+    static let service = "com.zvuk.playersdk.player.service.ZvukSDKPlayerService"
+    static let receiver = "com.zvuk.player.receivers.MediaButtonReceiver"
+    private static let invalid = PatchError("2ГИС: не подтверждена структура автозапуска SDK «Звук».")
+
+    struct Inspection {
+        let identity: APKIdentity
+        let components: [String]
+        let providerCount: Int
+        let initializerRange: Range<Int>?
+    }
+
+    static func inspect(_ data: Data) throws -> Inspection {
+        var stack: [APKInspector.ManifestNode] = []
+        var components: [String] = []
+        var providers = 0
+        var target: Range<Int>?
+        let identity = try APKInspector.parse(data) { node in
+            guard node.depth <= stack.count else { throw invalid }
+            if node.depth < stack.count { stack.removeLast(stack.count - node.depth) }
+            let name = node.androidStrings["name"]
+            let parents = stack.map(\.name)
+            if parents == ["manifest", "application"], node.name == "provider", name == provider { providers += 1 }
+            if let name, [initializer, service, receiver].contains(name) {
+                components.append(node.name + ": " + name)
+            }
+            if name == initializer {
+                guard target == nil, node.name == "meta-data",
+                      parents == ["manifest", "application", "provider"],
+                      stack.last?.androidStrings["name"] == provider,
+                      node.attributeCount == 2, node.androidStrings["value"] == "androidx.startup",
+                      node.namespaceIndex == 0xffffffff,
+                      node.size == 76 else { throw invalid }
+                let end = node.offset + node.size
+                guard end <= data.count - 24 else { throw invalid }
+                func u32(_ i: Int) -> UInt32 {
+                    data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
+                        UInt32(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt32.self))
+                    }
+                }
+                // A leaf must have the immediately adjacent, matching end tag.
+                guard u32(end) == 0x00100103, u32(end+4) == 24,
+                      u32(end+16) == UInt32(node.namespaceIndex),
+                      u32(end+20) == UInt32(node.nameIndex) else { throw invalid }
+                target = node.offset..<(end+24)
+            }
+            stack.append(node)
+        }
+        guard identity.profile == .gis else { throw invalid }
+        return Inspection(identity: identity, components: components,
+                          providerCount: providers, initializerRange: target)
+    }
+
+    static func removeInitializer(_ data: Data) throws -> Data? {
+        let original = try inspect(data)
+        guard original.providerCount == 1 else { throw invalid }
+        guard let range = original.initializerRange else { return nil }
+        var result = data
+        result.removeSubrange(range)
+        var size = UInt32(result.count).littleEndian
+        withUnsafeBytes(of: &size) { result.replaceSubrange(4..<8, with: $0) }
+        let checked = try inspect(result)
+        guard checked.identity == original.identity, checked.providerCount == 1,
+              checked.initializerRange == nil,
+              checked.components == original.components.filter({ $0 != "meta-data: " + initializer }) else { throw invalid }
+        return result
+    }
+}
+
+enum GISMusicDEX {
+    static let maxDexBytes = 64 * 1024 * 1024
+    private static let invalid = PatchError("2ГИС: некорректная или неподдерживаемая структура DEX для инвентаризации SDK.")
+    static let sdkPrefix = "Lcom/zvuk/"
+    static let integrationPrefix = "Lru/dublgis/zvuk/"
+
+    // Class definitions, inheritance/interface links and member ID tables.
+    // IDs are not runtime calls, and may refer to other DEX files.
+    static func inspect(_ data: Data, name: String) throws -> GISMusicInventory.Dex {
+        guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
+        return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
+            func u32(_ i: Int) -> Int { Int(UInt32(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt32.self))) }
+            func u16(_ i: Int) -> Int { Int(UInt16(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt16.self))) }
+            guard Array(b[0..<4]) == [0x64,0x65,0x78,0x0a],
+                  ["035","037","038","039","040"].contains(String(decoding: b[4..<7], as: UTF8.self)),
+                  b[7] == 0, u32(32) == data.count, u32(36) == 112, u32(40) == 0x12345678 else { throw invalid }
+            func table(_ header: Int, stride: Int, max: Int) throws -> (Int, Int) {
+                let count = u32(header), offset = u32(header+4)
+                guard count <= max, offset <= data.count,
+                      count <= (data.count-offset)/stride,
+                      count == 0 || (offset >= 112 && offset % 4 == 0) else { throw invalid }
+                return (count,offset)
+            }
+            let (stringCount,stringOffset) = try table(56, stride: 4, max: 1_000_000)
+            let (typeCount,typeOffset) = try table(64, stride: 4, max: 65_536)
+            let (classCount,classOffset) = try table(96, stride: 32, max: 65_536)
+            let (protoCount,protoOffset) = try table(72, stride: 12, max: 65_536)
+            let (fieldCount,fieldOffset) = try table(80, stride: 8, max: 65_536)
+            let (methodCount,methodOffset) = try table(88, stride: 8, max: 65_536)
+            var types: [String] = []
+            types.reserveCapacity(typeCount)
+            for i in 0..<typeCount {
+                let index = u32(typeOffset+i*4)
+                guard index < stringCount else { throw invalid }
+                var pos = u32(stringOffset+index*4)
+                guard pos >= 112, pos < data.count else { throw invalid }
+                // Skip the length ULEB128; only descriptor text is needed.
+                var done = false
+                for _ in 0..<5 {
+                    guard pos < data.count else { throw invalid }
+                    let value = b[pos]; pos += 1
+                    if value & 128 == 0 { done = true; break }
+                }
+                guard done else { throw invalid }
+                let start = pos, limit = min(data.count, start+4096)
+                while pos < limit && b[pos] != 0 { pos += 1 }
+                guard pos < limit else { throw invalid }
+                types.append(String(decoding: b[start..<pos], as: UTF8.self))
+            }
+            func isSDKType(_ index: Int) -> Bool {
+                types[index].drop(while: { $0 == "[" }).hasPrefix(sdkPrefix)
+            }
+            var sdkPrototypes: [Bool] = []
+            var cachedParameters: [Int: Bool] = [:]
+            var parameterBudget = 2_000_000
+            for i in 0..<protoCount {
+                let p = protoOffset+i*12
+                let shorty = u32(p), ret = u32(p+4), params = u32(p+8)
+                guard shorty < stringCount, ret < typeCount else { throw invalid }
+                var usesSDK = false
+                if params != 0 {
+                    if let cached = cachedParameters[params] { usesSDK = cached }
+                    else {
+                        guard params >= 112, params % 4 == 0, params <= data.count-4 else { throw invalid }
+                        let count = u32(params)
+                        guard count <= 65_536, count <= (data.count-params-4)/2,
+                              count <= parameterBudget else { throw invalid }
+                        parameterBudget -= count
+                        for j in 0..<count {
+                            let t = u16(params+4+j*2)
+                            guard t < typeCount else { throw invalid }
+                            if isSDKType(t) { usesSDK = true }
+                        }
+                        cachedParameters[params] = usesSDK
+                    }
+                }
+                sdkPrototypes.append(usesSDK || isSDKType(ret))
+            }
+            var sdkMethods = 0, sdkFields = 0, externalMethods = 0, externalFields = 0
+            for i in 0..<methodCount {
+                let p = methodOffset+i*8, owner = u16(p), proto = u16(p+2)
+                guard owner < typeCount, proto < protoCount, u32(p+4) < stringCount else { throw invalid }
+                if isSDKType(owner) { sdkMethods += 1 }
+                else if sdkPrototypes[proto] { externalMethods += 1 }
+            }
+            for i in 0..<fieldCount {
+                let p = fieldOffset+i*8, owner = u16(p), type = u16(p+2)
+                guard owner < typeCount, type < typeCount, u32(p+4) < stringCount else { throw invalid }
+                if isSDKType(owner) { sdkFields += 1 }
+                else if isSDKType(type) { externalFields += 1 }
+            }
+            let members = GISMusicInventory.MemberReferences(sdkTypeIDs: types.indices.filter(isSDKType).count,
+                sdkMethodIDs: sdkMethods, sdkFieldIDs: sdkFields, externalMethodSignatures: externalMethods,
+                externalFieldSignatures: externalFields)
+            var sdk = 0, integration = 0, edges = 0, owners = 0
+            var seen = Set<Int>(), examples: [String] = []
+            for i in 0..<classCount {
+                let p = classOffset+i*32
+                let index = u32(p), superclass = u32(p+8), interfaces = u32(p+12)
+                guard index < types.count, seen.insert(index).inserted else { throw invalid }
+                let owner = types[index]
+                guard owner.hasPrefix("L"), owner.hasSuffix(";") else { throw invalid }
+                let isSDK = owner.hasPrefix(sdkPrefix)
+                if isSDK { sdk += 1 }
+                if owner.hasPrefix(integrationPrefix) { integration += 1 }
+                var links = Set<Int>()
+                if superclass != 0xffffffff {
+                    guard superclass < types.count else { throw invalid }
+                    links.insert(superclass)
+                }
+                if interfaces != 0 {
+                    guard interfaces >= 112, interfaces % 4 == 0, interfaces <= data.count-4 else { throw invalid }
+                    let count = u32(interfaces)
+                    guard count <= 65_536, count <= (data.count-interfaces-4)/2 else { throw invalid }
+                    for j in 0..<count {
+                        let t = u16(interfaces+4+j*2)
+                        guard t < types.count else { throw invalid }
+                        links.insert(t)
+                    }
+                }
+                if !isSDK {
+                    let external = links.sorted().filter { types[$0].hasPrefix(sdkPrefix) }
+                    if !external.isEmpty { owners += 1 }
+                    edges += external.count
+                    for t in external where examples.count < 64 {
+                        examples.append(owner + " → " + types[t])
+                    }
+                }
+            }
+            return .init(name: name, classCount: classCount, sdkClasses: sdk,
+                         integrationClasses: integration, externalEdges: edges, externalOwners: owners, examples: examples, memberReferences: members)
+        }
+    }
+
+    static func inventory(apk: URL, archive: APKArchive) -> GISMusicInventory {
+        var dex: [GISMusicInventory.Dex] = []
+        var manifest: GISMusicManifest.Inspection?
+        do {
+            manifest = try GISMusicManifest.inspect(APKInspector.readManifest(apk))
+            let names = archive.dex.sorted()
+            guard !names.isEmpty, names.count <= 32,
+                  names.reduce(UInt64(0), { $0 + (archive.entries[$1]?.size ?? 0) }) <= 256 * 1024 * 1024 else { throw invalid }
+            for name in names {
+                guard let entry = archive.entries[name], entry.size <= UInt64(maxDexBytes) else { throw invalid }
+                let data = try APKInspector.readEntry(apk, name: name, maxBytes: maxDexBytes)
+                guard UInt64(data.count) == entry.size else { throw invalid }
+                dex.append(try inspect(data, name: name))
+            }
+            return .init(dex: dex, initializerPresent: manifest?.initializerRange != nil,
+                         manifestComponents: manifest?.components ?? [], error: nil)
+        } catch {
+            return .init(dex: dex, initializerPresent: manifest.map { $0.initializerRange != nil },
+                         manifestComponents: manifest?.components ?? [], error: error.localizedDescription)
+        }
+    }
+}
+
+enum GISMusicCleanup {
+    private static let invalid = PatchError("2ГИС: не удалось безопасно очистить отладочные данные SDK.")
+    // Only numeric .line directives, not method bodies, annotations, .param
+    // names or local-variable metadata. Preserve all other bytes and line ends.
+    private static let linePattern = try! NSRegularExpression(pattern: #"(?m)^[ \t]*\.line[ \t]+[0-9]+[ \t]*(?:#[^\r\n]*)?\r?(?:\n|$)"#)
+
+    static func stripLines(_ source: String) -> (String, Int) {
+        let range = NSRange(source.startIndex..<source.endIndex, in: source)
+        let count = linePattern.numberOfMatches(in: source, range: range)
+        return (count == 0 ? source : linePattern.stringByReplacingMatches(in: source, range: range, withTemplate: ""), count)
+    }
+
+    static func apply(root: URL) throws -> GISMusicCleanupResult {
+        let fm = FileManager.default
+        let manifestURL = root.appendingPathComponent("AndroidManifest.xml")
+        let original = try Data(contentsOf: manifestURL)
+        let updated = try GISMusicManifest.removeInitializer(original)
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        let dirs = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: keys)
+        var files = 0, changed = 0, lines = 0
+        let rootPath = root.resolvingSymlinksInPath().path
+        for dir in dirs {
+            let name = dir.lastPathComponent
+            guard name == "smali" || (name.hasPrefix("smali_classes") && Int(name.dropFirst("smali_classes".count)).map { $0 >= 2 && String($0) == String(name.dropFirst("smali_classes".count)) } == true) else { continue }
+            let sdk = dir.appendingPathComponent("com/zvuk")
+            guard fm.fileExists(atPath: sdk.path) else { continue }
+            guard sdk.resolvingSymlinksInPath().path == rootPath + "/" + name + "/com/zvuk" else { throw invalid }
+            var scanError = false
+            guard let enumerator = fm.enumerator(at: sdk, includingPropertiesForKeys: keys,
+                options: [], errorHandler: { _, _ in scanError = true; return false }) else { throw invalid }
+            for case let file as URL in enumerator {
+                let info = try file.resourceValues(forKeys: Set(keys))
+                guard info.isSymbolicLink != true else { throw invalid }
+                if info.isDirectory == true { continue }
+                guard info.isRegularFile == true, file.pathExtension == "smali",
+                      let size = info.fileSize, size > 0, size <= 8 * 1024 * 1024,
+                      file.resolvingSymlinksInPath().path.hasPrefix(rootPath + "/" + name + "/com/zvuk/") else { throw invalid }
+                files += 1
+                guard files <= 100_000 else { throw invalid }
+                let source = try String(contentsOf: file, encoding: .utf8)
+                let path = file.resolvingSymlinksInPath().path
+                let expected = "L" + String(path.dropFirst((rootPath + "/" + name + "/").count).dropLast(".smali".count)) + ";"
+                let declarations = source.split(separator: "\n").filter { $0.split(whereSeparator: \.isWhitespace).first == ".class" }
+                guard declarations.count == 1, declarations[0].split(whereSeparator: \.isWhitespace).last == Substring(expected) else { throw invalid }
+                let (new, count) = stripLines(source)
+                if count > 0 {
+                    try new.write(to: file, atomically: true, encoding: .utf8)
+                    changed += 1; lines += count
+                }
+            }
+            guard !scanError else { throw invalid }
+        }
+        guard files > 0 else { throw invalid }
+        if let updated { try updated.write(to: manifestURL, options: .atomic) }
+        return .init(initializerRemoved: updated != nil,
+                     manifestBytesRemoved: original.count - (updated?.count ?? original.count),
+                     sdkFiles: files, filesChanged: changed, debugLinesRemoved: lines)
+    }
+}

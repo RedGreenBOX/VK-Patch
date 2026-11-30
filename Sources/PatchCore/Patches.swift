@@ -138,6 +138,11 @@ public struct Report: Codable, Sendable {
     public internal(set) var gisNativeOptions: GISNativeOptions? = nil
     public internal(set) var gisNativeAudit: GISNativeAudit? = nil
     public internal(set) var gisNativeVerification: GISNativeVerification? = nil
+    public internal(set) var gisMusicInventory: GISMusicInventory? = nil
+    public internal(set) var gisMusicGraph: GISMusicGraph? = nil
+    public internal(set) var gisMusicBinaryAudit: GISMusicBinaryAudit? = nil
+    public internal(set) var gisMusicCleanup: GISMusicCleanupResult? = nil
+    public internal(set) var gisMusicIsolation: GISMusicIsolationResult? = nil
     public internal(set) var arm64Only: Bool? = nil
     public var canApply: Bool {
         guard !selected.isEmpty, !hits.isEmpty else { return false }
@@ -198,6 +203,9 @@ public struct Report: Codable, Sendable {
             lines.append("Патчи не записаны.")
         }
         if let gisNativeAudit { lines += gisNativeAudit.lines }
+        if let gisMusicInventory { lines += gisMusicInventory.lines }
+        if let gisMusicBinaryAudit { lines += gisMusicBinaryAudit.lines }
+        if let gisMusicGraph { lines += gisMusicGraph.lines }
         return lines
     }
 }
