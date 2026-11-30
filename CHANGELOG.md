@@ -1,3 +1,9 @@
+# 0.32.0
+- Compact 940×620 pt workspace, scrollable configuration sidebar and automatic journal focus during processing.
+- Keep progress fixed, bound status height and prioritize journal space; add live counters and elapsed time.
+- Add journal search, stage/problem filters, adjustable text size, full copy/export and manual follow control.
+- Preserve existing APK processing and safety checks.
+
 # 0.31.1
 - Add explicit AAPT2 launch check, actionable security guidance and retry in settings.
 - Share a persistent content-addressed signed compiler between probe and full builds; verify every use and preserve quarantine.
