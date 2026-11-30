@@ -23,6 +23,7 @@ public struct UniversalAdReport: Codable, Sendable {
     public let privacy: UniversalPrivacyAudit?
     public let modifications: [UniversalModificationCount]?
     public var removedTelemetrySetup: Int? = nil
+    public var telemetryMethods: UniversalTelemetryMethodAudit? = nil
     public var startup: UniversalStartupAudit? = nil
     public var sdkDependencies: UniversalSDKDependencyAudit? = nil
     public var manifestChanged: Bool { (startup?.changed ?? 0) > 0 }
@@ -32,7 +33,7 @@ public struct UniversalAdReport: Codable, Sendable {
          "Проверено классов: \(scannedFiles)/\(expectedFiles). Точных вызовов: \(patchableCalls). Для проверки: \(reviewCalls).",
          "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles). Удалено инструкций подготовки телеметрии: \(removedTelemetrySetup ?? 0).",
          "До 300 примеров. Изменяются только выбранные точные вызовы. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. SDK и ресурсы не удаляются.",
-         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (privacy?.lines ?? [])
+         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (telemetryMethods?.lines ?? []) + (privacy?.lines ?? [])
     }
 }
 
@@ -339,6 +340,11 @@ enum UniversalAds {
         guard scanned == total else { throw invalid }
         progress(scanned, total)
         let summaries = forwarding.resolve()
+        let methodPlans = changes.map { UniversalTelemetryMethods.candidates(before:$0.before,after:$0.after) }
+        let methodCandidates = methodPlans.flatMap { $0 }
+        var methodIndex = UniversalTelemetryMethods.Index(methodCandidates)
+        var methodAudit = UniversalTelemetryMethodAudit()
+        methodAudit.candidates = methodCandidates.count
         var flowScanned = 0
         var cfgAudit = UniversalControlFlowAudit()
         var storageAudit = UniversalStorageAudit()
@@ -349,6 +355,7 @@ enum UniversalAds {
                 guard info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == item.size,
                       Engine.scanPath(item.url.resolvingSymlinksInPath().path) == rootPath + "/" + item.relative else { throw invalid }
                 let source = try String(contentsOf:item.url,encoding:.utf8)
+                if !methodCandidates.isEmpty { methodIndex.scan(source) }
                 if !summaries.isEmpty {
                     UniversalForwarding.scan(source,file:item.relative,summaries:summaries,privacy:&privacy)
                     flowScanned += 1
@@ -370,6 +377,35 @@ enum UniversalAds {
         }
         let dependencyAudit = dependencies.finish(expected:total,manifest:startupPlan.updated ?? manifest,
             package:identity.package,archive:archive,projected:apply,binary:binaryDependencies)
+        // The SDK class graph was built before member cleanup; it remains a
+        // conservative overapproximation. Original Smali references protect
+        // methods even when a caller was itself rewritten.
+        if !methodCandidates.isEmpty {
+            methodAudit.blocked = methodIndex.blocked || methodIndex.scanned != total ||
+                !UniversalTelemetryMethods.eligibleArchive(archive) || !apply
+            let manifestText = String(decoding:manifest,as:UTF8.self)
+            let manifestWide = String(decoding:stride(from:0,to:manifest.count-1,by:2).map {
+                UInt16(manifest[$0]) | UInt16(manifest[$0+1])<<8
+            },as:UTF16.self)
+            for i in changes.indices {
+                let eligible = methodPlans[i].filter { item in
+                    let referenced = !methodIndex.unique(item.name) ||
+                        manifestText.contains(item.name) || manifestWide.contains(item.name)
+                    if referenced { methodAudit.referenced += 1 }
+                    return !referenced && !methodAudit.blocked
+                }
+                if !eligible.isEmpty {
+                    let updated = UniversalTelemetryMethods.remove(changes[i].after,candidates:eligible)
+                    if updated != changes[i].after {
+                        changes[i].after = updated
+                        methodAudit.removed += eligible.count
+                        for item in eligible where methodAudit.examples.count < 128 {
+                            methodAudit.examples.append(changes[i].url.lastPathComponent+" → "+item.signature)
+                        }
+                    }
+                }
+            }
+        }
         available[.sdkStartupCollection] = startupPlan.audit.available
         if apply {
             guard !categories.isEmpty, categories.allSatisfy({ (available[$0] ?? 0) > 0 }) else {
@@ -392,6 +428,6 @@ enum UniversalAds {
                          let count = available[category] ?? 0
                          return .init(category:category,available:count,selected:apply && categories.contains(category),
                                       changed:apply && categories.contains(category) ? count : 0)
-                     },removedTelemetrySetup:removedTelemetrySetup,startup:startupPlan.audit,sdkDependencies:dependencyAudit)
+                     },removedTelemetrySetup:removedTelemetrySetup,telemetryMethods:methodAudit,startup:startupPlan.audit,sdkDependencies:dependencyAudit)
     }
 }

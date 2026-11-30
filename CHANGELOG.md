@@ -1,3 +1,8 @@
+# 0.98.0
+
+- Review and conditionally remove private static telemetry methods that became inert after selected exact SDK event suppression, only with a complete restricted dependency inventory.
+- Protect original references, dynamic APIs, JNI, resources and other unmodeled dependencies; report candidates and removals separately. CI deferred.
+
 # 0.97.0
 
 - Extend SDK graph with bounded ASCII/UTF-16LE and JNI class-name roots from native libraries, resources and other APK files; protect transitive dependencies.
