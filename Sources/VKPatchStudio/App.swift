@@ -37,6 +37,7 @@ import PatchCore
     @Published var gisZvukFlags = false
     @Published var gisMusicCleanup = false
     @Published var gisMusicIsolation = false
+    @Published var gisMusicBlockStartup = false
     @Published var gisCommercialMarkers = false
     @Published var gisNavigationAds = false
     var profile: ApplicationProfile? { identity?.profile }
@@ -140,7 +141,7 @@ import PatchCore
     }
     func load(_ url: URL) {
         guard !busy, !checkingTools else { return }
-        gisDynamicNative = false; gisDynamicSHA = nil; gisMusicCleanup = false; gisMusicIsolation = false
+        gisDynamicNative = false; gisDynamicSHA = nil; gisMusicCleanup = false; gisMusicIsolation = false; gisMusicBlockStartup = false
         gisARM64Only = false; gisAdStories = false; gisSaluteFlag = false; gisBrandedBanners = false; gisZvukFlags = false; gisCommercialMarkers = false; gisNavigationAds = false
         presentationTask?.cancel()
         input = url; identity = nil; selected = []; report = nil; output = nil
@@ -229,6 +230,7 @@ import PatchCore
         let nativeOptions = requestedNative
         let musicCleanup = arm64Only && nativeOptions.contains(.zvukFlags) && gisMusicCleanup
         let musicIsolation = arm64Only && nativeOptions.contains(.zvukFlags) && gisMusicIsolation
+        let musicBlockStartup = musicIsolation && musicCleanup && identity?.knownBuild == true && !gisDynamicNative && gisMusicBlockStartup
         let dynamicNativeSHA = arm64Only && gisDynamicNative ? gisDynamicSHA : nil
         if arm64Only && gisDynamicNative && (dynamicNativeSHA == nil || nativeOptions.isEmpty) {
             failed = true; status = "2ГИС: нужен полный анализ и хотя бы одна нативная категория."
@@ -246,7 +248,7 @@ import PatchCore
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     defer { continuation.finish() }
-                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation) { event in
+                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup) { event in
                         continuation.yield(event)
                     }
                 }.value
@@ -488,6 +490,12 @@ struct ContentView: View {
                             .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                         Text("Экспериментально: классы, сервис и ресурсы остаются. Возможны сбои при прямом запуске плеера.")
                             .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
+                        if model.gisMusicIsolation && model.gisMusicCleanup && model.identity?.knownBuild == true && !model.gisDynamicNative {
+                            Toggle("Не запускать SDK и плеер", isOn: $model.gisMusicBlockStartup)
+                                .toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
+                            Text("Экспериментально: только исследованная сборка. JNI не получает ложное уведомление об успехе. Возможен сбой или ожидание инициализации.")
+                                .font(.caption2).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     Text("Шесть экспериментальных опций применяются при сборке. SDK не удаляется полностью.")
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

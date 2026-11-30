@@ -469,6 +469,20 @@ public enum Engine {
         walk(root)
         return (hits.isEmpty ? source : doc.xmlString, hits)
     }
+    /// Darwin Foundation may return /var while directory enumeration returns
+    /// /private/var (likewise /tmp and /etc). Normalize only these OS aliases,
+    /// not arbitrary symlinks inside the decoded tree.
+    static func scanPath(_ path: String) -> String {
+        #if os(macOS)
+        for directory in ["/var", "/tmp", "/etc"] {
+            if path == directory || path.hasPrefix(directory + "/") {
+                return "/private" + path
+            }
+        }
+        #endif
+        return path
+    }
+
     public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, compatibleOnly: Bool = false, scanWorkers: Int? = nil, preserveResources: Bool = false, allowSplitBase: Bool = false, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
         progress?(0, 0, "Проверка каталога правил и манифеста…")
         try RuleCatalog.validate()
@@ -546,7 +560,8 @@ public enum Engine {
         var lastUpdate = scanStart
         let scanPlan = ScanPlan(selected: selected, structuralOnly: false, tabbarAccessor: tabbarAccessor)
         let strictPlan = ScanPlan(selected: selected, structuralOnly: true, tabbarAccessor: tabbarAccessor)
-        let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        let normalizedRoot = scanPath(root.path)
+        let prefix = normalizedRoot.hasSuffix("/") ? normalizedRoot : normalizedRoot + "/"
         let publicClasses = availableClasses
         struct ScanResult: Sendable {
             var scanned = 0
@@ -562,14 +577,14 @@ public enum Engine {
                 for url in files {
                     let ext = url.pathExtension
                     guard ext == "smali" || (!preserveResources && ext == "xml") else { continue }
-                    let lexicalPath = url.path
+                    let lexicalPath = scanPath(url.path)
                     guard lexicalPath.hasPrefix(prefix) else { result.skipped += 1; continue }
                     let path = String(lexicalPath.dropFirst(prefix.count)), parts = path.split(separator: "/")
                     let smali = ext == "smali" && (parts.first?.hasPrefix("smali") ?? false)
                     let layout = ext == "xml" && parts.count >= 3 && parts[0] == "res" && parts[1].hasPrefix("layout")
                     guard smali || layout else { continue }
                     let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
-                    guard canonical.path == lexicalPath else { result.skipped += 1; continue }
+                    guard scanPath(canonical.path) == lexicalPath else { result.skipped += 1; continue }
                     guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
                           values.isRegularFile == true, values.isSymbolicLink != true,
                           let source = try? String(contentsOf: url, encoding: .utf8) else { result.skipped += 1; continue }
@@ -638,7 +653,11 @@ public enum Engine {
                             throw PatchError("Не удалось безопасно разделить изменения файла.")
                         }
                         let source = try String(contentsOf: item.url, encoding: .utf8)
-                        let path = String(item.url.standardizedFileURL.resolvingSymlinksInPath().path.dropFirst(prefix.count))
+                        let resolved = scanPath(item.url.standardizedFileURL.resolvingSymlinksInPath().path)
+                        guard resolved.hasPrefix(prefix), resolved == scanPath(item.url.path) else {
+                            throw PatchError("Изменился путь файла при повторной проверке.")
+                        }
+                        let path = String(resolved.dropFirst(prefix.count))
                         let (replacement, found) = transformSmali(source, selected: approved, file: path,
                             availableClasses: availableClasses, structuralOnly: true, plan: partialPlan)
                         guard found == allowedHits else {

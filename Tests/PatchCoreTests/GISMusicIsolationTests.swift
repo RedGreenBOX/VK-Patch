@@ -77,6 +77,45 @@ final class GISMusicIsolationTests: XCTestCase {
         XCTAssertEqual(repeated.alreadyIsolated, 4)
     }
 
+    func testStartupIsolationIsOptInAndPreservesCallback() throws {
+        let old = """
+        .method public initSdk(Ljava/lang/String;)V
+            .locals 0
+            return-void
+        .end method
+        """
+        let start = """
+        .method public initSdk(Ljava/lang/String;)V
+            .registers 4
+            new-instance v0, Lmpe;
+            const/4 v1, 0x0
+            invoke-direct {v0, p0, p1, v1}, Lmpe;-><init>(\(owner)Ljava/lang/String;I)V
+            invoke-direct {p0, v0}, \(owner)->runOnUiThread(Ljava/lang/Runnable;)V
+            return-void
+        .end method
+
+        .method public initPlayer()V
+            .registers 3
+            new-instance v0, Llpe;
+            const/16 v1, 0x8
+            invoke-direct {v0, p0, v1}, Llpe;-><init>(\(owner)I)V
+            invoke-direct {p0, v0}, \(owner)->runOnUiThread(Ljava/lang/Runnable;)V
+            return-void
+        .end method
+        """
+        let source = fixture().replacingOccurrences(of: old, with: start)
+        let (uiOnly, _) = try GISMusicIsolation.transform(source)
+        XCTAssertTrue(uiOnly.contains(start))
+        let (blocked, result) = try GISMusicIsolation.transform(source, blockStartup: true)
+        XCTAssertEqual(result.changedMethods, 6)
+        XCTAssertFalse(blocked.contains("->runOnUiThread("))
+        XCTAssertTrue(blocked.contains(".method public native initialized(J)V\n.end method"))
+        XCTAssertTrue(blocked.contains(".method public initSdk(Ljava/lang/String;)V\n    .registers 4\n    return-void"))
+        XCTAssertEqual(try GISMusicIsolation.transform(blocked, blockStartup: true).1.alreadyIsolated, 6)
+        XCTAssertThrowsError(try GISMusicIsolation.transform(fixture(), blockStartup: true))
+        XCTAssertThrowsError(try GISMusicIsolation.transform(source.replacingOccurrences(of: "const/16 v1, 0x8", with: "const/16 v1, 0x9"), blockStartup: true))
+    }
+
     func testRejectsChangedMissingOrDuplicateMethods() {
         let source = fixture()
         XCTAssertThrowsError(try GISMusicIsolation.transform(source.replacingOccurrences(of: "Lpr3;->c(", with: "Lunknown;->c(")))

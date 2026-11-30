@@ -105,9 +105,9 @@ public enum Pipeline {
         }
         return text
     }
-    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         if input.pathExtension.lowercased() == "apks" {
-            guard !arm64Only, nativeOptions.isEmpty, dynamicNativeSHA == nil, !musicCleanup, !musicIsolation else {
+            guard !arm64Only, nativeOptions.isEmpty, dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup else {
                 throw PatchError("Оптимизация ARM64 и нативные патчи доступны для самостоятельного APK.")
             }
             return try runPackageSet(input: input, output: output, selected: requested, tools: tools,
@@ -115,13 +115,13 @@ public enum Pipeline {
         }
         return try runAPK(input: input, output: output, selected: requested, tools: tools,
             autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers,
-            arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, progress: progress)
+            arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, progress: progress)
     }
 
     private static func runAPK(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools,
                                autoSelect: Bool, compatibleOnly: Bool, scanWorkers: Int?, arm64Only: Bool = false,
                                nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil,
-                               musicCleanup: Bool = false, musicIsolation: Bool = false, allowSplitBase: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+                               musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, allowSplitBase: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         let inventory = try APKArchive.read(input, requireCaseInsensitivePaths: false)
@@ -132,6 +132,12 @@ public enum Pipeline {
         progress(Event(step: 0, total: total, message: "Структура APK: \(inventory.entries.count) файлов · \(inventory.dex.count) DEX · \(inventory.expandedSize / 1_048_576) МиБ распакованных данных.", kind: .activity))
         guard !identity.isSplit || allowSplitBase else { throw PatchError("Для split APK откройте набор APKS.") }
         guard let profile = ApplicationProfile(rawValue: identity.package) else { throw PatchError("Неподдерживаемое приложение: \(identity.package).") }
+        if musicBlockStartup {
+            guard musicIsolation, musicCleanup, identity.knownBuild, dynamicNativeSHA == nil,
+                  GISNativePlan.matchesOriginal(inventory) else {
+                throw PatchError("2ГИС: блокировка запуска SDK требует исходной проверенной сборки, изоляции интерфейса и отключения автозапуска.")
+            }
+        }
         if musicCleanup || musicIsolation {
             guard !analysis, profile == .gis, arm64Only, nativeOptions.contains(.zvukFlags) else {
                 throw PatchError("2ГИС: очистка SDK требует выбранного нативного патча «Звук» и ARM64-only.")
@@ -315,7 +321,7 @@ public enum Pipeline {
         if musicIsolation {
             guard nativePlan?.options.contains(.zvukFlags) == true else { throw PatchError("2ГИС: нативный патч «Звук» не применён.") }
             activity("2ГИС: изоляция музыкального интерфейса и deeplink…")
-            let isolated = try GISMusicIsolation.apply(root: decoded)
+            let isolated = try GISMusicIsolation.apply(root: decoded, blockStartup: musicBlockStartup)
             report.gisMusicIsolation = isolated
             activity("2ГИС: изолировано \(isolated.changedMethods + isolated.alreadyIsolated)/\(isolated.methods.count) методов «Звук».")
         }

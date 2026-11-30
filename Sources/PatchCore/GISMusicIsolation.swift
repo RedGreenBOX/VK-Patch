@@ -12,7 +12,31 @@ enum GISMusicIsolation {
     private static let ui = "Lru/dublgis/zvuk/ZvukUiManager;"
     private static let show = "showUiPage(" + page + ")V"
     static let signatures = ["showUi()V", "showMaxiPlayer()V", show, "handleDeeplink(Ljava/lang/String;)V"]
-    private static let invalid = PatchError("2ГИС: не подтверждены все четыре метода изоляции «Звук». APK не создан.")
+    static let startupSignatures = ["initSdk(Ljava/lang/String;)V", "initPlayer()V"]
+    private static let invalid = PatchError("2ГИС: не подтверждён полный набор методов изоляции «Звук». APK не создан.")
+
+    /// The two audited launchers only construct and enqueue their Runnable.
+    /// No success callback is synthesized: the SDK remains uninitialized.
+    private static func matchesStartup(_ signature: String, _ code: [String]) -> Bool {
+        let run = "invoke-direct {p0, v0}, " + owner + "->runOnUiThread(Ljava/lang/Runnable;)V"
+        switch signature {
+        case "initSdk(Ljava/lang/String;)V":
+            return code == [
+                "new-instance v0, Lmpe;",
+                "const/4 v1, 0x0",
+                "invoke-direct {v0, p0, p1, v1}, Lmpe;-><init>(" + owner + "Ljava/lang/String;I)V",
+                run, "return-void"
+            ]
+        case "initPlayer()V":
+            return code == [
+                "new-instance v0, Llpe;",
+                "const/16 v1, 0x8",
+                "invoke-direct {v0, p0, v1}, Llpe;-><init>(" + owner + "I)V",
+                run, "return-void"
+            ]
+        default: return false
+        }
+    }
 
     private static func calls(_ code: [String]) -> [String]? {
         var result: [String] = []
@@ -67,9 +91,11 @@ enum GISMusicIsolation {
 
     // Prepare the entire replacement in memory, then write once. Preserve
     // declaration, register count, method/parameter annotations, and every
-    // unrelated method. Never modify constructors, native declarations,
-    // initialization, release or callback methods.
-    static func transform(_ source: String) throws -> (String, GISMusicIsolationResult) {
+    // unrelated method. Startup isolation is separate and opt-in. Never
+    // modify constructors, native declarations, state getters, release or
+    // callback methods, or send a false success notification to JNI.
+    static func transform(_ source: String, blockStartup: Bool = false) throws -> (String, GISMusicIsolationResult) {
+        let selected = signatures + (blockStartup ? startupSignatures : [])
         let lines = source.components(separatedBy: "\n")
         func trim(_ line: String) -> String { line.trimmingCharacters(in: .whitespacesAndNewlines) }
         let declarations = lines.filter { trim($0).hasPrefix(".class ") }
@@ -85,7 +111,7 @@ enum GISMusicIsolation {
                   !lines[(index+1)..<end].contains(where: { trim($0).hasPrefix(".method ") }) else { throw invalid }
             let words = header.split(whereSeparator: \.isWhitespace).map(String.init)
             guard let signature = words.last else { throw invalid }
-            if !signatures.contains(signature) {
+            if !selected.contains(signature) {
                 result.append(contentsOf: lines[index...end])
                 index = end + 1
                 continue
@@ -95,7 +121,7 @@ enum GISMusicIsolation {
             guard seen.insert(signature).inserted, modifiers == [access],
                   let parsed = PrivacyProfile.parse(Array(lines[(index+1)..<end])) else { throw invalid }
             let registers = trim(parsed.registers).split(whereSeparator: \.isWhitespace)
-            let parameterCount = signature == show || signature.hasPrefix("handleDeeplink(") ? 2 : 1
+            let parameterCount = signature == show || signature.hasPrefix("handleDeeplink(") || signature.hasPrefix("initSdk(") ? 2 : 1
             guard registers.count == 2, let count = Int(registers[1]), count >= 0, count <= 255,
                   registers[0] == ".locals" || (registers[0] == ".registers" && count >= parameterCount) else { throw invalid }
             let code = VK62209Profile.instructions(parsed.code)
@@ -103,7 +129,7 @@ enum GISMusicIsolation {
                 result.append(contentsOf: lines[index...end])
                 already += 1
             } else {
-                guard matches(signature, code) else { throw invalid }
+                guard startupSignatures.contains(signature) ? matchesStartup(signature, code) : matches(signature, code) else { throw invalid }
                 result.append(line)
                 result.append(parsed.registers)
                 result.append(contentsOf: parsed.metadata)
@@ -113,11 +139,11 @@ enum GISMusicIsolation {
             }
             index = end + 1
         }
-        guard seen == Set(signatures) else { throw invalid }
-        return (result.joined(separator: "\n"), .init(methods: signatures, changedMethods: changed, alreadyIsolated: already))
+        guard seen == Set(selected) else { throw invalid }
+        return (result.joined(separator: "\n"), .init(methods: selected, changedMethods: changed, alreadyIsolated: already))
     }
 
-    static func apply(root: URL) throws -> GISMusicIsolationResult {
+    static func apply(root: URL, blockStartup: Bool = false) throws -> GISMusicIsolationResult {
         let fm = FileManager.default
         let rootPath = root.resolvingSymlinksInPath().path
         let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
@@ -140,10 +166,10 @@ enum GISMusicIsolation {
         }
         guard candidates.count == 1, let file = candidates.first else { throw invalid }
         let source = try String(contentsOf: file, encoding: .utf8)
-        let (updated, result) = try transform(source)
-        let (verified, repeated) = try transform(updated)
+        let (updated, result) = try transform(source, blockStartup: blockStartup)
+        let (verified, repeated) = try transform(updated, blockStartup: blockStartup)
         guard verified == updated, repeated.changedMethods == 0,
-              repeated.alreadyIsolated == signatures.count else { throw invalid }
+              repeated.alreadyIsolated == result.methods.count else { throw invalid }
         if result.changedMethods > 0 { try updated.write(to: file, atomically: true, encoding: .utf8) }
         return result
     }

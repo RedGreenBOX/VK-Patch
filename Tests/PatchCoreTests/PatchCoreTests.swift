@@ -174,6 +174,18 @@ extension PatchCoreTests {
 }
 
 extension PatchCoreTests {
+    func testScanPathNormalizesOnlySystemAliases() {
+        #if os(macOS)
+        XCTAssertEqual(Engine.scanPath("/var/folders/test"), "/private/var/folders/test")
+        XCTAssertEqual(Engine.scanPath("/private/var/folders/test"), "/private/var/folders/test")
+        XCTAssertEqual(Engine.scanPath("/tmp/test"), "/private/tmp/test")
+        XCTAssertEqual(Engine.scanPath("/various/test"), "/various/test")
+        #else
+        XCTAssertEqual(Engine.scanPath("/var/folders/test"), "/var/folders/test")
+        #endif
+        XCTAssertEqual(Engine.scanPath("/work/smali/link"), "/work/smali/link")
+    }
+
     func testInspectThroughSymlink() throws {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)

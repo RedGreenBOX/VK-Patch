@@ -1,3 +1,9 @@
+# 0.53.0
+
+- Add separately opted-in startup isolation for the two exact ZvukSdkWrapper scheduling methods, limited to the audited APK version and native library, with UI and initializer isolation required. Keep real state and native callbacks unchanged; never synthesize success.
+- Normalize macOS system path aliases in Smali/XML scanning while retaining symlink rejection and containment checks; add regression tests.
+- Runtime verification and physical SDK removal remain pending.
+
 # 0.52.0
 
 - Add opt-in guarded isolation of four ZvukSdkWrapper UI/deeplink methods; preserve signatures, register declarations and supported metadata, JNI declarations and unrelated methods.
