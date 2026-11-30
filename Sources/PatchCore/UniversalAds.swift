@@ -26,6 +26,7 @@ public struct UniversalAdReport: Codable, Sendable {
     public var telemetryMethods: UniversalTelemetryMethodAudit? = nil
     public var startup: UniversalStartupAudit? = nil
     public var sdkDependencies: UniversalSDKDependencyAudit? = nil
+    public var sdkResources: UniversalSDKResourceAudit? = nil
     public var manifestChanged: Bool { (startup?.changed ?? 0) > 0 }
     public var canApply: Bool { scannedFiles == expectedFiles && expectedFiles > 0 && (patchableCalls > 0 || (startup?.available ?? 0) > 0) }
     public var lines: [String] {
@@ -33,7 +34,7 @@ public struct UniversalAdReport: Codable, Sendable {
          "Проверено классов: \(scannedFiles)/\(expectedFiles). Точных вызовов: \(patchableCalls). Для проверки: \(reviewCalls).",
          "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles). Удалено инструкций подготовки телеметрии: \(removedTelemetrySetup ?? 0).",
          "До 300 примеров. Изменяются только выбранные точные вызовы. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. SDK и ресурсы не удаляются.",
-         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (telemetryMethods?.lines ?? []) + (privacy?.lines ?? [])
+         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (sdkResources?.lines ?? []) + (telemetryMethods?.lines ?? []) + (privacy?.lines ?? [])
     }
 }
 
@@ -250,7 +251,7 @@ enum UniversalAds {
     }
 
     static func run(root: URL, expected: [String: Int], identity: APKIdentity, sha: String,
-                    apply: Bool, categories: Set<UniversalModification> = [.banners], archive: APKArchive? = nil, nativeProgress: (Int,Int) -> Void = { _,_ in },
+                    apply: Bool, categories: Set<UniversalModification> = [.banners], archive: APKArchive? = nil, sourceAPK: URL? = nil, nativeProgress: (Int,Int) -> Void = { _,_ in },
                     progress: (Int, Int) -> Void) throws -> UniversalAdReport {
         let fm = FileManager.default
         let rootPath = Engine.scanPath(root.resolvingSymlinksInPath().path)
@@ -407,6 +408,12 @@ enum UniversalAds {
                 }
             }
         }
+        let resourceAudit = archive.flatMap { inventory in
+            sourceAPK.map { apk in
+                UniversalSDKResources.scan(apk:apk,archive:inventory,root:root,
+                    manifest:startupPlan.updated ?? manifest,progress:nativeProgress)
+            }
+        }
         available[.sdkStartupCollection] = startupPlan.audit.available
         if apply {
             guard !categories.isEmpty, categories.allSatisfy({ (available[$0] ?? 0) > 0 }) else {
@@ -429,6 +436,6 @@ enum UniversalAds {
                          let count = available[category] ?? 0
                          return .init(category:category,available:count,selected:apply && categories.contains(category),
                                       changed:apply && categories.contains(category) ? count : 0)
-                     },removedTelemetrySetup:removedTelemetrySetup,telemetryMethods:methodAudit,startup:startupPlan.audit,sdkDependencies:dependencyAudit)
+                     },removedTelemetrySetup:removedTelemetrySetup,telemetryMethods:methodAudit,startup:startupPlan.audit,sdkDependencies:dependencyAudit,sdkResources:resourceAudit)
     }
 }

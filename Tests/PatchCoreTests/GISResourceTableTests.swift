@@ -3,7 +3,7 @@ import XCTest
 @testable import PatchCore
 
 final class GISResourceTableTests: XCTestCase {
-    private func fixture(compact: Bool = false) -> Data {
+    private func fixture(compact: Bool = false, encoding: Int = 0) -> Data {
         func h(_ n: Int) -> [UInt8] { [UInt8(truncatingIfNeeded: n), UInt8(truncatingIfNeeded: n >> 8)] }
         func w(_ n: Int) -> [UInt8] { h(n) + h(n >> 16) }
         func chunk(_ kind: Int, _ header: Int, _ body: [UInt8]) -> [UInt8] {
@@ -25,9 +25,12 @@ final class GISResourceTableTests: XCTestCase {
         let globals = pool(["res/a.xml","res/b.xml"])
         let types = pool(["layout"])
         let keys = pool(["other","zvuk_a","zvuk_b"])
-        let header = [UInt8(1),0,0,0] + w(3) + w(36) + w(4)
         let stride = compact ? 8 : 16
-        let offsets = w(0)+w(stride)+w(stride*2)
+        let offsets: [UInt8]
+        if encoding == 1 { offsets = h(0)+h(0)+h(1)+h(stride/4)+h(2)+h(stride/2) }
+        else if encoding == 2 { offsets = h(0)+h(stride/4)+h(stride/2)+h(0) }
+        else { offsets = w(0)+w(stride)+w(stride*2) }
+        let header = [UInt8(1),UInt8(encoding),0,0] + w(3) + w(24+offsets.count) + w(4)
         let table = chunk(0x201,24,header+offsets+entry(0,1,0x7f010001)+entry(1,3,0)+entry(2,3,1))
         var package = w(127)+Array(repeating: UInt8(0),count:256)
         package += w(288)+w(0)+w(288+types.count)+w(0)+w(0)
@@ -47,6 +50,27 @@ final class GISResourceTableTests: XCTestCase {
         XCTAssertEqual(values[0x7f010000]?.first?.value,.reference(0x7f010001))
         XCTAssertEqual(values[0x7f010001]?.first?.value,.file("res/a.xml"))
         XCTAssertEqual(values[0x7f010002]?.first?.value,.file("res/b.xml"))
+    }
+    func testGeneralTableEncodingsAndSelector() throws {
+        for encoding in [0,1,2] {
+            for compact in [false,true] {
+                let report = try GISResourceTable.inspect(fixture(compact:compact,encoding:encoding),
+                    files:["res/a.xml":10,"res/b.xml":20],matches:{$0 == "zvuk_b"})
+                XCTAssertEqual(report.resourceCount,3)
+                XCTAssertEqual(report.sdkResources.map(\.id),[0x7f010002])
+                XCTAssertEqual(report.reviewFiles,["res/b.xml"])
+            }
+        }
+    }
+    func testUniversalResourceNameTokens() {
+        let index: [String:Set<UInt32>] = ["sentry_icon":[0x7f010001],"mixpanel_logo":[0x7f010002]]
+        var bytes = Data("@drawable/sentry_icon\0other_sentry_icon\0".utf8)
+        bytes.append(0xff)
+        bytes.append(contentsOf:"mixpanel_logo".utf8.flatMap{[$0,0]})
+        var budget = 100
+        XCTAssertEqual(UniversalSDKResources.names(bytes,index:index,budget:&budget),[0x7f010001,0x7f010002])
+        XCTAssertNil(UniversalSDKResources.family("ad_banner"))
+        XCTAssertEqual(UniversalSDKResources.family("sentry_icon"),"Sentry")
     }
     func testTableRootsAndRegisteredFiles() throws {
         let data = fixture()

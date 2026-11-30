@@ -1,3 +1,9 @@
+# 0.101.0
+
+- Generalize resource table inventory with named SDK prefixes and dense/sparse/offset16/compact entries, validate overlapping ranges.
+- Protect named resources via original DEX numeric/name matches, planned manifest, all other APK payloads, typed XML and transitive table references. Bound scanning and suppress candidates on incomplete coverage.
+- Report review-only file counts and uncompressed bytes. Add regression fixtures; no removal, CI deferred.
+
 # 0.100.0
 
 - Add bounded normalized short non-target DEX body comparison for MAX; report equal/different/unavailable bodies and explicit coverage limits.

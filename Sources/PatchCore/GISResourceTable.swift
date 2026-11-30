@@ -128,7 +128,7 @@ enum GISResourceTable {
         var files = Set<String>()
     }
 
-    static func inspect(_ data: Data, files: [String: UInt64]) throws -> GISResourceAudit {
+    static func inspect(_ data: Data, files: [String: UInt64], matches: (String) -> Bool = { $0.hasPrefix("zvuk_") }) throws -> GISResourceAudit {
         guard data.count >= 12, data.count <= maxBytes else { throw invalid }
         let r = Reader(bytes: data)
         let root = try r.chunk(0, limit: data.count)
@@ -148,32 +148,52 @@ enum GISResourceTable {
               typeOffset != keyOffset else { throw invalid }
         let types = try r.pool(typeChunk), keys = try r.pool(keyChunk)
         var entries: [UInt32: Entry] = [:]
-        var variants = 0, complex = 0, valueBudget = 2_000_000
+        var variants = 0, complex = 0, valueBudget = 2_000_000, offsetBudget = 2_000_000
         for c in chunks {
             if c.kind == 1 || c.kind == 0x202 { continue }
-            // Only ordinary dense entry offsets and noncompact entries.
-            // New table encodings must be implemented explicitly.
             guard c.kind == 0x201, c.header >= 24 else { throw invalid }
-            let q = c.start, type = Int(data[q+8]), flags = data[q+9]
+            let q = c.start, type = Int(data[q+8]), encoding = Int(data[q+9])
             let count = r.w(q+12), start = r.w(q+16)
-            guard flags == 0, type > 0, type <= types.count, type <= 255,
-                  count <= 65_536, start >= c.header+4*count,
+            let stride = encoding == 2 ? 2 : 4
+            guard (0...2).contains(encoding), type > 0, type <= types.count, type <= 255,
+                  count <= 65_536, count <= offsetBudget, start >= c.header+stride*count,
                   start <= c.end-q, r.w(q+20) >= 4, r.w(q+20) <= c.header-20 else { throw invalid }
+            offsetBudget -= count
             let base = q+start
+            var previous = -1, occupied: [(Int,Int)] = []
             for i in 0..<count {
-                let offset = r.w(q+c.header+4*i)
-                if offset == 0xffffffff { continue }
+                let pos = q+c.header+stride*i
+                let index: Int, offset: Int
+                if encoding == 1 {
+                    index = r.h(pos); offset = r.h(pos+2)*4
+                    guard index > previous else { throw invalid }
+                    previous = index
+                } else if encoding == 2 {
+                    let v = r.h(pos)
+                    if v == 0xffff { continue }
+                    index = i; offset = v*4
+                } else {
+                    let v = r.w(pos)
+                    if v == 0xffffffff { continue }
+                    index = i; offset = v
+                }
                 guard offset % 4 == 0, offset <= c.end-base-8 else { throw invalid }
-                let e = base+offset, size = r.h(e), flags = r.h(e+2), key = r.w(e+4)
-                guard flags & ~7 == 0, key < keys.count,
-                      size == (flags & 1 == 0 ? 8 : 16), size <= c.end-e else { throw invalid }
-                let id = UInt32(packageID << 24 | type << 16 | i)
+                let e = base+offset, size = r.h(e), flags = r.h(e+2)
+                let compact = flags & 8 != 0
+                let key = compact ? size : r.w(e+4)
+                guard key < keys.count else { throw invalid }
+                if compact {
+                    guard flags & 0x00f1 == 0 else { throw invalid }
+                } else {
+                    guard flags & ~7 == 0, size == (flags & 1 == 0 ? 8 : 16),
+                          size <= c.end-e else { throw invalid }
+                }
+                let id = UInt32(packageID << 24 | type << 16 | index)
                 var entry = entries[id] ?? Entry(name: keys[key], type: types[type-1])
                 guard entry.name == keys[key], entry.type == types[type-1] else { throw invalid }
-                func value(_ v: Int) throws {
-                    guard valueBudget > 0, v <= c.end-8, r.h(v) == 8, data[v+2] == 0 else { throw invalid }
+                func payloadValue(_ kind: UInt8,_ payload: Int) throws {
+                    guard valueBudget > 0 else { throw invalid }
                     valueBudget -= 1
-                    let kind = data[v+3], payload = r.w(v+4)
                     if kind == 3 {
                         guard payload < strings.count else { throw invalid }
                         let s = strings[payload]
@@ -182,7 +202,14 @@ enum GISResourceTable {
                         entry.references.insert(UInt32(payload))
                     }
                 }
-                if flags & 1 != 0 {
+                func value(_ v: Int) throws {
+                    guard v <= c.end-8, r.h(v) == 8, data[v+2] == 0 else { throw invalid }
+                    try payloadValue(data[v+3],r.w(v+4))
+                }
+                if compact {
+                    try payloadValue(UInt8(flags>>8),r.w(e+4))
+                    occupied.append((e,e+8))
+                } else if flags & 1 != 0 {
                     let parent = r.w(e+8), n = r.w(e+12)
                     if parent != 0 { entry.references.insert(UInt32(parent)) }
                     guard n <= (c.end-e-size)/12, n <= valueBudget else { throw invalid }
@@ -192,14 +219,20 @@ enum GISResourceTable {
                         try value(map+4)
                     }
                     complex += 1
-                } else { try value(e+size) }
+                    occupied.append((e,e+size+12*n))
+                } else {
+                    try value(e+size)
+                    occupied.append((e,e+size+8))
+                }
                 entry.variants += 1; variants += 1
                 guard variants <= 500_000 else { throw invalid }
                 entries[id] = entry
             }
+            let sorted = occupied.sorted { $0.0 < $1.0 }
+            guard zip(sorted,sorted.dropFirst()).allSatisfy({ $0.0.1 <= $0.1.0 }) else { throw invalid }
         }
         guard !entries.isEmpty else { throw invalid }
-        let sdk = Set(entries.filter { $0.value.name.hasPrefix("zvuk_") }.keys)
+        let sdk = Set(entries.filter { matches($0.value.name) }.keys)
         var owners: [String: Set<UInt32>] = [:], roots = Set<UInt32>()
         for (id,entry) in entries {
             for path in entry.files { owners[path,default: []].insert(id) }
