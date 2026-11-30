@@ -1,3 +1,8 @@
+# 0.51.1
+
+- Fix valid case-distinct APK paths on default case-insensitive macOS filesystems. Probe the actual workspace, automatically mount a private case-sensitive APFS sparse image if necessary, and run all extraction/rebuild stages there.
+- Preserve case-sensitive archive verification, real duplicate/path protections, and lock-protected detach-before-cleanup. Add regression tests for both resource names, loss of a resource, and the workspace lifecycle.
+
 # 0.51.0
 
 - Inventory SDK class-name literals in native libraries, resources and assets (ASCII/UTF-16LE), JNI symbol candidates and resource-name tokens.

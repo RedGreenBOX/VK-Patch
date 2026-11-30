@@ -108,7 +108,10 @@ public enum Pipeline {
     public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
-        let inventory = try APKArchive.read(input)
+        let inventory = try APKArchive.read(input, requireCaseInsensitivePaths: false)
+        // A valid APK can contain distinct case-sensitive ZIP paths. Only
+        // choose a special workspace after the exact-path preflight succeeds.
+        let needsCaseSensitive = (try? APKArchive.read(input)) == nil
         let identity = try APKInspector.identify(input)
         progress(Event(step: 0, total: total, message: "Структура APK: \(inventory.entries.count) файлов · \(inventory.dex.count) DEX · \(inventory.expandedSize / 1_048_576) МиБ распакованных данных.", kind: .activity))
         guard !identity.isSplit else { throw PatchError("Нужен самостоятельный APK, а не split APK.") }
@@ -178,7 +181,6 @@ public enum Pipeline {
         let cleanup = Workspace.sweep()
         activity("Автоочистка: удалено старых каталогов \(cleanup.removed), ошибок \(cleanup.failed).")
         let workspace = try Workspace()
-        let root = workspace.root
         defer {
             activity("Очистка временных файлов и кэша…")
             let ok = workspace.cleanup()
@@ -187,6 +189,13 @@ public enum Pipeline {
                 completed = total
                 progress(Event(step: total, total: total, message: "Все этапы завершены."))
             }
+        }
+        if needsCaseSensitive {
+            activity("APK содержит имена, различающиеся регистром. Подготовка чувствительной к регистру рабочей области…")
+        }
+        let root = try workspace.processingRoot(caseSensitive: needsCaseSensitive, requiredBytes: required)
+        if needsCaseSensitive {
+            activity("Рабочая область проверена: имена с разным регистром сохраняются отдельно.")
         }
         let framework = root.appendingPathComponent("framework")
         let temp = root.appendingPathComponent("tmp")
@@ -299,7 +308,7 @@ public enum Pipeline {
         _ = try run(tools.apktool, [rawCommand, "--jobs", String(jobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
         guard try APKInspector.readManifest(unsigned) == expectedManifest else { throw PatchError("Пересборка изменила бинарный манифест.") }
         activity("Проверка сохранности файлов и DEX после пересборки…")
-        try inventory.verifyRebuilt(APKArchive.read(unsigned), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
+        try inventory.verifyRebuilt(APKArchive.read(unsigned, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
         let rebuiltIdentity = try APKInspector.identify(unsigned)
         guard rebuiltIdentity == identity else { throw PatchError("После пересборки изменились пакет, версия или split-статус APK.") }
         event(3, "Пересборка завершена. Выравнивание…")
@@ -322,7 +331,7 @@ public enum Pipeline {
         _ = try run(tools.zipalign, ["-c", "-P", "16", "4", signed.path], 8)
         activity("Проверка CRC всех записей готового APK…")
         _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
-        try inventory.verifyRebuilt(APKArchive.read(signed), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
+        try inventory.verifyRebuilt(APKArchive.read(signed, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: report.appliedPatches?.contains(.manifestPrivacy) == true || report.gisMusicCleanup?.initializerRemoved == true, removedARM32: removedARM32, nativePlan: nativePlan)
         guard try APKInspector.readManifest(signed) == expectedManifest, try APKInspector.identify(signed) == identity else { throw PatchError("Проверка итогового манифеста не пройдена.") }
         if let nativePlan {
             activity("2ГИС: проверка SHA-256 библиотеки в подписанном APK…")

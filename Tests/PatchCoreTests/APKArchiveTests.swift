@@ -54,6 +54,39 @@ final class APKArchiveTests: XCTestCase {
         XCTAssertNotNil(inventory.entries["res/A.png"])
     }
 
+    func testCaseDistinctResourcesPreservedInRebuiltArchive() throws {
+        let names = ["AndroidManifest.xml", "classes.dex", "resources.arsc", "res/-L.png", "res/-l.png"]
+        let original = try archive(names), rebuilt = try archive(Array(names.reversed()))
+        defer { try? FileManager.default.removeItem(at: original); try? FileManager.default.removeItem(at: rebuilt) }
+        let a = try APKArchive.read(original, requireCaseInsensitivePaths: false)
+        let b = try APKArchive.read(rebuilt, requireCaseInsensitivePaths: false)
+        XCTAssertNoThrow(try a.verifyRebuilt(b, preserveResources: true))
+        let missing = try archive(names.filter { $0 != "res/-L.png" })
+        defer { try? FileManager.default.removeItem(at: missing) }
+        XCTAssertThrowsError(try a.verifyRebuilt(APKArchive.read(missing, requireCaseInsensitivePaths: false), preserveResources: true))
+        for paths in [["res/-L.png", "res/-L.png"], ["res/-L.png", "res/-L.png/x"], ["../evil"]] {
+            let bad = try archive(["AndroidManifest.xml", "classes.dex"] + paths)
+            defer { try? FileManager.default.removeItem(at: bad) }
+            XCTAssertThrowsError(try APKArchive.read(bad, requireCaseInsensitivePaths: false))
+        }
+    }
+
+    func testCaseSensitiveProcessingWorkspace() throws {
+        let workspace = try Workspace()
+        defer { _ = workspace.cleanup() }
+        let root = try workspace.processingRoot(caseSensitive: true, requiredBytes: 16 * 1024 * 1024)
+        XCTAssertTrue(try CaseSensitiveWorkspace.probe(root))
+        let resources = root.appendingPathComponent("res")
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: false)
+        let lower = resources.appendingPathComponent("-l.png"), upper = resources.appendingPathComponent("-L.png")
+        try Data([1]).write(to: lower, options: .withoutOverwriting)
+        try Data([2]).write(to: upper, options: .withoutOverwriting)
+        XCTAssertEqual(try Data(contentsOf: lower), Data([1]))
+        XCTAssertEqual(try Data(contentsOf: upper), Data([2]))
+        XCTAssertTrue(workspace.cleanup())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: workspace.root.path))
+    }
+
     func testIconResourcesReadApplicationAttributesOnly() {
         let manifest = """
         E: manifest (line=2)
