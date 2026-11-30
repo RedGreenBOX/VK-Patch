@@ -53,6 +53,7 @@ struct LiveOutputBuffer {
     }
 }
 public enum Pipeline {
+    public static func totalStages(analysis: Bool) -> Int { analysis ? 3 : 8 }
     public static func cleanupStaleWorkspaces() -> CleanupResult { Workspace.sweep() }
     static func command(_ path: String, _ args: [String], log: URL, temporaryDirectory: URL? = nil, onOutput: (String) -> Void = { _ in }) throws -> String {
         let fm = FileManager.default
@@ -86,7 +87,7 @@ public enum Pipeline {
         return text
     }
     public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
-        let fm = FileManager.default, analysis = output == nil, total = analysis ? 2 : 7
+        let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         let identity = try APKInspector.identify(input)
         guard !identity.isSplit else { throw PatchError("Нужен самостоятельный APK, а не split APK.") }
@@ -110,6 +111,10 @@ public enum Pipeline {
             activity("Очистка временных файлов и кэша…")
             let ok = workspace.cleanup()
             activity(ok ? "Временные файлы и кэш удалены." : "Не удалось очистить рабочий каталог; повторная очистка при следующем запуске.")
+            if ok && completed == total - 1 {
+                completed = total
+                progress(Event(step: total, total: total, message: "Все этапы завершены."))
+            }
         }
         let framework = root.appendingPathComponent("framework")
         let temp = root.appendingPathComponent("tmp")

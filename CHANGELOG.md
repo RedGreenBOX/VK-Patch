@@ -1,3 +1,9 @@
+# 0.21.0
+- Redesign native SwiftUI workspace with always-visible live log and collapsible compatibility details.
+- Pin actions and stage progress at the bottom, including counts, elapsed time and last output.
+- Count cleanup as the final stage; do not report 100% before it succeeds.
+- Update moved repository links and add stage-count regression test.
+
 # 0.20.0
 - Identify APK package and version directly from binary manifest without full decode; reject unsupported and split APKs.
 - Automatically select matching application profile and recommended patches, remove manual profile picker.

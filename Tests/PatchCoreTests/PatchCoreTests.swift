@@ -995,3 +995,10 @@ extension PatchCoreTests {
         XCTAssertThrowsError(try Engine.inspect(root: root, selected: [.video], analysisOnly: true, identity: info))
     }
 }
+
+extension PatchCoreTests {
+    func testPipelineCountsCleanupAsFinalStage() {
+        XCTAssertEqual(Pipeline.totalStages(analysis: true), 3)
+        XCTAssertEqual(Pipeline.totalStages(analysis: false), 8)
+    }
+}
