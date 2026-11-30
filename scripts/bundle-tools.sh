@@ -3,7 +3,11 @@ set -euo pipefail
 APP="$1"
 ROOT="$APP/Contents/Resources/Toolchain"
 SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
-BT="$SDK/build-tools/36.0.0"
+source "$(dirname "$0")/android-versions.sh"
+BT="$SDK/build-tools/$ANDROID_BUILD_TOOLS_VERSION"
+test -f "$BT/source.properties"
+actual="$(sed -n 's/^Pkg\.Revision[[:space:]]*=[[:space:]]*//p' "$BT/source.properties" | tr -d '\r[:blank:]')"
+[[ "$actual" == "$ANDROID_BUILD_TOOLS_VERSION" ]] || { echo "Expected Android Build Tools $ANDROID_BUILD_TOOLS_VERSION; found $actual" >&2; exit 1; }
 : "${JAVA_HOME:?Set JAVA_HOME to Oracle JDK 27.0.1.1 ARM64}"
 bash "$(dirname "$0")/check-oracle-jdk.sh" "$JAVA_HOME"
 test -x "$BT/zipalign"
@@ -16,6 +20,7 @@ bash "$(dirname "$0")/check-oracle-jdk.sh" "$ROOT/jdk"
 cp "$BT/zipalign" "$BT/aapt2" "$ROOT/bin/"
 cp "$BT/lib/apksigner.jar" "$ROOT/lib/"
 cp "$BT/NOTICE.txt" "$ROOT/licenses/android-build-tools-NOTICE.txt"
+cp "$BT/source.properties" "$ROOT/licenses/android-build-tools.properties"
 for binary in "$ROOT/bin/zipalign" "$ROOT/bin/aapt2" "$ROOT/jdk/bin/java" "$ROOT/jdk/bin/keytool"; do
   lipo "$binary" -verify_arch arm64
 done
@@ -42,7 +47,7 @@ https://www.oracle.com/java/technologies/downloads/
 https://www.oracle.com/java/technologies/javase/27all-relnotes.html
 See jdk/legal and jdk/release. Do not remove or modify Oracle JDK files or notices.
 Apktool 3.0.3 (Apache 2.0): https://github.com/iBotPeaches/Apktool/tree/v3.0.3
-AOSP zipalign/aapt2/apksigner (Apache 2.0 and included third-party notices):
+AOSP zipalign/aapt2/apksigner from Android SDK Build Tools 37.0.0 (Apache 2.0 and included third-party notices):
 https://android.googlesource.com/platform/build/+/refs/heads/main/tools/zipalign/
 https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/tools/aapt2/
 https://android.googlesource.com/platform/tools/apksig/
@@ -107,3 +112,4 @@ chmod 755 "$ROOT/bin/"*
 "$ROOT/bin/apktool" v
 "$ROOT/bin/apksigner" version
 "$ROOT/bin/aapt2" version
+echo "Bundled Android Build Tools $actual"

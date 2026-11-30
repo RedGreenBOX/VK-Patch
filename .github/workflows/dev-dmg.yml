@@ -18,14 +18,21 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Verify environment
         run: |
           test "$(uname -m)" = arm64
           sw_vers
+          # Newest Xcode supported on Sequoia, without requiring Tahoe.
+          test -d /Applications/Xcode_26.3.app/Contents/Developer
+          sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version
           swift --version
+      - name: Install pinned stable Android SDK
+        shell: bash
+        run: bash scripts/install-android-tools.sh
       - name: Set up Oracle JDK 27.0.1.1
         shell: bash
         run: |
@@ -34,7 +41,7 @@ jobs:
           printf 'JAVA_HOME=%s\n' "$jdk" >> "$GITHUB_ENV"
           printf '%s/bin\n' "$jdk" >> "$GITHUB_PATH"
       - name: Cache pinned Apktool
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: ~/.cache/vkpatch-tools
           key: vkpatch-apktool-3.0.3-dbf930b0
@@ -52,7 +59,7 @@ jobs:
           bash build-dmg.sh 2>&1 | tee diagnostics/build-dmg.log
       - name: Preserve diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: macos-diagnostics
           path: diagnostics/
@@ -71,7 +78,7 @@ jobs:
             echo "A newer main commit exists; skipping obsolete release."
             exit 0
           fi
-          notes="$(printf 'Commit: %s\nBuild: %s\n\nApple Silicon ARM64. Bundled Oracle JDK 27.0.1.1, Apktool and Android tools. Built and smoke-tested on macOS 15. Exact Sequoia 15.8.3 compatibility requires local verification. Ad-hoc signed, not notarized.\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER")"
+          notes="$(printf 'Commit: %s\nBuild: %s\n\nApple Silicon ARM64. Bundled Oracle JDK 27.0.1.1, Apktool 3.0.3 and Android Build Tools 37.0.0. Built with Xcode 26.3. Built and smoke-tested on macOS 15. Exact Sequoia 15.8.3 compatibility requires local verification. Ad-hoc signed, not notarized.\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER")"
           if gh release view dev --repo "$repo" >/dev/null 2>&1; then
             gh release upload dev "$asset" --clobber --repo "$repo"
             gh api --method PATCH "repos/$repo/git/refs/tags/dev" -f sha="$GITHUB_SHA" -F force=true >/dev/null

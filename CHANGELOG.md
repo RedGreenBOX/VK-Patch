@@ -1,3 +1,9 @@
+# 0.27.0
+- Update Android SDK Build Tools to 37.0.0 and smoke-test SDK to API 37; install pinned stable packages when absent.
+- Upgrade checkout to 7.0.1, cache to 6.1.0, upload-artifact to 7.0.2.
+- Select Xcode 26.3 on macOS 15; keep deployment target and existing Swift language mode.
+- Verify Apktool 3.0.3 is current stable and retain Oracle JDK 27.0.1.1.
+
 # 0.26.1
 - Return ARM64 release build and offline smoke test to macOS 15; record OS version.
 - Keep Oracle JDK 27.0.1.1, run all bundled Java tools headless.
