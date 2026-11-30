@@ -12,6 +12,16 @@ enum UniversalRegisterFlow {
         let shape: Shape
     }
     static let sources: [String:Source] = [
+        "Landroid/net/LinkProperties;->getInterfaceName()Ljava/lang/String;": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.object),
+        "Ljava/net/NetworkInterface;->getName()Ljava/lang/String;": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.object),
+        "Ljava/net/NetworkInterface;->getDisplayName()Ljava/lang/String;": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.object),
+        "Landroid/net/ProxyInfo;->getHost()Ljava/lang/String;": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.object),
+        "Landroid/net/LinkProperties;->getPrivateDnsServerName()Ljava/lang/String;": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.object),
+        "Ljava/net/InetAddress;->getHostAddress()Ljava/lang/String;": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.object),
+        "Landroid/net/NetworkCapabilities;->toString()Ljava/lang/String;": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.object),
+        "Landroid/net/NetworkInfo;->getTypeName()Ljava/lang/String;": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.object),
+        "Landroid/telephony/TelephonyManager;->getNetworkCountryIso()Ljava/lang/String;": .init(category:.identifiers,opcode:"invoke-virtual",words:1,shape:.object),
+        "Landroid/telephony/TelephonyManager;->getSimCountryIso()Ljava/lang/String;": .init(category:.identifiers,opcode:"invoke-virtual",words:1,shape:.object),
         "Landroid/location/Location;->getLatitude()D": .init(category:.location,opcode:"invoke-virtual",words:1,shape:.wide),
         "Landroid/location/Location;->getLongitude()D": .init(category:.location,opcode:"invoke-virtual",words:1,shape:.wide),
         "Landroid/location/Location;->getAltitude()D": .init(category:.location,opcode:"invoke-virtual",words:1,shape:.wide),

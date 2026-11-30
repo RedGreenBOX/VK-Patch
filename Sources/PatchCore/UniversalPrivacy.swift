@@ -239,7 +239,7 @@ enum UniversalPrivacy {
         return signals
     }
 
-    static func callSignals(_ target: String, vpnConstant: Bool = false) -> [Signal] {
+    static func callSignals(_ target: String, vpnConstant: Bool = false, notVPNConstant: Bool = false) -> [Signal] {
         guard let sep = target.range(of: ";->"), let open = target[sep.upperBound...].firstIndex(of: "(") else { return [] }
         let owner = String(target[..<sep.lowerBound]) + ";"
         let method = String(target[sep.upperBound..<open])
@@ -276,6 +276,12 @@ enum UniversalPrivacy {
             isAPI("Landroid/net/ConnectivityManager;",["getNetworkCapabilities","getAllNetworks","getActiveNetwork","registerNetworkCallback","getNetworkInfo"]) ||
             isAPI("Landroid/net/NetworkInfo;",["getType","getTypeName"]) {
             add(.vpn, vpnConstant && method == "hasTransport" ? "Вызов hasTransport с непосредственно предшествующей константой 4 (TRANSPORT_VPN); линейная эвристика." : "Общий сетевой API; может быть нужен для нормальной работы, не доказательство VPN-проверки.", vpnConstant && method == "hasTransport" ? .literal : .api)
+        }
+        if notVPNConstant && target == "Landroid/net/NetworkCapabilities;->hasCapability(I)Z" {
+            add(.vpn,"Вызов hasCapability с непосредственно предшествующей константой 15 (NET_CAPABILITY_NOT_VPN); линейная эвристика.",.literal)
+        }
+        if !result.contains(where:{ $0.category == .vpn }), let signal = UniversalVPNReview.call(owner,method) {
+            result.append(signal)
         }
         if owner == "Landroid/net/VpnService;" || owner == "Landroid/net/VpnService$Builder;" {
             add(.vpn, "API создания или настройки VPN, не обязательно обнаружение VPN.")
@@ -433,6 +439,7 @@ enum UniversalPrivacy {
         guard trimmed.hasPrefix("const-string ") || trimmed.hasPrefix("const-string/jumbo "),
               let start = trimmed.range(of: ", \""), trimmed.hasSuffix("\"") else { return [] }
         let value = String(trimmed[start.upperBound...].dropLast())
+        if let signal = UniversalVPNReview.literal(value) { return [signal] }
         let category: Category
         switch value.lowercased() {
         case "android_id","advertising_id","oaid","gaid","device_id","imei","imsi": category = .identifiers
@@ -499,7 +506,7 @@ enum UniversalPrivacy {
                 ("ACCESS_BACKGROUND_LOCATION",.backgroundLocation),("GeofencingClient",.geofencing),
                 ("registerGnssStatusCallback",.geofencing),("getAllCellInfo",.nearbyDevices),
                 ("getScanResults",.nearbyDevices),("ActivityRecognitionClient",.movement)
-            ]
+            ] + UniversalVPNReview.nativeMarkers.map { ($0,Category.vpn) }
             var budget: UInt64 = 512 * 1024 * 1024
             var elfBudget = UniversalNativeELF.totalBytes
             var xrefBudget = UniversalNativeELF.totalXrefBytes

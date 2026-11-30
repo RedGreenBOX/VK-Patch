@@ -1,3 +1,8 @@
+# 0.86.0
+
+- Expand read-only VPN/network privacy inventory from the RKNHardering check catalog: API families, exact property/path markers, NOT_VPN argument candidate and native string subset.
+- Extend register provenance for network identifiers and operator data to existing analytics sinks. Add coverage matrix and regression fixtures; existing modification catalog unchanged. CI deferred.
+
 # 0.85.0
 
 - Add bounded compiled complex-color resource parsing: clamp linear/radial gradients, explicit stops, neutral-state color selectors and alpha.

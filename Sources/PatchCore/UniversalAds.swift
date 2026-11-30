@@ -155,7 +155,9 @@ enum UniversalAds {
             if privacy != nil {
                 let vpn = target == "Landroid/net/NetworkCapabilities;->hasTransport(I)Z" && i > 0 &&
                     UniversalPrivacy.nearbyVPNConstant(previous:lines[i-1],registers:String(line[regs]),opcode:opcode)
-                privacy?.record(UniversalPrivacy.callSignals(target,vpnConstant:vpn),file:file,line:i+1,target:target)
+                let notVPN = target == "Landroid/net/NetworkCapabilities;->hasCapability(I)Z" && i > 0 &&
+                    UniversalVPNReview.nearbyNotVPN(previous:lines[i-1],registers:String(line[regs]),opcode:opcode)
+                privacy?.record(UniversalPrivacy.callSignals(target,vpnConstant:vpn,notVPNConstant:notVPN),file:file,line:i+1,target:target)
                 methodEvidence.observe(target)
                 let chains = registerFlow.invoke(target:target,opcode:opcode,registers:String(line[regs]),line:i+1)
                 if !chains.isEmpty { privacy?.record(chains,file:file,line:i+1,target:target) }
