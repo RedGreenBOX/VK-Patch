@@ -216,7 +216,7 @@ enum UniversalNativeELF {
         }
         let links = UniversalNativeJNI.inspect(data,loads:loads,relative:parsed.5,exports:parsed.6,scanCode:scanXrefs && data.count <= maxXrefBytes)
         let roots = parsed.6.union(links.registrations.map(\.functionVA))
-        let graph = UniversalNativeCallGraph.inspect(data,loads:loads,imports:parsed.4,roots:roots,scan:scanXrefs)
+        let graph = UniversalNativeCallGraph.inspect(data,loads:loads,imports:parsed.4,roots:roots,scan:scanXrefs,relative:parsed.5)
         return .init(path:path,dynamicSymbols:parsed.0,importedFunctions:parsed.1,jniExports:parsed.2,
             jniExamples:parsed.3,exportSymbols:parsed.7,exportSymbolsLimited:parsed.2 > parsed.7.count,imports:parsed.4,xrefCandidates:references,xrefFeatures:xrefFeatures,xrefScanned:scanned,
             xrefTruncated:truncated,links:links,callGraph:graph,error:nil)

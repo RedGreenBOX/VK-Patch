@@ -1,3 +1,9 @@
+# 0.80.0
+
+- Extend ARM64 graph with bounded adjacent ADRP/LDR/BLR and ADRP/ADD/LDR/BLR patterns backed by validated data slots and known RELATIVE/import relocations.
+- Include indirect candidate edges, fixed table counts, unresolved calls and a narrower JNI registration shape; preserve limitations and separate direct/indirect counts.
+- Add synthetic pattern and graph tests; CI intentionally deferred. No native patching.
+
 # 0.79.0
 
 - Report exact MAX/MyTracker method targets rejected by structural guards, distinct from absent targets and heuristic candidates.

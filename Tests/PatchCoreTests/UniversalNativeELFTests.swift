@@ -127,6 +127,30 @@ final class UniversalNativeELFTests: XCTestCase {
         XCTAssertEqual(bad.callGraph?.routeCount,0)
         XCTAssertEqual(bad.callGraph?.unresolvedCalls,1)
     }
+    func testIndirectImportWithRelocatedDataSlot() throws {
+        var data = fixture()
+        func put<T:FixedWidthInteger>(_ x:T,_ at:Int) {
+            var v=x.littleEndian
+            withUnsafeBytes(of:&v) { data.replaceSubrange(at..<(at+$0.count),with:$0) }
+        }
+        put(UInt64(0x20),0x380)
+        // Add an allocated data section covering the relocation slot.
+        put(UInt16(7),60)
+        let s=0x600+6*64
+        put(UInt32(1),s+4); put(UInt64(3),s+8)
+        put(UInt64(0x20e0),s+16); put(UInt64(0x3e0),s+24); put(UInt64(8),s+32)
+        put(UInt32(0xb0000010),0x210)
+        put(UInt32(0xf9400000 | (28<<10) | (16<<5) | 17),0x214)
+        put(UInt32(0xd63f0220),0x218)
+        let report=try UniversalNativeELF.inspect(data,path:"lib",xrefKeys:[],scanXrefs:true)
+        XCTAssertEqual(report.callGraph?.indirectImports,1)
+        XCTAssertEqual(report.callGraph?.routeCount,1)
+        XCTAssertEqual(report.callGraph?.routes.first?.pointerSlot,0x20e0)
+        put(UInt32(0xd63f0200),0x218)
+        let bad=try UniversalNativeELF.inspect(data,path:"lib",xrefKeys:[],scanXrefs:true)
+        XCTAssertEqual(bad.callGraph?.indirectUnresolved,1)
+        XCTAssertEqual(bad.callGraph?.routeCount,0)
+    }
     func testOverlappingRangesExcluded() {
         let a = UniversalNativeCallGraph.Function(start:0x1000,size:16,offset:0)
         let b = UniversalNativeCallGraph.Function(start:0x1008,size:16,offset:8)

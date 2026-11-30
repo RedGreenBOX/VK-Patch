@@ -6,6 +6,8 @@ public struct UniversalNativeGraphAudit: Codable, Sendable {
         public let instruction: UInt64
         public let target: UInt64
         public let importedName: String?
+        public var resolution: String? = nil
+        public var pointerSlot: UInt64? = nil
     }
     public struct Route: Codable, Sendable {
         public let root: UInt64
@@ -14,6 +16,8 @@ public struct UniversalNativeGraphAudit: Codable, Sendable {
         public let category: PrivacyCategory
         public let instruction: UInt64
         public let stubVA: UInt64
+        public var resolution: String? = nil
+        public var pointerSlot: UInt64? = nil
     }
     public let scanned: Bool
     public let functionCount: Int
@@ -28,11 +32,21 @@ public struct UniversalNativeGraphAudit: Codable, Sendable {
     public let limited: Bool
     public let edges: [Edge]
     public let routes: [Route]
+    public var indirectCalls: Int? = nil
+    public var indirectInternal: Int? = nil
+    public var indirectImports: Int? = nil
+    public var indirectUnresolved: Int? = nil
+    public var fixedTableCandidates: Int? = nil
+    public var registrationShapeCandidates: Int? = nil
     public var lines: [String] {
         var result = ["  Граф ARM64: " + (scanned ? "проверен" : "не проверен") + "; функций \(functionCount), пересекающихся \(overlappingFunctions), PLT/GOT-кандидатов \(stubCount).",
                       "  BL: внутренних \(directEdges), к импортам \(importEdges), не разрешено \(unresolvedCalls); JNI-корней \(rootsIndexed)/\(rootsExpected), маршрутов \(routeCount)."]
+        if let count = indirectCalls {
+            result.append("  BLR: \(count), внутренние \(indirectInternal ?? 0), импорты \(indirectImports ?? 0), не разрешено \(indirectUnresolved ?? 0); фиксированные таблицы \(fixedTableCandidates ?? 0).")
+            result.append("  JNI: кандидаты LDR из x0 → слот 215 → BLR: \(registrationShapeCandidates ?? 0).")
+        }
         if limited { result.append("  Граф ограничен бюджетом; покрытие неполное.") }
-        result.append("  Маршрут по статическим BL и шаблонам PLT/GOT не подтверждает достижимость внутри функции, исполнение или передачу данных.")
+        result.append("  Маршрут по статическим BL/BLR и шаблонам PLT/GOT не подтверждает достижимость внутри функции, исполнение или передачу данных.")
         for route in routes.prefix(24) {
             let path = route.functions.map { "0x" + String($0,radix:16) }.joined(separator:" → ")
             result.append("  " + path + " → " + route.importedName + " (" + route.category.title + ")")
@@ -108,7 +122,8 @@ enum UniversalNativeCallGraph {
     }
 
     static func inspect(_ data: Data, loads: [GISNativeScanner.Segment],
-                        imports: [UniversalNativeAudit.Import], roots: Set<UInt64>, scan: Bool) -> UniversalNativeGraphAudit {
+                        imports: [UniversalNativeAudit.Import], roots: Set<UInt64>, scan: Bool,
+                        relative: UniversalNativeJNI.RelativeIndex = .init()) -> UniversalNativeGraphAudit {
         guard scan, data.count >= 64, data.count <= UniversalNativeELF.maxXrefBytes,
               let sections = GISNativeScanner.sectionRanges(data,loads:loads) else { return empty(roots:roots.count) }
         return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
@@ -180,21 +195,62 @@ enum UniversalNativeCallGraph {
                     }
                 }
             }
+            // Use only relocated slots located in non-executable allocated
+            // data sections. Reject overlapping section addresses.
+            let dataSections = sections.strings.sorted { $0.va < $1.va }
+            let disjoint = zip(dataSections,dataSections.dropFirst()).allSatisfy {
+                $0.0.va+UInt64($0.0.length) <= $0.1.va
+            }
+            func validDataSlot(_ address: UInt64) -> Bool {
+                guard disjoint, address%8 == 0 else { return false }
+                var low = 0, high = dataSections.count
+                while low < high {
+                    let mid = low+(high-low)/2
+                    if dataSections[mid].va <= address { low = mid+1 } else { high = mid }
+                }
+                guard low > 0 else { return false }
+                let s = dataSections[low-1], delta = address-s.va
+                return delta <= UInt64(s.length) && UInt64(s.length)-delta >= 8
+            }
+            if relative.limited { limited = true }
             var adjacency: [UInt64:[UniversalNativeGraphAudit.Edge]] = [:], examples: [UniversalNativeGraphAudit.Edge] = []
+            var indirect = 0, indirectInternal = 0, indirectImports = 0, indirectUnresolved = 0
+            var fixedTables = 0, registrationShapes = 0
             var direct = 0, imported = 0, unresolved = 0
             for function in functions {
                 for delta in stride(from:0,to:Int(function.size),by:4) {
                     let pc = function.start+UInt64(delta)
-                    guard let target = branchTarget(u32(function.offset+delta),pc:pc) else { continue }
+                    let word = u32(function.offset+delta)
                     let edge: UniversalNativeGraphAudit.Edge
-                    if let slot = stubs[target] {
-                        imported += 1
-                        edge = .init(caller:function.start,instruction:pc,target:target,importedName:slot.name)
-                    } else if starts.contains(target) {
-                        direct += 1
-                        edge = .init(caller:function.start,instruction:pc,target:target,importedName:nil)
-                    } else { unresolved += 1; continue }
-                    if direct+imported > maxEdges { return empty(roots:roots.count,limited:true) }
+                    if let target = branchTarget(word,pc:pc) {
+                        if let slot = stubs[target] {
+                            imported += 1
+                            edge = .init(caller:function.start,instruction:pc,target:target,importedName:slot.name)
+                        } else if starts.contains(target) {
+                            direct += 1
+                            edge = .init(caller:function.start,instruction:pc,target:target,importedName:nil)
+                        } else { unresolved += 1; continue }
+                    } else if UniversalNativeIndirect.isBLR(word) {
+                        indirect += 1
+                        let previous = (max(0,delta-12)..<delta).filter { $0%4 == 0 }.map { u32(function.offset+$0) }
+                        if UniversalNativeIndirect.registrationShape(previous,call:word) { registrationShapes += 1 }
+                        guard let candidate = UniversalNativeIndirect.pointer(previous,call:word,pc:pc),
+                              validDataSlot(candidate.slot), !ambiguous.contains(candidate.slot) else {
+                            indirectUnresolved += 1; continue
+                        }
+                        if let slot = slots[candidate.slot], relative.slots[candidate.slot] == nil {
+                            indirectImports += 1
+                            edge = .init(caller:function.start,instruction:pc,target:candidate.slot,importedName:slot.name,
+                                         resolution:"relocated import pointer",pointerSlot:candidate.slot)
+                        } else if !relative.limited, let target = relative.slots[candidate.slot],
+                                  slots[candidate.slot] == nil, starts.contains(target) {
+                            indirectInternal += 1
+                            edge = .init(caller:function.start,instruction:pc,target:target,importedName:nil,
+                                         resolution:"RELATIVE function pointer",pointerSlot:candidate.slot)
+                        } else { indirectUnresolved += 1; continue }
+                        if candidate.fixedTable { fixedTables += 1 }
+                    } else { continue }
+                    if direct+imported+indirectInternal+indirectImports > maxEdges { return empty(roots:roots.count,limited:true) }
                     adjacency[function.start,default:[]].append(edge)
                     if examples.count < maxExamples { examples.append(edge) }
                 }
@@ -217,12 +273,14 @@ enum UniversalNativeCallGraph {
                     for edge in adjacency[current] ?? [] {
                         if visits >= maxVisits { limited = true; break }
                         visits += 1
-                        if let name = edge.importedName, let slot = stubs[edge.target] {
+                        if let name = edge.importedName,
+                           let slot = edge.pointerSlot.flatMap({ slots[$0] }) ?? stubs[edge.target] {
                             if found.insert(name).inserted {
                                 routeCount += 1
                                 if routes.count < maxExamples {
                                     routes.append(.init(root:root,functions:path,importedName:name,category:slot.category,
-                                                        instruction:edge.instruction,stubVA:edge.target))
+                                                        instruction:edge.instruction,stubVA:edge.target,
+                                                        resolution:edge.resolution,pointerSlot:edge.pointerSlot))
                                 }
                             }
                         } else if path.count < maxDepth {
@@ -233,11 +291,14 @@ enum UniversalNativeCallGraph {
                     }
                 }
             }
-            if routes.count < routeCount || examples.count < direct+imported { limited = true }
+            if routes.count < routeCount || examples.count < direct+imported+indirectInternal+indirectImports { limited = true }
             return .init(scanned:true,functionCount:functions.count,overlappingFunctions:accepted.excluded,
                          stubCount:stubs.count,directEdges:direct,importEdges:imported,unresolvedCalls:unresolved,
                          rootsIndexed:rootsIndexed,rootsExpected:roots.count,routeCount:routeCount,
-                         limited:limited,edges:examples,routes:routes)
+                         limited:limited,edges:examples,routes:routes,
+                         indirectCalls:indirect,indirectInternal:indirectInternal,indirectImports:indirectImports,
+                         indirectUnresolved:indirectUnresolved,fixedTableCandidates:fixedTables,
+                         registrationShapeCandidates:registrationShapes)
         }
     }
 }
