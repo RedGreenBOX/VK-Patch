@@ -97,9 +97,10 @@ enum UniversalForwarding {
         } else {
             let wide = own.result == "D" || own.result == "J"
             let object = own.result.hasPrefix("L") || own.result.hasPrefix("[")
-            guard wide || object, body.count == 4, localCount >= (wide ? 2 : 1),
-                  body[2] == (wide ? "move-result-wide v0" : "move-result-object v0"),
-                  body[3] == (wide ? "return-wide v0" : "return-object v0") else { return nil }
+            let scalar = own.result == "I"
+            guard wide || object || scalar, body.count == 4, localCount >= (wide ? 2 : 1),
+                  body[2] == (wide ? "move-result-wide v0" : object ? "move-result-object v0" : "move-result v0"),
+                  body[3] == (wide ? "return-wide v0" : object ? "return-object v0" : "return v0") else { return nil }
         }
         return (owner+"->"+name,.init(target:call.target,opcode:call.baseOpcode,words:own.words))
     }

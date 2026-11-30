@@ -88,6 +88,7 @@ public struct UniversalPrivacyAudit: Codable, Sendable {
     public let controlFlow: UniversalControlFlowAudit?
     public let storageFlow: UniversalStorageAudit?
     public let nativeELF: UniversalNativeAudit?
+    public var networkFlow: UniversalNetworkFlowAudit? = nil
     public var total: Int { categories.reduce(0) { $0 + $1.total } }
     public var lines: [String] {
         let found = categories.filter { $0.total > 0 }
@@ -98,6 +99,7 @@ public struct UniversalPrivacyAudit: Codable, Sendable {
         result.append(contentsOf: controlFlow?.lines ?? [])
         result.append(contentsOf: storageFlow?.lines ?? [])
         result.append(contentsOf: nativeELF?.lines ?? [])
+        result.append(contentsOf: networkFlow?.lines ?? [])
         for item in found {
             let counts = item.counts.map { "\($0.kind.title) \($0.count)" }
             result.append(item.category.title + ": " + counts.joined(separator: " · "))
@@ -113,6 +115,7 @@ enum UniversalPrivacy {
         let category: Category
         let kind: Kind
         let explanation: String
+        var networkFlow: UniversalNetworkFlowAudit.Relation? = nil
     }
     private struct Family {
         let prefix: String
@@ -480,8 +483,10 @@ enum UniversalPrivacy {
         var storageFlow: UniversalStorageAudit?
         var nativeELF: UniversalNativeAudit?
         var jniIndex = UniversalJNIBridge.Index()
+        var networkFlow = UniversalNetworkFlowAudit()
         mutating func record(_ signals: [Signal], file: String, line: Int, target: String) {
             for s in signals {
+                if let relation = s.networkFlow { networkFlow.record(relation,file:file,line:line,kind:s.kind) }
                 counts[s.category, default: [:]][s.kind, default: 0] += 1
                 if (examples[s.category]?[s.kind]?.count ?? 0) < 12 {
                     examples[s.category,default: [:]][s.kind,default: []].append(.init(kind:s.kind,file:file,line:line,target:String(target.prefix(500)),explanation:s.explanation))
@@ -580,7 +585,7 @@ enum UniversalPrivacy {
                 }, examples:Kind.allCases.flatMap { examples[category]?[$0] ?? [] })
             }
             return .init(categories:categories,nativeScanned:nativeScanned,nativeExpected:nativeExpected,
-                         nativeSkipped:nativeSkipped.sorted(),archiveEntries:archiveEntries,interprocedural:interprocedural,controlFlow:controlFlow,storageFlow:storageFlow,nativeELF:nativeELF)
+                         nativeSkipped:nativeSkipped.sorted(),archiveEntries:archiveEntries,interprocedural:interprocedural,controlFlow:controlFlow,storageFlow:storageFlow,nativeELF:nativeELF,networkFlow:networkFlow)
         }
     }
 }

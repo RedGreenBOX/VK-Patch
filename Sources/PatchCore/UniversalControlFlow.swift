@@ -176,7 +176,7 @@ enum UniversalControlFlow {
             for signal in step(&state,node:node,summaries:summaries) {
                 let explanation = "CFG: согласованное происхождение значения на проанализированных входящих путях. " + signal.explanation
                 findings.append(.init(line:node.line,target:UniversalForwarding.parseCall(node.text)?.target ?? node.op,
-                    signal:.init(category:signal.category,kind:.controlFlow,explanation:explanation)))
+                    signal:.init(category:signal.category,kind:.controlFlow,explanation:explanation,networkFlow:signal.networkFlow)))
             }
         }
         return .init(status:.complete,visits:visits,findings:findings)

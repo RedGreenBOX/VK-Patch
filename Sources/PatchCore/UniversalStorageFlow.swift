@@ -69,6 +69,10 @@ enum UniversalStorageFlow {
         let bundle = "Landroid/os/Bundle;"
         add(bundle,"putString(Ljava/lang/String;Ljava/lang/String;)V",.put,3)
         add(bundle,"getString(Ljava/lang/String;)Ljava/lang/String;",.get,2)
+        add(bundle,"putInt(Ljava/lang/String;I)V",.put,3,.scalar)
+        add(bundle,"getInt(Ljava/lang/String;)I",.get,2,.scalar)
+        add(bundle,"putLong(Ljava/lang/String;J)V",.put,4,.wide)
+        add(bundle,"getLong(Ljava/lang/String;)J",.get,2,.wide)
         add(bundle,"putDouble(Ljava/lang/String;D)V",.put,4,.wide)
         add(bundle,"getDouble(Ljava/lang/String;)D",.get,2,.wide)
         add(bundle,"remove(Ljava/lang/String;)V",.remove,2)
@@ -83,6 +87,10 @@ enum UniversalStorageFlow {
         }
         let json = "Lorg/json/JSONObject;"
         add(json,"put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;",.put,3)
+        add(json,"put(Ljava/lang/String;I)Lorg/json/JSONObject;",.put,3,.scalar)
+        add(json,"getInt(Ljava/lang/String;)I",.get,2,.scalar)
+        add(json,"put(Ljava/lang/String;J)Lorg/json/JSONObject;",.put,4,.wide)
+        add(json,"getLong(Ljava/lang/String;)J",.get,2,.wide)
         add(json,"put(Ljava/lang/String;D)Lorg/json/JSONObject;",.put,4,.wide)
         add(json,"getString(Ljava/lang/String;)Ljava/lang/String;",.get,2)
         add(json,"getDouble(Ljava/lang/String;)D",.get,2,.wide)
@@ -92,7 +100,15 @@ enum UniversalStorageFlow {
     }()
     static let containerSinks = [
         "Lcom/google/firebase/analytics/FirebaseAnalytics;->logEvent(Ljava/lang/String;Landroid/os/Bundle;)V":"Landroid/os/Bundle;",
-        "Lio/appmetrica/analytics/AppMetrica;->reportEvent(Ljava/lang/String;Ljava/util/Map;)V":"Ljava/util/HashMap;"
+        "Lio/appmetrica/analytics/AppMetrica;->reportEvent(Ljava/lang/String;Ljava/util/Map;)V":"Ljava/util/HashMap;",
+        "Lcom/yandex/metrica/YandexMetrica;->reportEvent(Ljava/lang/String;Ljava/util/Map;)V":"Ljava/util/HashMap;",
+        "Lcom/appsflyer/AppsFlyerLib;->logEvent(Landroid/content/Context;Ljava/lang/String;Ljava/util/Map;)V":"Ljava/util/HashMap;"
+    ]
+    static let containerArguments = [
+        "Lcom/google/firebase/analytics/FirebaseAnalytics;->logEvent(Ljava/lang/String;Landroid/os/Bundle;)V":2,
+        "Lio/appmetrica/analytics/AppMetrica;->reportEvent(Ljava/lang/String;Ljava/util/Map;)V":1,
+        "Lcom/yandex/metrica/YandexMetrica;->reportEvent(Ljava/lang/String;Ljava/util/Map;)V":1,
+        "Lcom/appsflyer/AppsFlyerLib;->logEvent(Landroid/content/Context;Ljava/lang/String;Ljava/util/Map;)V":3
     ]
     static func key(_ token: String) -> String? {
         guard token.count >= 2, token.count <= 130, token.first == "\"", token.last == "\"" else { return nil }
@@ -142,7 +158,7 @@ enum UniversalStorageFlow {
                 }
                 header = nil
             } else if header != nil {
-                if ["iput-","aput-","->putString(","->putDouble(","->put("].contains(where:{line.contains($0)}) { candidate = true }
+                if ["iput-","aput-","->putString(","->putDouble(","->putInt(","->putLong(","->put("].contains(where:{line.contains($0)}) { candidate = true }
                 if line.hasPrefix(":") || line.hasPrefix("if-") || line.hasPrefix("goto") || line.contains("switch") ||
                     line.hasPrefix(".catch") || line.hasPrefix(".annotation") || line.hasPrefix(".subannotation") ||
                     line.hasPrefix(".array-data") || line.hasPrefix("fill-array-data") { rejected = true }

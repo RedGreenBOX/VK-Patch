@@ -1,3 +1,9 @@
+# 0.88.0
+
+- Extend network data provenance with scalar MTU/port/interface/IPv4 parameters, operator strings and long network handles; track exact conversions and Bundle/JSON storage.
+- Add structured network flow observations distinguishing known telemetry event APIs from ordinary WebView request arguments, with existing optional rule categories only where applicable.
+- Preserve metadata in CFG and simple wrappers, expand AppsFlyer/Yandex Metrica sink coverage, add regression fixtures. CI deferred; no new automatic network modification rules.
+
 # 0.87.0
 
 - Add sweep gradients and repeat/mirror tiles via bounded device-space sampling, retaining native clamp rendering.

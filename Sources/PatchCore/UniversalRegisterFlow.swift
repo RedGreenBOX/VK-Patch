@@ -4,7 +4,7 @@ import Foundation
 /// source/transform/sink APIs and supported register moves are modeled.
 /// Branch targets and unknown instructions invalidate state. Never changes APKs.
 enum UniversalRegisterFlow {
-    enum Shape: Equatable { case object, wide }
+    enum Shape: Equatable { case object, wide, scalar }
     struct Source {
         let category: PrivacyCategory
         let opcode: String
@@ -12,6 +12,19 @@ enum UniversalRegisterFlow {
         let shape: Shape
     }
     static let sources: [String:Source] = [
+        "Landroid/net/LinkProperties;->getMtu()I": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.scalar),
+        "Ljava/net/NetworkInterface;->getMTU()I": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.scalar),
+        "Ljava/net/NetworkInterface;->getIndex()I": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.scalar),
+        "Landroid/net/ProxyInfo;->getPort()I": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.scalar),
+        "Landroid/net/NetworkInfo;->getType()I": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.scalar),
+        "Landroid/net/wifi/WifiInfo;->getIpAddress()I": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.scalar),
+        "Landroid/net/LinkAddress;->getPrefixLength()I": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.scalar),
+        "Landroid/net/Network;->getNetworkHandle()J": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.wide),
+        "Landroid/telephony/TelephonyManager;->getNetworkOperator()Ljava/lang/String;": .init(category:.identifiers,opcode:"invoke-virtual",words:1,shape:.object),
+        "Landroid/telephony/TelephonyManager;->getSimOperator()Ljava/lang/String;": .init(category:.identifiers,opcode:"invoke-virtual",words:1,shape:.object),
+        "Landroid/telephony/TelephonyManager;->getNetworkOperatorName()Ljava/lang/String;": .init(category:.identifiers,opcode:"invoke-virtual",words:1,shape:.object),
+        "Landroid/telephony/TelephonyManager;->getSimOperatorName()Ljava/lang/String;": .init(category:.identifiers,opcode:"invoke-virtual",words:1,shape:.object),
+
         "Landroid/net/LinkProperties;->getInterfaceName()Ljava/lang/String;": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.object),
         "Ljava/net/NetworkInterface;->getName()Ljava/lang/String;": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.object),
         "Ljava/net/NetworkInterface;->getDisplayName()Ljava/lang/String;": .init(category:.vpn,opcode:"invoke-virtual",words:1,shape:.object),
@@ -46,6 +59,10 @@ enum UniversalRegisterFlow {
         let description: String
     }
     static let sinks: [String:Sink] = [
+        "Lcom/yandex/metrica/YandexMetrica;->reportEvent(Ljava/lang/String;)V": .init(opcode:"invoke-static",words:1,arguments:[0],description:"событие Yandex Metrica"),
+        "Lcom/yandex/metrica/YandexMetrica;->reportEvent(Ljava/lang/String;Ljava/util/Map;)V": .init(opcode:"invoke-static",words:2,arguments:[1],description:"Map события Yandex Metrica"),
+        "Lcom/appsflyer/AppsFlyerLib;->logEvent(Landroid/content/Context;Ljava/lang/String;Ljava/util/Map;)V": .init(opcode:"invoke-virtual",words:4,arguments:[2,3],description:"событие AppsFlyer"),
+
         "Lcom/google/firebase/analytics/FirebaseAnalytics;->logEvent(Ljava/lang/String;Landroid/os/Bundle;)V": .init(opcode:"invoke-virtual",words:3,arguments:[2],description:"Bundle аналитического события"),
         "Lio/appmetrica/analytics/AppMetrica;->reportEvent(Ljava/lang/String;Ljava/util/Map;)V": .init(opcode:"invoke-static",words:2,arguments:[1],description:"Map аналитического события"),
         "Lio/appmetrica/analytics/AppMetrica;->setLocation(Landroid/location/Location;)V": .init(opcode:"invoke-static",words:1,arguments:[0],description:"передача Location в аналитический SDK"),
@@ -65,6 +82,13 @@ enum UniversalRegisterFlow {
         let input: Shape
     }
     static let transforms: [String:Transform] = [
+        "Ljava/lang/String;->valueOf(I)Ljava/lang/String;": .init(opcode:"invoke-static",words:1,input:.scalar),
+        "Ljava/lang/Integer;->toString(I)Ljava/lang/String;": .init(opcode:"invoke-static",words:1,input:.scalar),
+        "Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;": .init(opcode:"invoke-static",words:1,input:.scalar),
+        "Ljava/lang/String;->valueOf(J)Ljava/lang/String;": .init(opcode:"invoke-static",words:2,input:.wide),
+        "Ljava/lang/Long;->toString(J)Ljava/lang/String;": .init(opcode:"invoke-static",words:2,input:.wide),
+        "Ljava/lang/Long;->valueOf(J)Ljava/lang/Long;": .init(opcode:"invoke-static",words:2,input:.wide),
+
         "Ljava/lang/String;->valueOf(D)Ljava/lang/String;": .init(opcode:"invoke-static",words:2,input:.wide),
         "Ljava/lang/Double;->toString(D)Ljava/lang/String;": .init(opcode:"invoke-static",words:2,input:.wide),
         "Ljava/lang/String;->valueOf(Ljava/lang/Object;)Ljava/lang/String;": .init(opcode:"invoke-static",words:1,input:.object),
@@ -239,7 +263,7 @@ enum UniversalRegisterFlow {
                 guard parts.count == 1, let dst = reg(parts[0]) else { barrier(); return }
                 let wide = op == "move-result-wide"
                 guard !wide || dst+1 < (total ?? 0) else { barrier(); return }
-                let expected: Shape? = op == "move-result-object" ? .object : wide ? .wide : nil
+                let expected: Shape = op == "move-result-object" ? .object : wide ? .wide : .scalar
                 write(dst,width:wide ? 2 : 1,value:result?.shape == expected ? result : nil)
                 return
             }
@@ -249,7 +273,7 @@ enum UniversalRegisterFlow {
                 guard parts.count == 2, let dst = reg(parts[0]), let src = reg(parts[1]) else { barrier(); return }
                 let wide = wideMoves.contains(op)
                 guard !wide || (dst+1 < (total ?? 0) && src+1 < (total ?? 0)) else { barrier(); return }
-                let shape: Shape? = wide ? .wide : objectMoves.contains(op) ? .object : nil
+                let shape: Shape = wide ? .wide : objectMoves.contains(op) ? .object : .scalar
                 let value = values[src]
                 let alias = memory?.aliases[src], key = memory?.keys[src], integer = memory?.ints[src]
                 write(dst,width:wide ? 2 : 1,value:value?.shape == shape ? value : nil)
@@ -321,7 +345,8 @@ enum UniversalRegisterFlow {
                     let argument = arguments[i]
                     var traces: [Trace] = []
                     if let trace = values[argument], trace.shape == .object { traces.append(trace) }
-                    if let kind = UniversalStorageFlow.containerSinks[target], let id = memory?.aliases[argument],
+                    if let kind = UniversalStorageFlow.containerSinks[target], UniversalStorageFlow.containerArguments[target] == i,
+                       let id = memory?.aliases[argument],
                        let object = memory?.objects[id], object.ready, object.type == kind {
                         for key in object.slots.keys.sorted() {
                             if let value = object.slots[key], !traces.contains(value) { traces.append(value) }
@@ -338,7 +363,9 @@ enum UniversalRegisterFlow {
                     let chain = trace.forwarding.isEmpty ? "" : " Статические обёртки: " + trace.forwarding.joined(separator:" → ") + "; переходов: " + String(trace.hops) + "."
                     let kind: PrivacyEvidenceKind = trace.storage > 0 ? .storageFlow : trace.forwarding.isEmpty ? .registerFlow : .interproceduralFlow
                     let stored = trace.storage > 0 ? " Локальные операции хранения: " + String(trace.storage) + "." : ""
-                    signals.append(.init(category:category,kind:kind,explanation:explanation+chain+stored))
+                    let network = UniversalNetworkFlowAudit.classify(source:trace.source,sourceLine:trace.line,
+                        sink:target,argument:i,forwarded:!trace.forwarding.isEmpty)
+                    signals.append(.init(category:category,kind:kind,explanation:explanation+chain+stored,networkFlow:network))
                     }
                 }
                 barrier()
