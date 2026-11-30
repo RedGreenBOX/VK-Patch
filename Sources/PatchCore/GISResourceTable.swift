@@ -297,11 +297,17 @@ extension GISResourceTable {
                     }
                     guard offset % 4 == 0, offset <= c.end-base-8 else { throw invalid }
                     let e = base+offset, size = r.h(e), entryFlags = r.h(e+2)
-                    // Complex bags and compact entries are not file icons.
-                    // Unsupported compact encoding falls back to aapt2.
-                    if entryFlags & 9 != 0 { continue }
-                    guard size == 8, e <= c.end-16, r.h(e+8) == 8, data[e+10] == 0 else { throw invalid }
-                    let valueType = data[e+11], payload = r.w(e+12)
+                    if entryFlags & 1 != 0 { continue }
+                    let valueType: UInt8, payload: Int
+                    if entryFlags & 8 != 0 {
+                        // AOSP ResTable_entry::Compact: key u16, flags/type
+                        // u16, inline u32 value; no trailing Res_value.
+                        valueType = UInt8(entryFlags >> 8)
+                        payload = r.w(e+4)
+                    } else {
+                        guard size == 8, e <= c.end-16, r.h(e+8) == 8, data[e+10] == 0 else { throw invalid }
+                        valueType = data[e+11]; payload = r.w(e+12)
+                    }
                     let value: APKIconLookup.Value
                     switch valueType {
                     case 1,7:
@@ -312,8 +318,16 @@ extension GISResourceTable {
                         let path = strings[payload]
                         guard path.hasPrefix("res/") else { continue }
                         value = .file(path)
-                    case 0x1c...0x1f:
+                    case 0x1c:
                         value = .color(UInt32(payload))
+                    case 0x1d:
+                        value = .color(UInt32(payload) | 0xff000000)
+                    case 0x1e:
+                        let v = UInt32(payload)
+                        value = .color(((v>>12)&15)*17<<24 | ((v>>8)&15)*17<<16 | ((v>>4)&15)*17<<8 | (v&15)*17)
+                    case 0x1f:
+                        let v = UInt32(payload)
+                        value = .color(0xff000000 | ((v>>8)&15)*17<<16 | ((v>>4)&15)*17<<8 | (v&15)*17)
                     default: continue
                     }
                     let id = UInt32(packageID << 24 | kind << 16 | index)

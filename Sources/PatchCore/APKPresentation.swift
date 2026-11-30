@@ -14,7 +14,25 @@ public struct APKPresentation: Sendable {
                 APKIconLookup.Source(url: $0.url, archive: $0.inventory)
             }
             let native = APKIconLookup.icons(sources: sources)
-            return (identity, APKPresentation(packagedIcons: Array((native + (preview?.icons ?? [])).prefix(8))))
+            var icons: [Data] = []
+            for item in native + (preview?.icons ?? []) where APKIconLookup.validRaster(item) && !icons.contains(item) {
+                icons.append(item)
+                if icons.count == 8 { break }
+            }
+            if icons.isEmpty {
+                // A density split may contain the launcher bitmap but no usable
+                // resource table of its own. Only conventional launcher names.
+                for source in sources {
+                    for path in launcherPaths(source.archive).prefix(16) {
+                        guard let size = source.archive.entries[path]?.size, (1...UInt64(4*1024*1024)).contains(size),
+                              let bytes = try? APKInspector.readEntry(source.url,name:path,maxBytes:Int(size)),
+                              UInt64(bytes.count) == size, APKIconLookup.validRaster(bytes) else { continue }
+                        icons.append(bytes); break
+                    }
+                    if !icons.isEmpty { break }
+                }
+            }
+            return (identity, APKPresentation(packagedIcons: icons))
         }
     }
 
@@ -66,15 +84,9 @@ public struct APKPresentation: Sendable {
                 }
             }
         }
-        let launcherNames: Set<String> = ["ic_launcher", "ic_launcher_round", "launcher_icon", "app_icon"]
-        candidates += archive.entries.keys.filter { path in
-            let url = URL(fileURLWithPath: path)
-            let parent = url.deletingLastPathComponent().lastPathComponent
-            return path.hasPrefix("res/") && (parent.hasPrefix("mipmap") || parent.hasPrefix("drawable")) &&
-                launcherNames.contains(url.deletingPathExtension().lastPathComponent)
-        }.sorted { (archive.entries[$0]?.size ?? 0, $0) > (archive.entries[$1]?.size ?? 0, $1) }
+        candidates += Self.launcherPaths(archive)
 
-        let limit = 2 * 1024 * 1024
+        let limit = 4 * 1024 * 1024
         var seen = Set<String>()
         var images: [Data] = []
         for path in candidates where seen.insert(path).inserted {
@@ -82,11 +94,22 @@ public struct APKPresentation: Sendable {
             guard path.hasPrefix("res/"), path.rangeOfCharacter(from: CharacterSet(charactersIn: "*?[]")) == nil,
                   isRaster(path), let entry = archive.entries[path], (1...UInt64(limit)).contains(entry.size),
                   let data = try? APKInspector.readEntry(input, name: path, maxBytes: limit),
-                  UInt64(data.count) == entry.size else { continue }
+                  UInt64(data.count) == entry.size, APKIconLookup.validRaster(data) else { continue }
             images.append(data)
             if images.count == 4 { break }
         }
         icons = images
+    }
+
+    private static func launcherPaths(_ archive: APKArchive) -> [String] {
+        let names: Set<String> = ["ic_launcher","ic_launcher_round","launcher_icon","app_icon"]
+        let raster: Set<String> = ["png","webp","jpg","jpeg"]
+        return archive.entries.keys.filter { path in
+            let url = URL(fileURLWithPath:path), parent = url.deletingLastPathComponent().lastPathComponent
+            return path.hasPrefix("res/") && (parent.hasPrefix("mipmap") || parent.hasPrefix("drawable")) &&
+                path.rangeOfCharacter(from:CharacterSet(charactersIn:"*?[]")) == nil &&
+                raster.contains(url.pathExtension.lowercased()) && names.contains(url.deletingPathExtension().lastPathComponent)
+        }.sorted { (archive.entries[$0]?.size ?? 0,$0) > (archive.entries[$1]?.size ?? 0,$1) }
     }
 
     static func iconPaths(from badging: String) -> [String] {

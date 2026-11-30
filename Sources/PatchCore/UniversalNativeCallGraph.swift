@@ -38,6 +38,7 @@ public struct UniversalNativeGraphAudit: Codable, Sendable {
     public var indirectUnresolved: Int? = nil
     public var fixedTableCandidates: Int? = nil
     public var registrationShapeCandidates: Int? = nil
+    public var bufferFlow: UniversalNativeBufferAudit? = nil
     public var lines: [String] {
         var result = ["  Граф ARM64: " + (scanned ? "проверен" : "не проверен") + "; функций \(functionCount), пересекающихся \(overlappingFunctions), PLT/GOT-кандидатов \(stubCount).",
                       "  BL: внутренних \(directEdges), к импортам \(importEdges), не разрешено \(unresolvedCalls); JNI-корней \(rootsIndexed)/\(rootsExpected), маршрутов \(routeCount)."]
@@ -45,6 +46,7 @@ public struct UniversalNativeGraphAudit: Codable, Sendable {
             result.append("  BLR: \(count), внутренние \(indirectInternal ?? 0), импорты \(indirectImports ?? 0), не разрешено \(indirectUnresolved ?? 0); фиксированные таблицы \(fixedTableCandidates ?? 0).")
             result.append("  JNI: кандидаты LDR из x0 → слот 215 → BLR: \(registrationShapeCandidates ?? 0).")
         }
+        result.append(contentsOf:bufferFlow?.lines ?? [])
         if limited { result.append("  Граф ограничен бюджетом; покрытие неполное.") }
         result.append("  Маршрут по статическим BL/BLR и шаблонам PLT/GOT не подтверждает достижимость внутри функции, исполнение или передачу данных.")
         for route in routes.prefix(24) {
@@ -217,6 +219,7 @@ enum UniversalNativeCallGraph {
             var indirect = 0, indirectInternal = 0, indirectImports = 0, indirectUnresolved = 0
             var fixedTables = 0, registrationShapes = 0
             var direct = 0, imported = 0, unresolved = 0
+            var bufferAudit = UniversalNativeBufferAudit()
             for function in functions {
                 for delta in stride(from:0,to:Int(function.size),by:4) {
                     let pc = function.start+UInt64(delta)
@@ -254,6 +257,13 @@ enum UniversalNativeCallGraph {
                     adjacency[function.start,default:[]].append(edge)
                     if examples.count < maxExamples { examples.append(edge) }
                 }
+            }
+            // Scan only local, adjacent buffer reuse across known imported
+            // calls. No interprocedural register/memory effects are inferred.
+            for function in functions {
+                let calls = adjacency[function.start] ?? []
+                guard calls.contains(where:{ $0.importedName.map { UniversalNativeBufferFlow.sources[$0] != nil } ?? false }) else { continue }
+                UniversalNativeBufferFlow.inspect(function:function,calls:calls,word:u32,audit:&bufferAudit)
             }
             // BFS from known JNI entries only; each root has a bounded search,
             // cycles are visited once. No intra-function reachability assumed.
@@ -298,7 +308,7 @@ enum UniversalNativeCallGraph {
                          limited:limited,edges:examples,routes:routes,
                          indirectCalls:indirect,indirectInternal:indirectInternal,indirectImports:indirectImports,
                          indirectUnresolved:indirectUnresolved,fixedTableCandidates:fixedTables,
-                         registrationShapeCandidates:registrationShapes)
+                         registrationShapeCandidates:registrationShapes,bufferFlow:bufferAudit)
         }
     }
 }

@@ -1,3 +1,9 @@
+# 0.82.0
+
+- Fix APK icons for compact resources.arsc entries, invalid raster candidates, activity fallback and density splits; bound image decoding and cache resource reads.
+- Add narrow native buffer-reuse diagnostics for known output-buffer APIs and network calls using ABI-preserved register candidates. No runtime or full dataflow claim.
+- Add regression fixtures; CI intentionally deferred.
+
 # 0.81.0
 
 - Verify all six selected MAX MyTracker setter instruction forms directly from DEX, resolving field IDs and checking registers, literal, return and absence of exception handlers.

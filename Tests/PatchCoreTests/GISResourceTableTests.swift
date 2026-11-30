@@ -3,7 +3,7 @@ import XCTest
 @testable import PatchCore
 
 final class GISResourceTableTests: XCTestCase {
-    private func fixture() -> Data {
+    private func fixture(compact: Bool = false) -> Data {
         func h(_ n: Int) -> [UInt8] { [UInt8(truncatingIfNeeded: n), UInt8(truncatingIfNeeded: n >> 8)] }
         func w(_ n: Int) -> [UInt8] { h(n) + h(n >> 16) }
         func chunk(_ kind: Int, _ header: Int, _ body: [UInt8]) -> [UInt8] {
@@ -19,13 +19,15 @@ final class GISResourceTableTests: XCTestCase {
             return chunk(1,28,w(strings.count)+w(0)+w(256)+w(28+offsets.count)+w(0)+offsets+data)
         }
         func entry(_ key: Int,_ kind: UInt8,_ value: Int) -> [UInt8] {
-            h(8)+h(0)+w(key)+h(8)+[0,kind]+w(value)
+            if compact { return h(key)+h(8 | Int(kind)<<8)+w(value) }
+            return h(8)+h(0)+w(key)+h(8)+[0,kind]+w(value)
         }
         let globals = pool(["res/a.xml","res/b.xml"])
         let types = pool(["layout"])
         let keys = pool(["other","zvuk_a","zvuk_b"])
         let header = [UInt8(1),0,0,0] + w(3) + w(36) + w(4)
-        let offsets = w(0)+w(16)+w(32)
+        let stride = compact ? 8 : 16
+        let offsets = w(0)+w(stride)+w(stride*2)
         let table = chunk(0x201,24,header+offsets+entry(0,1,0x7f010001)+entry(1,3,0)+entry(2,3,1))
         var package = w(127)+Array(repeating: UInt8(0),count:256)
         package += w(288)+w(0)+w(288+types.count)+w(0)+w(0)
@@ -40,6 +42,12 @@ final class GISResourceTableTests: XCTestCase {
         XCTAssertThrowsError(try GISResourceTable.iconValues(Data(fixture().dropLast())))
     }
 
+    func testCompactIconEntries() throws {
+        let values = try GISResourceTable.iconValues(fixture(compact:true))
+        XCTAssertEqual(values[0x7f010000]?.first?.value,.reference(0x7f010001))
+        XCTAssertEqual(values[0x7f010001]?.first?.value,.file("res/a.xml"))
+        XCTAssertEqual(values[0x7f010002]?.first?.value,.file("res/b.xml"))
+    }
     func testTableRootsAndRegisteredFiles() throws {
         let data = fixture()
         let report = try GISResourceTable.inspect(data, files: ["res/a.xml":10,"res/b.xml":20,"res/orphan":4])
