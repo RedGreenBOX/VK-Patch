@@ -29,6 +29,13 @@ enum MAX6936Profile {
               action: .guardedNoReport(false, ["Lzo4;->h()Lc2n;", "Lc2n;->a(Lpid;)V"]))
     ]
 
+    static let uploadAction = "ru.ok.android.onelog.action.UPLOAD"
+    static let uploadService = "Lru/ok/android/onelog/UploadService;"
+    static let enqueueCall = "invoke-virtual {v0, v2, v3}, Landroid/app/job/JobScheduler;->enqueue(Landroid/app/job/JobInfo;Landroid/app/job/JobWorkItem;)I"
+    static let schedulingRules: [PrivacyProfile.Rule] = [
+        .init(patch: .maxOneLogScheduling, owner: "Lc2n;", signature: "d()V", action: .maxOneLogEnqueue)
+    ]
+
     static let configOwner = "Lcom/my/tracker/MyTrackerConfig;"
     static let settingsOwner = "Lssk;"
     static let autoFields: [(String, String)] = [
@@ -109,6 +116,29 @@ enum MAX6936Profile {
                   lines == ["iget-object v0, p0, " + configOwner + "->a:" + settingsOwner,
                             "iput p1, v0, " + settingsOwner + "->f:I", "return-object p0"] else { return nil }
             result.insert("    const/4 p1, 0x0", at: indices[1])
+        case .maxOneLogEnqueue:
+            // Verify dedicated intent and unused result. Preserve locks,
+            // cleanup, flags, and exception handling. Never hook globally.
+            guard rule.owner == "Lc2n;", rule.signature == "d()V",
+                  [".locals 5", ".registers 6"].contains(reg),
+                  lines.filter({ $0.hasSuffix(", \"" + uploadAction + "\"") }).count == 1,
+                  lines.contains("const-string v2, \"one-log\""),
+                  lines.contains("const-string v1, \"trigger\""),
+                  lines.contains("const-class v1, " + uploadService),
+                  lines.contains("invoke-virtual {v1, v2}, Landroid/content/Intent;->setAction(Ljava/lang/String;)Landroid/content/Intent;"),
+                  ["v5", "p0"].contains(where: { register in
+                      lines.contains("invoke-virtual {" + register + ", v0, v1}, Landroid/content/Intent;->setClass(Landroid/content/Context;Ljava/lang/Class;)Landroid/content/Intent;")
+                  }),
+                  lines.filter({ $0.contains("Landroid/app/job/JobScheduler;->enqueue(") }).count == 1,
+                  let callIndex = lines.firstIndex(of: enqueueCall) else { return nil }
+            let before = lines[..<callIndex].filter { !$0.hasPrefix(":") && !$0.hasPrefix(".") }
+            let after = lines.dropFirst(callIndex + 1).filter { !$0.hasPrefix(":") && !$0.hasPrefix(".") }
+            guard ["v5", "p0"].contains(where: { register in
+                      before.last == "invoke-direct {v3, " + register + "}, Landroid/app/job/JobWorkItem;-><init>(Landroid/content/Intent;)V"
+                  }),
+                  after.first == "monitor-exit v1", lines.contains("monitor-enter v1"),
+                  lines.contains(where: { $0.hasPrefix(".catchall ") }) else { return nil }
+            result[indices[callIndex]] = "    nop"
         case .maxDailyPermissionEvent:
             guard rule.owner == "Lone/me/android/DailyAnalyticsWorker;", rule.signature == "e()Ltka;",
                   [".locals 12", ".registers 13"].contains(reg),
@@ -126,7 +156,7 @@ enum MAX6936Profile {
         return result
     }
 
-    static let rules: [PrivacyProfile.Rule] = oneLogRules + configRules + locationRules + dailyRules + [
+    static let rules: [PrivacyProfile.Rule] = oneLogRules + schedulingRules + configRules + locationRules + dailyRules + [
         .init(patch: .maxTrackerStartup, owner: tracker,
               signature: "initTracker(Ljava/lang/String;Landroid/app/Application;)V",
               action: .guardedNoReport(true, [

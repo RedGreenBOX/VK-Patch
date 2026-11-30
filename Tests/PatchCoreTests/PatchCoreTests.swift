@@ -668,11 +668,11 @@ extension PatchCoreTests {
 }
 
 extension PatchCoreTests {
-    func testWholeCatalogHas226DistinctRulesAcross57Categories() throws {
+    func testWholeCatalogHas227DistinctRulesAcross58Categories() throws {
         try RuleCatalog.validate()
-        XCTAssertEqual(RuleCatalog.entries.count, 226)
-        XCTAssertEqual(Set(RuleCatalog.entries.map(\.ruleID)).count, 226)
-        XCTAssertEqual(Set(RuleCatalog.entries.map(\.patch)).count, 57)
+        XCTAssertEqual(RuleCatalog.entries.count, 227)
+        XCTAssertEqual(Set(RuleCatalog.entries.map(\.ruleID)).count, 227)
+        XCTAssertEqual(Set(RuleCatalog.entries.map(\.patch)).count, 58)
         XCTAssertEqual(PrivacyProfile.byID.count, PrivacyProfile.rules.count)
     }
     func testCatalogRejectsCrossCategoryCollisionAndMissingCategory() {

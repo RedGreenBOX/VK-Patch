@@ -8,11 +8,45 @@ import FoundationXML
 final class MAXProfileTests: XCTestCase {
     func testProfileDoesNotExposeUnrelatedPatches() throws {
         XCTAssertEqual(ApplicationProfile(rawValue: "ru.oneme.app"), .maxMessenger)
-        XCTAssertEqual(Set(ApplicationProfile.maxMessenger.patches), [.videoMyTracker, .maxTrackerStartup, .maxTracer, .maxOneLog, .maxTrackerConfig, .maxDailyAnalytics, .maxTrackerLocation, .maxTracerStorage, .manifestPrivacy])
+        XCTAssertEqual(Set(ApplicationProfile.maxMessenger.patches), [.videoMyTracker, .maxTrackerStartup, .maxTracer, .maxOneLog, .maxTrackerConfig, .maxDailyAnalytics, .maxTrackerLocation, .maxTracerStorage, .maxOneLogScheduling, .manifestPrivacy])
         XCTAssertEqual(ApplicationProfile.maxMessenger.recommended, [.videoMyTracker])
         XCTAssertFalse(ApplicationProfile.vk.patches.contains(.maxTracer))
         XCTAssertFalse(ApplicationProfile.video.patches.contains(.maxTrackerStartup))
         try RuleCatalog.validate()
+    }
+
+    func testOneLogSchedulerPreservesJobHandlingAndRejectsSharedJobs() throws {
+        let rule = try XCTUnwrap(MAX6936Profile.schedulingRules.first)
+        let body = [
+            "const-string v2, \"ru.ok.android.onelog.action.UPLOAD\"",
+            "invoke-virtual {v1, v2}, Landroid/content/Intent;->setAction(Ljava/lang/String;)Landroid/content/Intent;",
+            "const-string v2, \"one-log\"",
+            "const-string v1, \"trigger\"",
+            "const-class v1, Lru/ok/android/onelog/UploadService;",
+            "invoke-virtual {p0, v0, v1}, Landroid/content/Intent;->setClass(Landroid/content/Context;Ljava/lang/Class;)Landroid/content/Intent;",
+            "monitor-enter v1", ":try_start_0",
+            "invoke-direct {v3, p0}, Landroid/app/job/JobWorkItem;-><init>(Landroid/content/Intent;)V",
+            MAX6936Profile.enqueueCall, "monitor-exit v1", ":try_end_0",
+            ".catchall {:try_start_0 .. :try_end_0} :catchall_0",
+            "return-void", ":catchall_0", "move-exception p0", "monitor-exit v1", "throw p0"
+        ]
+        let output = try XCTUnwrap(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 5", code: body))
+        var expected = body; expected[9] = "    nop"
+        XCTAssertEqual(output, expected)
+        XCTAssertNil(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 5", code: output))
+        XCTAssertNil(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 5", code: body + [MAX6936Profile.enqueueCall]))
+        var wrong = body; wrong[4] = "const-class v1, Lother/Service;"
+        XCTAssertNil(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 5", code: wrong))
+        wrong = body; wrong.insert("move-result v0", at: 10)
+        XCTAssertNil(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 5", code: wrong))
+        let input = ".class public Lc2n;\n.super Ljava/lang/Object;\n.method public final d()V\n    .locals 5\n" + body.joined(separator: "\n") + "\n.end method\n"
+        let (patched, hits) = Engine.transformSmali(input, selected: [.maxOneLogScheduling], file: "fixture", structuralOnly: true)
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertFalse(patched.contains(MAX6936Profile.enqueueCall))
+        XCTAssertTrue(patched.contains("monitor-exit v1"))
+        XCTAssertTrue(CompatibilityCatalog.assess(selected: [.maxOneLogScheduling], hits: hits, candidates: [], profile: .maxMessenger)[0].ready)
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.maxOneLog], file: "fixture", structuralOnly: true).0, input)
+        XCTAssertFalse(ApplicationProfile.maxMessenger.recommended.contains(.maxOneLogScheduling))
     }
 
     func testTrackerLocationSetterOnly() throws {

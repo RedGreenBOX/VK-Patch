@@ -1,3 +1,9 @@
+# 0.60.0
+
+- Add separately opted-in guarded suppression of one OneLog UploadService JobScheduler enqueue in MAX 6936; preserve lock/exception handling and other jobs, queue and service lifecycle.
+- Document remaining common Tracer and Logger entries and the corresponding older WhiteMAX differences. No broad scheduler interception or login changes.
+- Add regression tests and preserve 0.58.1 2GIS resource-reference diagnostics. Android verification pending.
+
 # 0.59.0
 
 - Add a separate universal advertising mode for standalone APKs regardless of package or version, including unknown applications.
