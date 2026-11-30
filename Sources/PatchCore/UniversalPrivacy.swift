@@ -36,7 +36,7 @@ public enum PrivacyCategory: String, Codable, CaseIterable, Sendable {
 }
 
 public enum PrivacyEvidenceKind: String, Codable, CaseIterable, Sendable {
-    case permission, manifest, sdk, api, literal, heuristic, nativeLiteral, archiveName, registerFlow, interproceduralFlow, controlFlow, storageFlow
+    case permission, manifest, sdk, api, literal, heuristic, nativeLiteral, archiveName, registerFlow, interproceduralFlow, controlFlow, storageFlow, nativeImport, nativeRelocation
     public var title: String {
         switch self {
         case .permission: return "Разрешение"
@@ -51,6 +51,8 @@ public enum PrivacyEvidenceKind: String, Codable, CaseIterable, Sendable {
         case .interproceduralFlow: return "Межпроцедурная цепочка"
         case .controlFlow: return "Цепочка через граф управления (CFG)"
         case .storageFlow: return "Локальная цепочка через хранилище"
+        case .nativeImport: return "Импорт ELF"
+        case .nativeRelocation: return "Динамическая релокация ELF"
         }
     }
 }
@@ -84,6 +86,7 @@ public struct UniversalPrivacyAudit: Codable, Sendable {
     public let interprocedural: UniversalInterproceduralAudit?
     public let controlFlow: UniversalControlFlowAudit?
     public let storageFlow: UniversalStorageAudit?
+    public let nativeELF: UniversalNativeAudit?
     public var total: Int { categories.reduce(0) { $0 + $1.total } }
     public var lines: [String] {
         let found = categories.filter { $0.total > 0 }
@@ -93,6 +96,7 @@ public struct UniversalPrivacyAudit: Codable, Sendable {
         result.append(contentsOf: interprocedural?.lines ?? [])
         result.append(contentsOf: controlFlow?.lines ?? [])
         result.append(contentsOf: storageFlow?.lines ?? [])
+        result.append(contentsOf: nativeELF?.lines ?? [])
         for item in found {
             let counts = item.counts.map { "\($0.kind.title) \($0.count)" }
             result.append(item.category.title + ": " + counts.joined(separator: " · "))
@@ -466,6 +470,7 @@ enum UniversalPrivacy {
         var interprocedural: UniversalInterproceduralAudit?
         var controlFlow: UniversalControlFlowAudit?
         var storageFlow: UniversalStorageAudit?
+        var nativeELF: UniversalNativeAudit?
         mutating func record(_ signals: [Signal], file: String, line: Int, target: String) {
             for s in signals {
                 counts[s.category, default: [:]][s.kind, default: 0] += 1
@@ -494,6 +499,10 @@ enum UniversalPrivacy {
                 ("getScanResults",.nearbyDevices),("ActivityRecognitionClient",.movement)
             ]
             var budget: UInt64 = 512 * 1024 * 1024
+            var elfBudget = UniversalNativeELF.totalBytes
+            var xrefBudget = UniversalNativeELF.totalXrefBytes
+            var elf = UniversalNativeAudit()
+            elf.expectedARM64 = native.filter { $0.hasPrefix("lib/arm64-v8a/") }.count
             let rootPath = Engine.scanPath(root.resolvingSymlinksInPath().path)
             for path in paths where path.hasPrefix("res/") || path.hasPrefix("assets/") || path.hasPrefix("lib/") {
                 record(UniversalPrivacy.nameSignals(path, kind: .archiveName), file:path,line:0,target:path)
@@ -501,6 +510,33 @@ enum UniversalPrivacy {
             for path in native {
                 defer { progress(nativeScanned + nativeSkipped.count, nativeExpected) }
                 let url = root.appendingPathComponent(path)
+                if path.hasPrefix("lib/arm64-v8a/") {
+                    if elf.libraries.count < UniversalNativeELF.maxLibraries,
+                       let entry = archive.entries[path], entry.size > 0,
+                       entry.size <= UInt64(UniversalNativeELF.maxBytes), entry.size <= UInt64(elfBudget),
+                       let info = try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+                       info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == Int(entry.size),
+                       Engine.scanPath(url.resolvingSymlinksInPath().path) == rootPath + "/" + path,
+                       let data = try? Data(contentsOf:url,options:.mappedIfSafe), UInt64(data.count) == entry.size {
+                        elfBudget -= data.count
+                        let xrefs = data.count <= UniversalNativeELF.maxXrefBytes && data.count <= xrefBudget
+                        if xrefs { xrefBudget -= data.count }
+                        do {
+                            let item = try UniversalNativeELF.inspect(data,path:path,xrefKeys:markers.map { $0.0 },scanXrefs:xrefs)
+                            elf.libraries.append(item)
+                            for imp in item.imports {
+                                record([.init(category:imp.category,kind:.nativeImport,
+                                    explanation:"Динамический символ ELF; назначение и фактический вызов не установлены.")],
+                                    file:path,line:0,target:imp.name+" @ file+0x"+String(imp.symbolOffset,radix:16))
+                                if imp.relocationCount > 0 {
+                                    record([.init(category:imp.category,kind:.nativeRelocation,
+                                        explanation:"\(imp.relocationCount) GLOB_DAT/JUMP_SLOT; адреса VA: "+imp.relocationSlots.map { "0x"+String($0,radix:16) }.joined(separator:", ")+". Это ссылки загрузчика, не вызовы.")],
+                                        file:path,line:0,target:imp.name)
+                                }
+                            }
+                        } catch { elf.libraries.append(UniversalNativeELF.failure(path,error)) }
+                    } else { elf.skipped.append(path) }
+                }
                 guard let entry = archive.entries[path], entry.size <= 128 * 1024 * 1024, entry.size <= budget,
                       let info = try? url.resourceValues(forKeys: [.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
                       info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == Int(entry.size),
@@ -515,6 +551,7 @@ enum UniversalPrivacy {
                 }
                 nativeScanned += 1
             }
+            nativeELF = elf
         }
         func report() -> UniversalPrivacyAudit {
             let categories = Category.allCases.map { category in
@@ -524,7 +561,7 @@ enum UniversalPrivacy {
                 }, examples:Kind.allCases.flatMap { examples[category]?[$0] ?? [] })
             }
             return .init(categories:categories,nativeScanned:nativeScanned,nativeExpected:nativeExpected,
-                         nativeSkipped:nativeSkipped.sorted(),archiveEntries:archiveEntries,interprocedural:interprocedural,controlFlow:controlFlow,storageFlow:storageFlow)
+                         nativeSkipped:nativeSkipped.sorted(),archiveEntries:archiveEntries,interprocedural:interprocedural,controlFlow:controlFlow,storageFlow:storageFlow,nativeELF:nativeELF)
         }
     }
 }

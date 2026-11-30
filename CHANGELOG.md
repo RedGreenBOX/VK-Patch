@@ -1,3 +1,9 @@
+# 0.74.0
+
+- Add bounded ARM64 ELF dynamic-symbol, JNI export and GLOB_DAT/JUMP_SLOT relocation diagnostics; separate import and relocation evidence with coverage and failures.
+- Reuse the existing ARM64 string-reference candidate scanner within a separate size budget. No native patches, call-graph guarantees or runtime collection claims.
+- Add synthetic ELF tests for bounds, imports, JNI exports and candidate references.
+
 # 0.73.1
 
 - Split the large SwiftUI compatibility report builder into seven independent sections to reduce type-check complexity without type erasure or omitted diagnostics.
