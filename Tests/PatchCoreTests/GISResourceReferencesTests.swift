@@ -19,7 +19,12 @@ final class GISResourceReferencesTests: XCTestCase {
         let map = chunk(0x180,8,w(Int(a)))
         let node = w(1)+w(0xffffffff)
         let attr = w(0xffffffff)+w(0)+w(0xffffffff)+h(8)+[0,1]+w(Int(b))
-        let start = chunk(0x102,16,node+w(0xffffffff)+w(0)+h(20)+h(20)+h(1)+h(0)+h(0)+h(0)+attr)
+        var startBody = node
+        startBody += w(0xffffffff)
+        startBody += w(0)
+        for value in [20, 20, 1, 0, 0, 0] { startBody += h(value) }
+        startBody += attr
+        let start = chunk(0x102, 16, startBody)
         let text = chunk(0x104,16,node+w(0)+w(0)+w(0))
         let end = chunk(0x103,16,node+w(0xffffffff)+w(0))
         let data = Data(chunk(3,8,pool+map+start+text+end))
