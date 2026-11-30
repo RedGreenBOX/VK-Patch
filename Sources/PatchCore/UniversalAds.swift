@@ -315,6 +315,7 @@ enum UniversalAds {
         let summaries = forwarding.resolve()
         var flowScanned = 0
         var cfgAudit = UniversalControlFlowAudit()
+        var storageAudit = UniversalStorageAudit()
         cfgAudit.expectedClasses = total
         if !flowFiles.isEmpty {
             for item in flowFiles.sorted(by: { $0.relative < $1.relative }) {
@@ -327,11 +328,13 @@ enum UniversalAds {
                     flowScanned += 1
                 }
                 UniversalControlFlow.scan(source,file:item.relative,summaries:summaries,audit:&cfgAudit,privacy:&privacy)
+                UniversalStorageFlow.scan(source,file:item.relative,summaries:summaries,audit:&storageAudit,privacy:&privacy)
                 if cfgAudit.scannedClasses % 1024 == 0 { progress(cfgAudit.scannedClasses,total) }
             }
             progress(cfgAudit.scannedClasses,total)
         }
         privacy?.controlFlow = cfgAudit
+        privacy?.storageFlow = storageAudit
         privacy?.interprocedural = .init(wrapperCandidates:forwarding.candidates.count,
             resolvedWrappers:summaries.count,scannedClasses:flowScanned,expectedClasses:total,truncated:forwarding.truncated)
         if let archive { privacy?.inspectArchive(root:root,archive:archive,progress:nativeProgress) }

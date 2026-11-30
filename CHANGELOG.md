@@ -1,3 +1,9 @@
+# 0.73.0
+
+- Add bounded local storage provenance for original receiver fields, object arrays, Bundle, HashMap/Map and JSONObject, with alias, overwrite and clear handling.
+- Detect exact Bundle/Map analytics sinks and single-provenance JSON serialization. Separate straight-line storage pass; report coverage and preserve existing CFG. No automatic changes or cross-method heap analysis.
+- Add storage regression tests.
+
 # 0.72.2
 
 - Preserve missing-return fix and simplify the privacy report expression that timed out on macOS.

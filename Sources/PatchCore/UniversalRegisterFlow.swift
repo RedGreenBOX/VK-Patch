@@ -36,6 +36,8 @@ enum UniversalRegisterFlow {
         let description: String
     }
     static let sinks: [String:Sink] = [
+        "Lcom/google/firebase/analytics/FirebaseAnalytics;->logEvent(Ljava/lang/String;Landroid/os/Bundle;)V": .init(opcode:"invoke-virtual",words:3,arguments:[2],description:"Bundle аналитического события"),
+        "Lio/appmetrica/analytics/AppMetrica;->reportEvent(Ljava/lang/String;Ljava/util/Map;)V": .init(opcode:"invoke-static",words:2,arguments:[1],description:"Map аналитического события"),
         "Lio/appmetrica/analytics/AppMetrica;->setLocation(Landroid/location/Location;)V": .init(opcode:"invoke-static",words:1,arguments:[0],description:"передача Location в аналитический SDK"),
         "Lcom/yandex/metrica/YandexMetrica;->setLocation(Landroid/location/Location;)V": .init(opcode:"invoke-static",words:1,arguments:[0],description:"передача Location в аналитический SDK"),
         "Lcom/google/firebase/analytics/FirebaseAnalytics;->setUserId(Ljava/lang/String;)V": .init(opcode:"invoke-virtual",words:2,arguments:[1],description:"установка идентификатора аналитики"),
@@ -67,6 +69,7 @@ enum UniversalRegisterFlow {
         var conversions = 0
         var forwarding: [String] = []
         var hops = 0
+        var storage = 0
     }
 
     struct Method {
@@ -78,6 +81,8 @@ enum UniversalRegisterFlow {
         private var steps = 0
         private var disabled = false
         private var inAnnotation = false
+        private var memory: UniversalStorageFlow.Memory?
+        private var instanceMethod = false
 
         init() {}
         var cfgReady: Bool { total != nil && !disabled && !inAnnotation }
@@ -90,12 +95,14 @@ enum UniversalRegisterFlow {
             if pending != other.pending { pending = nil }
             return old != values || oldPending != pending
         }
-        mutating func begin(_ header: String) {
+        mutating func begin(_ header: String, trackStorage: Bool = false) {
             self = Method()
+            if trackStorage { memory = .init() }
             let words = header.split(whereSeparator:\.isWhitespace)
             guard let sig = words.last, let open = sig.firstIndex(of:"("),
                   let close = sig[open...].firstIndex(of:")") else { disabled = true; return }
             let chars = Array(sig[sig.index(after:open)..<close])
+            instanceMethod = !words.contains("static") && !sig.hasPrefix("<")
             var index = 0, count = words.contains("static") ? 0 : 1
             while index < chars.count {
                 var array = false
@@ -115,6 +122,7 @@ enum UniversalRegisterFlow {
         private mutating func barrier() {
             values.removeAll(keepingCapacity:true)
             pending = nil
+            memory?.clear()
         }
         private mutating func tick() -> Bool {
             guard !disabled else { return false }
@@ -150,7 +158,8 @@ enum UniversalRegisterFlow {
             // Invalidate wide values on either word overwrite, including p/v aliases.
             if values[index-1]?.shape == .wide { values.removeValue(forKey:index-1) }
             values.removeValue(forKey:index)
-            if width == 2 { values.removeValue(forKey:index+1) }
+            memory?.overwrite(index)
+            if width == 2 { values.removeValue(forKey:index+1); memory?.overwrite(index+1) }
             if let value { values[index] = value }
         }
 
@@ -173,11 +182,49 @@ enum UniversalRegisterFlow {
                 let count = op == ".locals" ? n+p : n
                 guard count <= 65535, count >= p else { disabled = true; return }
                 total = count; locals = count-p
+                if instanceMethod { memory?.aliases[count-p] = 0; memory?.objects[0] = .init(type:"this",length:nil,ready:true) }
                 return
             }
             let result = pending; pending = nil
             let operands = text.dropFirst(op.count).split(separator:"#",maxSplits:1).first.map(String.init) ?? ""
             let parts = operands.components(separatedBy:",")
+            if memory != nil {
+                if op == "new-instance" || op == "new-array" {
+                    let array = op == "new-array"
+                    guard parts.count == (array ? 3 : 2), let dst = reg(parts[0]), let last = parts.last else { barrier(); return }
+                    let type = last.trimmingCharacters(in:.whitespaces)
+                    let length = array ? reg(parts[1]).flatMap { memory?.ints[$0] } : nil
+                    guard array ? (length != nil && (type.hasPrefix("[L") || type.hasPrefix("[["))) : UniversalStorageFlow.types.contains(type) else { barrier(); return }
+                    write(dst,width:1,value:nil)
+                    guard memory?.allocate(dst,type:type,length:length) == true else { barrier(); return }
+                    return
+                }
+                if ["iput-object","iget-object","iput-wide","iget-wide","aput-object","aget-object"].contains(op) {
+                    let put = op.hasPrefix("iput") || op.hasPrefix("aput"), array = op.hasPrefix("aput") || op.hasPrefix("aget")
+                    let wide = op.hasSuffix("-wide")
+                    guard parts.count == 3, let first = reg(parts[0]), let base = reg(parts[1]),
+                          !wide || first+1 < (total ?? 0), let id = memory?.aliases[base] else { barrier(); return }
+                    let slot: String
+                    if array {
+                        guard let idx = reg(parts[2]).flatMap({memory?.ints[$0]}), let length = memory?.objects[id]?.length, idx < length else { barrier(); return }
+                        slot = "i:" + String(idx)
+                    } else {
+                        let field = parts[2].trimmingCharacters(in:.whitespaces)
+                        guard id == 0, field.hasPrefix("L"), field.contains(";->"), let type = field.split(separator:":").last,
+                              wide ? (type == "J" || type == "D") : (type.hasPrefix("L") || type.hasPrefix("[")) else { barrier(); return }
+                        slot = "f:" + field
+                    }
+                    if put {
+                        guard memory?.aliases[first] == nil else { barrier(); return }
+                        let trace = values[first]
+                        guard memory?.store(id,slot,trace?.shape == (wide ? .wide : .object) ? trace : nil) == true else { barrier(); return }
+                    } else {
+                        let trace = memory?.objects[id]?.slots[slot]
+                        write(first,width:wide ? 2 : 1,value:trace?.shape == (wide ? .wide : .object) ? trace : nil)
+                    }
+                    return
+                }
+            }
             if ["move-result-object","move-result-wide","move-result"].contains(op) {
                 guard parts.count == 1, let dst = reg(parts[0]) else { barrier(); return }
                 let wide = op == "move-result-wide"
@@ -194,7 +241,10 @@ enum UniversalRegisterFlow {
                 guard !wide || (dst+1 < (total ?? 0) && src+1 < (total ?? 0)) else { barrier(); return }
                 let shape: Shape? = wide ? .wide : objectMoves.contains(op) ? .object : nil
                 let value = values[src]
+                let alias = memory?.aliases[src], key = memory?.keys[src], integer = memory?.ints[src]
                 write(dst,width:wide ? 2 : 1,value:value?.shape == shape ? value : nil)
+                if objectMoves.contains(op) { memory?.aliases[dst] = alias; memory?.keys[dst] = key }
+                else if !wide { memory?.ints[dst] = integer }
                 return
             }
             if ["const","const/4","const/16","const/high16","const-wide","const-wide/16","const-wide/32","const-wide/high16","const-string","const-string/jumbo","const-class"].contains(op) {
@@ -202,6 +252,11 @@ enum UniversalRegisterFlow {
                 let wide = op.hasPrefix("const-wide")
                 guard !wide || dst+1 < (total ?? 0) else { barrier(); return }
                 write(dst,width:wide ? 2 : 1,value:nil)
+                if memory != nil, parts.count == 2 {
+                    let token = parts[1].trimmingCharacters(in:.whitespaces)
+                    if op == "const-string" || op == "const-string/jumbo" { memory?.keys[dst] = UniversalStorageFlow.key(token) }
+                    else if ["const","const/4","const/16"].contains(op) { memory?.ints[dst] = UniversalStorageFlow.integer(token) }
+                }
                 return
             }
             if op == "nop" { return }
@@ -215,11 +270,54 @@ enum UniversalRegisterFlow {
             guard tick(), !inAnnotation else { barrier(); return [] }
             pending = nil
             guard total != nil else { barrier(); return [] }
+            if memory != nil, let operation = UniversalStorageFlow.operations[target],
+               opcodeMatches(opcode,operation.opcode), let regs = args(registers,opcode:opcode,words:operation.words),
+               let receiver = regs.first, let id = memory?.aliases[receiver], id != 0,
+               memory?.objects[id]?.type == operation.type {
+                if operation.action == .initObject {
+                    guard memory?.objects[id]?.ready == false else { barrier(); return [] }
+                    memory?.objects[id]?.ready = true
+                    return []
+                }
+                guard memory?.objects[id]?.ready == true else { barrier(); return [] }
+                if operation.action == .serialize {
+                    let traces = memory?.objects[id]?.slots.values.map { $0 } ?? []
+                    if let first = traces.first, traces.allSatisfy({ $0 == first }) {
+                        var trace = first; trace.shape = .object; pending = trace
+                    }
+                    return []
+                }
+                if operation.action == .clear { memory?.objects[id]?.slots.removeAll(); return [] }
+                guard let key = memory?.keys[regs[1]] else { barrier(); return [] }
+                let slot = "k:" + key
+                if operation.action == .put {
+                    let valueReg = regs[2]
+                    guard memory?.aliases[valueReg] == nil, operation.shape != .wide || regs[3] == valueReg+1 else { barrier(); return [] }
+                    let trace = values[valueReg]
+                    guard memory?.store(id,slot,trace?.shape == operation.shape ? trace : nil) == true else { barrier(); return [] }
+                } else if operation.action == .remove {
+                    _ = memory?.store(id,slot,nil)
+                } else {
+                    let trace = memory?.objects[id]?.slots[slot]
+                    pending = trace?.shape == operation.shape ? trace : nil
+                }
+                return []
+            }
             if let sink = UniversalRegisterFlow.sinks[target], opcodeMatches(opcode,sink.opcode),
                let arguments = args(registers,opcode:opcode,words:sink.words) {
                 var signals: [UniversalPrivacy.Signal] = []
                 for i in sink.arguments {
-                    guard i < arguments.count, var trace = values[arguments[i]], trace.shape == .object else { continue }
+                    guard i < arguments.count else { continue }
+                    let argument = arguments[i]
+                    var traces: [Trace] = []
+                    if let trace = values[argument], trace.shape == .object { traces.append(trace) }
+                    if let kind = UniversalStorageFlow.containerSinks[target], let id = memory?.aliases[argument],
+                       let object = memory?.objects[id], object.ready, object.type == kind {
+                        for key in object.slots.keys.sorted() {
+                            if let value = object.slots[key], !traces.contains(value) { traces.append(value) }
+                        }
+                    }
+                    for var trace in traces {
                     if let forwardedBy { trace.forwarding.append(forwardedBy); trace.hops += forwardedDepth }
                     guard trace.hops <= 16 else { continue }
                     let category: PrivacyCategory = trace.category == .location ? .locationTransfer : trace.category
@@ -228,14 +326,17 @@ enum UniversalRegisterFlow {
                         "; преобразований " + String(trace.conversions) +
                         ". Локальная цепочка регистров, выполнение и фактическая отправка не установлены."
                     let chain = trace.forwarding.isEmpty ? "" : " Статические обёртки: " + trace.forwarding.joined(separator:" → ") + "; переходов: " + String(trace.hops) + "."
-                    signals.append(.init(category:category,kind:trace.forwarding.isEmpty ? .registerFlow : .interproceduralFlow,explanation:explanation+chain))
+                    let kind: PrivacyEvidenceKind = trace.storage > 0 ? .storageFlow : trace.forwarding.isEmpty ? .registerFlow : .interproceduralFlow
+                    let stored = trace.storage > 0 ? " Локальные операции хранения: " + String(trace.storage) + "." : ""
+                    signals.append(.init(category:category,kind:kind,explanation:explanation+chain+stored))
+                    }
                 }
                 barrier()
                 return signals
             }
             if let source = UniversalRegisterFlow.sources[target], opcodeMatches(opcode,source.opcode),
                args(registers,opcode:opcode,words:source.words) != nil {
-                barrier()
+                if memory == nil { barrier() } else { values.removeAll(); memory?.objects[0]?.slots.removeAll() }
                 pending = .init(category:source.category,source:target,line:line,shape:source.shape,
                                 forwarding:forwardedBy.map { [$0] } ?? [],hops:forwardedDepth)
                 return []
@@ -244,7 +345,7 @@ enum UniversalRegisterFlow {
                let arguments = args(registers,opcode:opcode,words:transform.words), let first = arguments.first,
                var value = values[first], value.shape == transform.input,
                transform.input != .wide || arguments[1] == first+1 {
-                barrier()
+                if memory == nil { barrier() } else { values.removeAll(); memory?.objects[0]?.slots.removeAll() }
                 value.shape = .object; value.conversions += 1
                 if let forwardedBy { value.forwarding.append(forwardedBy); value.hops += forwardedDepth }
                 if value.conversions <= 8 && value.hops <= 16 { pending = value }
