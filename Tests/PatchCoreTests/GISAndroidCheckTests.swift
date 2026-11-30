@@ -37,6 +37,24 @@ final class GISAndroidCheckTests: XCTestCase {
         XCTAssertThrowsError(try GISAndroidCheck.evidence(crash: "unexpected", events: "", start: 0, end: 1, pids: []))
     }
 
+    func testOtherProfilesAndInstallArguments() throws {
+        for profile in ApplicationProfile.allCases {
+            XCTAssertTrue(GISAndroidCheck.foreground("topResumedActivity=ActivityRecord{ " + profile.rawValue + "/.Main }", profile: profile))
+            XCTAssertFalse(GISAndroidCheck.foreground("topResumedActivity=ActivityRecord{ " + profile.rawValue + ".other/.Main }", profile: profile))
+            let crash = "1700000000.100 10 10 E AndroidRuntime: Process: " + profile.rawValue + ", PID: 10\n1700000000.200 10 10 E AndroidRuntime: java.lang.VerifyError: secret"
+            let evidence = try GISAndroidCheck.evidence(crash: crash, events: "", start: 1700000000, end: 1700000001, pids: [], profile: profile)
+            XCTAssertEqual(evidence.errors["verification"],1)
+        }
+        XCTAssertEqual(AndroidAPKInstall.arguments(serial:"device",path:"/tmp/file name.apk"),
+            ["-s","device","install","-r","--user","0","/tmp/file name.apk"])
+        let identity = APKIdentity(package: ApplicationProfile.gis.rawValue, versionName:"7", versionCode:"1", isSplit:false)
+        let valid = APKInspector.ManifestDetails(identity:identity,splitName:nil,isFeatureSplit:false,dependsOnSplit:false,versionCodeMajor:0)
+        XCTAssertNoThrow(try AndroidAPKInstall.validate(valid,profile:.gis))
+        XCTAssertThrowsError(try AndroidAPKInstall.validate(valid,profile:.vk))
+        let split = APKInspector.ManifestDetails(identity:identity,splitName:nil,isFeatureSplit:false,dependsOnSplit:true,versionCodeMajor:0)
+        XCTAssertThrowsError(try AndroidAPKInstall.validate(split,profile:.gis))
+    }
+
     func testMockedRun() throws {
         final class Clock: @unchecked Sendable { var time: Double = 0 }
         let clock = Clock()
@@ -65,5 +83,11 @@ final class GISAndroidCheckTests: XCTestCase {
         let json = String(decoding: try JSONEncoder().encode(report), as: UTF8.self)
         XCTAssertFalse(json.contains("secret"))
         XCTAssertFalse(json.contains("/data/app/"))
+        let original = try GISAndroidCheck.run(adb: "/adb", serial: "secret-device", label: "original", seconds: 10,
+            runner: runner, now: { clock.time }, pause: { clock.time += $0 })
+        let comparison = try AndroidRunComparison.compare(original: original,candidate: report)
+        XCTAssertTrue(comparison.comparableConditions)
+        XCTAssertTrue(comparison.errorDeltas.values.allSatisfy { $0 == 0 })
+        XCTAssertThrowsError(try AndroidRunComparison.compare(original:report,candidate:original))
     }
 }

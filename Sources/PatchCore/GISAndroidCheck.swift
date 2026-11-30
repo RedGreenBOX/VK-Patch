@@ -34,6 +34,15 @@ public struct GISAndroidReport: Codable, Sendable {
 public enum GISAndroidCheck {
     public static let package = "ru.dublgis.dgismobile"
     static let manualCases = ["map_render","search","place_card","route_build","navigation","offline_map","background_resume","music_ui_absent"]
+    static func scenarios(_ profile: ApplicationProfile) -> [String] {
+        switch profile {
+        case .gis: return manualCases
+        case .vk: return ["login","feed","messages","media","search","background_resume"]
+        case .video: return ["login","catalog","search","playback","fullscreen","background_resume"]
+        case .maxMessenger: return ["login","chats","message_delivery","media","calls","background_resume"]
+        }
+    }
+
     private static let invalid = PatchError("ADB: неполный или неподдерживаемый ответ устройства.")
     private static let logLimit = 2000
     public typealias Runner = @Sendable (String, [String]) throws -> String
@@ -65,7 +74,7 @@ public enum GISAndroidCheck {
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { throw PatchError("Не удалось запустить adb.") }
         let limit = 8 * 1024 * 1024
-        let deadline = ProcessInfo.processInfo.systemUptime + 30
+        let deadline = ProcessInfo.processInfo.systemUptime + (args.count > 2 && args[2] == "install" ? 300 : 30)
         while process.isRunning {
             let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             if size > limit || ProcessInfo.processInfo.systemUptime >= deadline {
@@ -107,10 +116,11 @@ public enum GISAndroidCheck {
         return Set(ints)
     }
 
-    static func foreground(_ output: String) -> Bool {
+    static func foreground(_ output: String, profile: ApplicationProfile = .gis) -> Bool {
+        let target = #"(?<![\w.])"# + NSRegularExpression.escapedPattern(for: profile.rawValue) + "/"
         output.split(whereSeparator: \.isNewline).contains { line in
             !matches(String(line), #"\b(?:topResumedActivity|mResumedActivity|ResumedActivity)\s*[:=]"#).isEmpty &&
-            !matches(String(line), #"(?<![\w.])ru\.dublgis\.dgismobile/"#).isEmpty
+            !matches(String(line), target).isEmpty
         }
     }
 
@@ -142,7 +152,7 @@ public enum GISAndroidCheck {
         return result
     }
 
-    static func evidence(crash: String, events: String, start: Double, end: Double, pids: Set<Int>) throws -> Evidence {
+    static func evidence(crash: String, events: String, start: Double, end: Double, pids: Set<Int>, profile: ApplicationProfile = .gis) throws -> Evidence {
         let patterns = [
             "class_not_found": #"\b(?:ClassNotFoundException|NoClassDefFoundError)\b"#,
             "verification": #"\b(?:VerifyError|ClassFormatError|IncompatibleClassChangeError)\b"#,
@@ -152,7 +162,7 @@ public enum GISAndroidCheck {
             "native_crash": #"Fatal signal\s+\d+|signal \d+ \((?:SIG[A-Z]+)\)|Abort message:"#,
             "java_fatal": "FATAL EXCEPTION"
         ]
-        let target = #"(?<![\w.])ru\.dublgis\.dgismobile(?::[A-Za-z0-9_.$-]+)?(?![\w.])"#
+        let target = #"(?<![\w.])"# + NSRegularExpression.escapedPattern(for: profile.rawValue) + #"(?::[A-Za-z0-9_.$-]+)?(?![\w.])"#
         let allCrashes = try entries(crash), allEvents = try entries(events)
         let current = allCrashes.filter { $0.stamp >= start && $0.stamp <= end + 1 }
         var attributed = pids
@@ -177,7 +187,7 @@ public enum GISAndroidCheck {
     }
 
     public static func run(adb: String, serial: String, label: String, seconds: Int,
-                           runner: Runner = command,
+                           profile: ApplicationProfile = .gis, runner: Runner = command,
                            now: @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime },
                            pause: @Sendable (Double) -> Void = { Thread.sleep(forTimeInterval: $0) },
                            progress: @Sendable (Int) -> Void = { _ in }) throws -> GISAndroidReport {
@@ -185,6 +195,7 @@ public enum GISAndroidCheck {
               try devices(adb: adb, runner: runner).contains(where: { $0.id == serial }) else {
             throw PatchError("Выбранное устройство не подключено или не авторизовано.")
         }
+        let package = profile.rawValue
         func call(_ args: String...) throws -> String { try runner(adb, ["-s",serial] + args) }
         func epoch() throws -> Double {
             let s = try call("shell","date","+%s").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -199,13 +210,13 @@ public enum GISAndroidCheck {
         guard let api = Int(sdk), (1...999).contains(api),
               !abis.isEmpty, abis.allSatisfy({ !matches($0,#"^[A-Za-z0-9_-]{1,40}$"#).isEmpty }) else { throw invalid }
         let paths = try call("shell","pm","path","--user","0",package)
-        guard paths.split(whereSeparator: \.isNewline).contains(where: { $0.hasPrefix("package:") }) else { throw PatchError("2ГИС не установлен у основного пользователя Android.") }
+        guard paths.split(whereSeparator: \.isNewline).contains(where: { $0.hasPrefix("package:") }) else { throw PatchError(profile.title + " не установлен у основного пользователя Android.") }
         let dump = try call("shell","dumpsys","package",package)
         let codes = Set(matches(dump,#"(?m)^\s*versionCode=(\d+)(?:\s|$)"#).map { $0[1] })
         let names = Set(matches(dump,#"(?m)^\s*versionName=([0-9][0-9A-Za-z._+-]{0,79})\s*$"#).map { $0[1] })
         guard codes.count == 1, names.count == 1, let code = codes.first, let name = names.first else { throw invalid }
         let resolution = try call("shell","cmd","package","resolve-activity","--brief","--user","0","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-p",package)
-        let components = matches(resolution,#"(?m)^ru\.dublgis\.dgismobile/[.A-Za-z0-9_$]+\s*$"#).map { $0[0].trimmingCharacters(in: .whitespacesAndNewlines) }
+        let components = matches(resolution,"(?m)^" + NSRegularExpression.escapedPattern(for: package) + #"/[.A-Za-z0-9_$]+\s*$"#).map { $0[0].trimmingCharacters(in: .whitespacesAndNewlines) }
         guard components.count == 1, let component = components.first else { throw invalid }
         let before = try process(), start = try epoch()
         let launch = try call("shell","am","start","-W","--user","0","-n",component)
@@ -215,7 +226,7 @@ public enum GISAndroidCheck {
         repeat {
             samples.append(try process())
             let active = try call("shell","dumpsys","activity","activities")
-            visible = visible || foreground(active)
+            visible = visible || foreground(active, profile: profile)
             let elapsed = max(0,now()-began)
             progress(min(seconds,Int(elapsed)))
             let left = deadline - now()
@@ -227,7 +238,7 @@ public enum GISAndroidCheck {
         let crash = try call("logcat","-d","-b","crash","-v","epoch","-t",String(logLimit))
         let events = try call("logcat","-d","-b","events","-v","epoch","-t",String(logLimit),"am_anr:I","am_crash:I","*:S")
         let allPIDs = samples.reduce(into: Set<Int>(), { $0.formUnion($1) })
-        let result = try evidence(crash: crash, events: events, start: start, end: end, pids: allPIDs)
+        let result = try evidence(crash: crash, events: events, start: start, end: end, pids: allPIDs, profile: profile)
         var state = conclusion(launch: ok, samples: samples, foreground: visible, evidence: result)
         if state == "no_failure_observed" && now() < deadline { state = "incomplete" }
         return .init(package: package, label: label, versionCode: code, versionName: name,
@@ -236,6 +247,6 @@ public enum GISAndroidCheck {
                      samplesWithProcess: samples.filter { !$0.isEmpty }.count, distinctProcesses: allPIDs.count,
                      errors: result.errors, anrEvents: result.anr, crashEvents: result.crashes,
                      logTailSaturated: result.saturated, conclusion: state,
-                     manualCases: Dictionary(uniqueKeysWithValues: manualCases.map { ($0,"not_run") }))
+                     manualCases: Dictionary(uniqueKeysWithValues: scenarios(profile).map { ($0,"not_run") }))
     }
 }

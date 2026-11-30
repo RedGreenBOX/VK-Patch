@@ -1,3 +1,9 @@
+# 0.71.1
+
+- Expand native Android smoke tests to VK, VK Video, 2GIS and MAX with profile-specific package attribution and manual checklists.
+- Add explicitly confirmed standalone APK installation on a selected authorized device; validate package and split metadata, use a private copy, respect Android signing/version policies without uninstall or clearing data.
+- Compare original/candidate observations in one device/application session and export counter deltas with comparability limitations. Add mock regression coverage. No real device validation.
+
 # 0.71.0
 
 - Add bounded instruction CFG for conditional branches, goto and loops; propagate identical register provenance at joins and ignore unreachable nodes. Resolve static forwarding summaries in CFG.

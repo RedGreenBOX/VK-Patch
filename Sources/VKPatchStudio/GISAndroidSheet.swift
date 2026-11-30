@@ -9,7 +9,14 @@ struct GISAndroidSheet: View {
     @State private var adb = Self.findADB()
     @State private var devices: [GISAndroidDevice] = []
     @State private var serial = ""
+    @State private var profile: ApplicationProfile = .gis
     @State private var label = "candidate"
+    @State private var original: GISAndroidReport?
+    @State private var candidate: GISAndroidReport?
+    @State private var installAPK: URL?
+    @State private var confirmInstall = false
+    @State private var installed: AndroidInstallReceipt?
+    @State private var installing = false
     @State private var duration = 30
     @State private var elapsed = 0
     @State private var busy = false
@@ -28,7 +35,7 @@ struct GISAndroidSheet: View {
                 StudioGlyph(symbol: "iphone.and.arrow.forward", size: 38)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Диагностика Android").font(.title2.weight(.semibold))
-                    Text("2ГИС · проверка установленного приложения").font(.caption).foregroundStyle(.secondary)
+                    Text("Проверка установленных приложений").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Закрыть") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
@@ -40,7 +47,7 @@ struct GISAndroidSheet: View {
                         HStack {
                             TextField("Путь к adb", text: $adb)
                                 .textFieldStyle(.roundedBorder)
-                                .onChange(of: adb) { _ in devices = []; serial = ""; report = nil; error = nil }
+                                .onChange(of: adb) { _ in devices = []; serial = ""; resetReports(); error = nil }
                             Button("Выбрать…") {
                                 let panel = NSOpenPanel()
                                 panel.canChooseDirectories = false
@@ -53,6 +60,11 @@ struct GISAndroidSheet: View {
                             Text("Не выбрано").tag("")
                             ForEach(devices) { device in Text(device.id).tag(device.id) }
                         }
+                        .onChange(of: serial) { _ in resetReports() }
+                        Picker("Приложение", selection: $profile) {
+                            ForEach(ApplicationProfile.allCases) { app in Text(app.title).tag(app) }
+                        }
+                        .onChange(of: profile) { _ in resetReports(); installAPK = nil }
                         Text("Разрешите USB-отладку на устройстве. ADB устанавливается отдельно (Android Platform Tools).")
                             .font(.caption).foregroundStyle(.secondary)
                         Picker("Установленная версия", selection: $label) {
@@ -63,7 +75,24 @@ struct GISAndroidSheet: View {
                             ForEach([10,30,60,120], id: \.self) { Text("\($0) сек").tag($0) }
                         }.pickerStyle(.segmented)
                     }.padding(12).modifier(GlassPanel()).disabled(busy)
-                    if busy {
+                    VStack(alignment: .leading, spacing: 9) {
+                        Text("Установка APK").font(.headline)
+                        HStack {
+                            Text(installAPK?.lastPathComponent ?? "Файл не выбран").lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Button("Выбрать APK…") { chooseAPK() }
+                            Button("Установить…") { confirmInstall = true }
+                                .disabled(serial.isEmpty || adb.isEmpty || installAPK == nil)
+                        }
+                        Text("Устанавливается только APK выбранного приложения. Android проверяет подпись и версию; при конфликте установка прекращается. Приложение и данные не удаляются.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if let installed {
+                            Text("ADB подтвердил установку · сборка \(installed.versionCode)").font(.caption)
+                        }
+                    }.padding(12).modifier(GlassPanel()).disabled(busy)
+                    if installing {
+                        ProgressView("Проверка APK и установка…").padding(12)
+                    } else if busy {
                         VStack(alignment: .leading, spacing: 5) {
                             ProgressView(value: Double(elapsed), total: Double(duration))
                             Text("Наблюдение: \(elapsed)/\(duration) сек · осталось \(max(0,duration-elapsed)) сек")
@@ -76,11 +105,14 @@ struct GISAndroidSheet: View {
                         Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
                     }
                     if let report { results(report) }
+                    if let original, let candidate, let comparison = try? AndroidRunComparison.compare(original: original, candidate: candidate) {
+                        comparisonView(comparison)
+                    }
                 }
             }
             Divider()
             HStack {
-                Text("Не устанавливает APK и не очищает данные. Откроет 2ГИС на выбранном устройстве.")
+                Text("Проверка откроет выбранное приложение. Данные не очищаются.")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if let report { Button("Сохранить JSON") { save(report) }.disabled(busy) }
@@ -92,6 +124,12 @@ struct GISAndroidSheet: View {
         .padding(20).frame(width: 650, height: 610)
         .background { StudioBackdrop() }
         .interactiveDismissDisabled(busy)
+        .confirmationDialog("Установить APK на выбранное устройство?", isPresented: $confirmInstall, titleVisibility: .visible) {
+            Button("Установить") { install() }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Будет установлено или обновлено \(profile.title): \(installAPK?.lastPathComponent ?? ""). Android может отклонить несовместимую подпись. Перед обновлением сделайте резервную копию важных данных.")
+        }
     }
 
     private func results(_ result: GISAndroidReport) -> some View {
@@ -99,7 +137,7 @@ struct GISAndroidSheet: View {
             Label(status(result.conclusion), systemImage: result.conclusion == "no_failure_observed" ? "checkmark.seal" : "exclamationmark.triangle")
                 .font(.headline)
                 .foregroundStyle(result.conclusion == "no_failure_observed" ? Color.primary : .orange)
-            Text("2ГИС \(result.versionName) · сборка \(result.versionCode) · Android API \(result.androidSDK)")
+            Text("\(ApplicationProfile(rawValue: result.package)?.title ?? result.package) \(result.versionName) · сборка \(result.versionCode) · Android API \(result.androidSDK)")
                 .font(.caption).foregroundStyle(.secondary)
             Text("Запуск: \(result.launchOK ? "подтверждён" : "не подтверждён") · окно: \(result.foregroundSeen ? "обнаружено" : "не обнаружено")")
             Text("Процесс: \(result.samplesWithProcess)/\(result.samples) замеров · осталось без процесса \(result.samples-result.samplesWithProcess) · PID: \(result.distinctProcesses)")
@@ -116,7 +154,7 @@ struct GISAndroidSheet: View {
             if result.logTailSaturated { Text("Выборка журналов ограничена: результат неполный.").foregroundStyle(.orange) }
             Divider()
             Text("Ручные сценарии: 0/\(result.manualCases.count), осталось \(result.manualCases.count)").fontWeight(.semibold)
-            Text("Карта, поиск, карточки, маршруты, навигация, офлайн-карты, возобновление и отсутствие музыкального интерфейса не проверены автоматически.")
+            Text(result.manualCases.keys.sorted().joined(separator: " · ")).textSelection(.enabled)
                 .foregroundStyle(.secondary)
             Text("Выбор версии — отметка пользователя, не проверка подписи. Отсутствие найденных ошибок не гарантирует стабильность.")
                 .foregroundStyle(.secondary)
@@ -145,7 +183,7 @@ struct GISAndroidSheet: View {
             defer { busy = false }
             do {
                 devices = try await Task.detached(priority: .utility) { try GISAndroidCheck.devices(adb: path) }.value
-                serial = devices.count == 1 ? devices[0].id : ""
+                if !devices.contains(where: { $0.id == serial }) { serial = devices.count == 1 ? devices[0].id : "" }
                 if devices.isEmpty { error = "Нет авторизованных устройств." }
             } catch {
                 devices = []; serial = ""; self.error = error.localizedDescription
@@ -156,7 +194,7 @@ struct GISAndroidSheet: View {
     private func run() {
         guard !busy, !serial.isEmpty else { return }
         busy = true; error = nil; report = nil; elapsed = 0
-        let path = adb, device = serial, mode = label, seconds = duration
+        let path = adb, device = serial, mode = label, seconds = duration, app = profile
         let (updates, continuation) = AsyncStream<Int>.makeStream()
         Task {
             let consume = Task { for await value in updates { elapsed = value } }
@@ -164,20 +202,77 @@ struct GISAndroidSheet: View {
             do {
                 let value = try await Task.detached(priority: .utility) {
                     defer { continuation.finish() }
-                    return try GISAndroidCheck.run(adb: path, serial: device, label: mode, seconds: seconds) { value in
+                    return try GISAndroidCheck.run(adb: path, serial: device, label: mode, seconds: seconds, profile: app) { value in
                         continuation.yield(value)
                     }
                 }.value
                 await consume.value
                 report = value
+                if mode == "original" { original = value } else { candidate = value }
             } catch { await consume.value; self.error = error.localizedDescription }
         }
     }
 
+    private func resetReports() {
+        report = nil; original = nil; candidate = nil; installed = nil
+    }
+
+    private func chooseAPK() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK { installAPK = panel.url; installed = nil }
+    }
+
+    private func install() {
+        guard !busy, let apk = installAPK, !serial.isEmpty else { return }
+        busy = true; installing = true; error = nil; installed = nil; report = nil; candidate = nil
+        let path = adb, device = serial, app = profile
+        Task {
+            defer { busy = false; installing = false }
+            do {
+                installed = try await Task.detached(priority: .utility) {
+                    try AndroidAPKInstall.install(adb: path, serial: device, apk: apk, profile: app)
+                }.value
+                report = nil
+                candidate = nil
+                label = "candidate"
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func comparisonView(_ value: AndroidRunComparison) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Сравнение запусков").font(.headline)
+                Spacer()
+                Button("Сохранить сравнение") { export(value, name: "android-comparison.json") }
+            }
+            Text("Оригинал: " + status(value.original.conclusion))
+            Text("Модификация: " + status(value.candidate.conclusion))
+            Text(value.comparableConditions ? "Условия по метаданным совпадают" : "Условия различаются или тест неполный")
+                .foregroundStyle(value.comparableConditions ? Color.secondary : .orange)
+            ForEach(value.errorDeltas.keys.sorted(), id: \.self) { key in
+                HStack {
+                    Text(errorTitle(key))
+                    Spacer()
+                    Text("\(value.original.errors[key] ?? 0) → \(value.candidate.errors[key] ?? 0)").monospacedDigit()
+                }
+            }
+            Text("ANR: \(value.original.anrEvents) → \(value.candidate.anrEvents) · падения: \(value.original.crashEvents) → \(value.candidate.crashEvents)")
+            ForEach(value.limitations, id: \.self) { Text($0).foregroundStyle(.secondary) }
+        }.font(.caption).frame(maxWidth: .infinity, alignment: .leading).padding(12).modifier(GlassPanel())
+    }
+
     private func save(_ value: GISAndroidReport) {
+        export(value, name: "android-report.json")
+    }
+
+    private func export<T: Encodable>(_ value: T, name: String) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "2gis-android-report.json"
+        panel.nameFieldStringValue = name
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let encoder = JSONEncoder()
