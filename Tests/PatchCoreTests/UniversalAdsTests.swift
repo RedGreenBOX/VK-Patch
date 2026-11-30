@@ -30,6 +30,37 @@ final class UniversalAdsTests: XCTestCase {
         XCTAssertTrue(applied.output.contains("const-string v2"))
         XCTAssertEqual(try UniversalAds.inspect(applied.output, file: "Main.smali", apply: false).patchable, 0)
     }
+    func testCategorySelectionAndLocationPreservation() throws {
+        let fixture = """
+        .class public Lexample/Main;
+        .super Ljava/lang/Object;
+        .method public f()V
+            .locals 4
+            invoke-virtual {v0, v1, v2}, Lcom/google/firebase/analytics/FirebaseAnalytics;->logEvent(Ljava/lang/String;Landroid/os/Bundle;)V
+            invoke-static {v0}, Lio/appmetrica/analytics/AppMetrica;->setLocation(Landroid/location/Location;)V
+            invoke-virtual {v0}, Landroid/location/Location;->getLatitude()D
+            move-result-wide v1
+            invoke-static {v0}, Lcom/adjust/sdk/Adjust;->trackEvent(Lcom/adjust/sdk/AdjustEvent;)V
+            invoke-static {v0}, Lexample/Other;->setLocation(Landroid/location/Location;)V
+            invoke-virtual {v0}, Lio/appmetrica/analytics/AppMetrica;->setLocation(Landroid/location/Location;)V
+            return-void
+        .end method
+        """
+        let preview = try UniversalAds.inspect(fixture,file:"Main.smali",apply:false,categories:Set(UniversalModification.allCases))
+        XCTAssertEqual(preview.patchable,3)
+        XCTAssertEqual(preview.available[.locationSharing],1)
+        let result = try UniversalAds.inspect(fixture,file:"Main.smali",apply:true,categories:[.locationSharing])
+        XCTAssertEqual(result.patchable,1)
+        XCTAssertTrue(result.output.contains("nop # VKPatch: locationSharing disabled"))
+        XCTAssertTrue(result.output.contains("FirebaseAnalytics;->logEvent"))
+        XCTAssertTrue(result.output.contains("Location;->getLatitude()D"))
+        XCTAssertTrue(result.output.contains("move-result-wide v1"))
+        XCTAssertTrue(result.output.contains("Lexample/Other;->setLocation"))
+        XCTAssertTrue(result.output.contains("invoke-virtual {v0}, Lio/appmetrica"))
+        XCTAssertEqual(try UniversalAds.inspect(result.output,file:"Main.smali",apply:false,categories:[.locationSharing]).patchable,0)
+        let sdk = fixture.replacingOccurrences(of:"Lexample/Main;",with:"Lio/appmetrica/analytics/Internal;")
+        XCTAssertEqual(try UniversalAds.inspect(sdk,file:"Internal.smali",apply:true,categories:Set(UniversalModification.allCases)).output,sdk)
+    }
     func testRejectsWrongOpcodeAndRegisterCountAndSDKInternals() throws {
         XCTAssertFalse(UniversalAds.validRegisters("v0", opcode: "invoke-virtual", expected: 2))
         XCTAssertFalse(UniversalAds.validRegisters("v0 .. p1", opcode: "invoke-virtual/range", expected: 2))

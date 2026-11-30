@@ -1,3 +1,9 @@
+# 0.65.0
+
+- Add independent universal modification categories and per-category available/changed counters; user chooses categories after APK analysis. Preserve source SHA binding and refuse a selected category with no matching callsites.
+- Add 16 exact void analytics, attribution, crash, breadcrumb and SDK location-sharing signatures alongside 9 banner calls. Check invocation kind/register arity; preserve system location, unrelated network/auth APIs and known SDK internals.
+- Add category selection UI and regression tests. Other privacy evidence remains diagnostic; no Android runtime guarantee.
+
 # 0.64.1
 
 - Add a separate experimental private-member pruning mode within selected isolated SDK groups; cap at 64 simple fields/methods, preserve classes, constructors and all nonselected declarations.

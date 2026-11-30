@@ -105,7 +105,7 @@ public enum Pipeline {
         }
         return text
     }
-    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, musicMembersOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, musicMembersOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, universalCategories: Set<UniversalModification> = [.banners], progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         if input.pathExtension.lowercased() == "apks" {
             guard !arm64Only, nativeOptions.isEmpty, dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning, !musicGroupPruning, !musicCompactOnly, !musicMembersOnly, !universalAds, approvedAdSHA == nil else {
                 throw PatchError("Оптимизация ARM64 и нативные патчи доступны для самостоятельного APK.")
@@ -115,13 +115,13 @@ public enum Pipeline {
         }
         return try runAPK(input: input, output: output, selected: requested, tools: tools,
             autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers,
-            arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, musicMembersOnly: musicMembersOnly, universalAds: universalAds, approvedAdSHA: approvedAdSHA, progress: progress)
+            arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, musicMembersOnly: musicMembersOnly, universalAds: universalAds, approvedAdSHA: approvedAdSHA, universalCategories: universalCategories, progress: progress)
     }
 
     private static func runAPK(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools,
                                autoSelect: Bool, compatibleOnly: Bool, scanWorkers: Int?, arm64Only: Bool = false,
                                nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil,
-                               musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, musicMembersOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, allowSplitBase: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+                               musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, musicMembersOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, universalCategories: Set<UniversalModification> = [.banners], allowSplitBase: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         let inventory = try APKArchive.read(input, requireCaseInsensitivePaths: false)
@@ -139,7 +139,7 @@ public enum Pipeline {
                 throw PatchError("Универсальный режим используется отдельно от пресетов и только для самостоятельного APK.")
             }
             let digest = try GISNativePlan.digestFile(input)
-            guard analysis || approvedAdSHA == digest else { throw PatchError("Сначала выполните анализ этого APK. SHA-256 изменился или анализ отсутствует.") }
+            guard analysis || (!universalCategories.isEmpty && approvedAdSHA == digest) else { throw PatchError("Сначала выполните анализ этого APK. SHA-256 изменился или анализ отсутствует.") }
             adSHA = digest
         } else {
             guard profile != nil, approvedAdSHA == nil else { throw PatchError("Неподдерживаемое приложение: \(identity.package). Используйте универсальный режим.") }
@@ -303,7 +303,7 @@ public enum Pipeline {
             guard try GISNativePlan.digestFile(input) == adSHA else { throw PatchError("Исходный APK изменился во время декомпиляции.") }
             let expected = try UniversalAds.expected(apk: input, archive: inventory)
             activity("Универсальный анализ рекламы, SDK и признаков сбора данных…")
-            let ads = try UniversalAds.run(root: decoded, expected: expected, identity: identity, sha: adSHA, apply: !analysis, archive: inventory, nativeProgress: { done,total in
+            let ads = try UniversalAds.run(root: decoded, expected: expected, identity: identity, sha: adSHA, apply: !analysis, categories: analysis ? Set(UniversalModification.allCases) : universalCategories, archive: inventory, nativeProgress: { done,total in
                 activity("Приватность: нативные библиотеки \(done)/\(total)")
             }) { done, total in
                 activity("Универсальная реклама: \(done)/\(total) классов", scanned: done)

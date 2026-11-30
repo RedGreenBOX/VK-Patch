@@ -81,7 +81,7 @@ public struct UniversalPrivacyAudit: Codable, Sendable {
     public var lines: [String] {
         ["Приватность: \(categories.filter { $0.total > 0 }.count)/\(categories.count) категорий с признаками · \(total) статических находок.",
          "Нативные библиотеки: \(nativeScanned)/\(nativeExpected) проверено по строковым маркерам; пропущено \(nativeSkipped.count). Имена записей APK: \(archiveEntries).",
-         "Разрешение, наличие SDK или вызов API не доказывают выполнение, передачу данных или постоянную прослушку. Нулевой результат не гарантирует отсутствия функции. Все новые категории только диагностические."] +
+         "Разрешение, наличие SDK или вызов API не доказывают выполнение, передачу данных или постоянную прослушку. Нулевой результат не гарантирует отсутствия функции. Модифицируются только выбранные точные вызовы из каталога; остальные признаки диагностические."] +
         categories.filter { $0.total > 0 }.map { item in
             item.category.title + ": " + item.counts.map { "\($0.kind.title) \($0.count)" }.joined(separator: " · ")
         }
@@ -349,6 +349,10 @@ enum UniversalPrivacy {
         if owner == "Landroid/hardware/SensorManager;" { add(.sensors, "API датчиков устройства.") }
         if owner == "Landroid/provider/CallLog$Calls;" || owner.hasPrefix("Landroid/provider/ContactsContract") {
             add(.contacts, "API контактов или журнала звонков.")
+        }
+        if let rule = UniversalModificationRules.additional[target],
+           !result.contains(where: { $0.category == rule.category.privacyCategory && $0.kind == .api }) {
+            add(rule.category.privacyCategory, "Точная сигнатура API " + rule.sdk + "; факт передачи не установлен.")
         }
         // Never classify arbitrary substring matches as API evidence.
         result += nameSignals(method)

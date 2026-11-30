@@ -27,9 +27,12 @@ import PatchCore
     private var presentationTask: Task<Void, Never>?
     @Published var selected = Set<Patch>()
     @Published var universalAdMode = false
+    @Published var universalCategories: Set<UniversalModification> = []
     var canUseUniversalAds: Bool { identity?.isSplit == false && input?.pathExtension.lowercased() == "apk" }
     var approvedAdSHA: String? {
         guard let report, report.analysisOnly, let ads = report.universalAds, ads.canApply else { return nil }
+        let available = Set((ads.modifications ?? []).filter { $0.available > 0 }.map(\.category))
+        guard !universalCategories.isEmpty, universalCategories.isSubset(of: available) else { return nil }
         return ads.sourceSHA256
     }
     @Published var gisARM64Only = false
@@ -154,7 +157,7 @@ import PatchCore
         gisDynamicNative = false; gisDynamicSHA = nil; gisMusicCleanup = false; gisMusicIsolation = false; gisMusicBlockStartup = false; gisMusicPruning = false; gisMusicGroupPruning = false; gisMusicCompactOnly = false; gisMusicMembersOnly = false
         gisARM64Only = false; gisAdStories = false; gisSaluteFlag = false; gisBrandedBanners = false; gisZvukFlags = false; gisCommercialMarkers = false; gisNavigationAds = false
         presentationTask?.cancel()
-        input = url; identity = nil; selected = []; report = nil; output = nil; universalAdMode = false
+        input = url; identity = nil; selected = []; report = nil; output = nil; universalAdMode = false; universalCategories = []
         applicationIcon = nil; apkPresentation = nil
         step = 0; total = 0; failed = false; activity = ""; operationJournal = OperationJournal()
         scanned = nil; matches = nil; startedAt = nil; endedAt = nil; lastMessageAt = nil
@@ -202,6 +205,7 @@ import PatchCore
         let universal = universalAdMode
         guard universal ? canUseUniversalAds : (profile != nil && !selected.isEmpty) else { return }
         let adApproval = universal && !analysis ? approvedAdSHA : nil
+        let chosenUniversalCategories = universalCategories
         if universal && !analysis && adApproval == nil {
             status = "Сначала выполните анализ APK и проверьте найденные рекламные вызовы."
             return
@@ -271,13 +275,18 @@ import PatchCore
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     defer { continuation.finish() }
-                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, musicMembersOnly: musicMembersOnly, universalAds: universal, approvedAdSHA: adApproval) { event in
+                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, musicMembersOnly: musicMembersOnly, universalAds: universal, approvedAdSHA: adApproval, universalCategories: chosenUniversalCategories) { event in
                         continuation.yield(event)
                     }
                 }.value
                 await consumer.value
                 report = result
                 if analysis {
+                    if universal {
+                        let found = Set((result.universalAds?.modifications ?? []).filter { $0.available > 0 }.map(\.category))
+                        universalCategories = chosenUniversalCategories.intersection(found)
+                        if chosenUniversalCategories.isEmpty && found.contains(.banners) { universalCategories.insert(.banners) }
+                    }
                     if let audit = result.gisNativeAudit, audit.dynamicEligible {
                         gisDynamicSHA = audit.sha256
                     }
@@ -532,12 +541,12 @@ struct ContentView: View {
             Label("Реклама и приватность", systemImage: "magnifyingglass").font(.headline)
             Text("Без привязки к пакету и версии APK").font(.caption).foregroundStyle(.secondary)
             if model.profile != nil {
-                Button("Вернуться к пресетам") { model.universalAdMode = false; model.report = nil; model.output = nil }
+                Button("Вернуться к пресетам") { model.universalAdMode = false; model.universalCategories = []; model.report = nil; model.output = nil }
                     .buttonStyle(.bordered).disabled(model.busy || model.checkingTools)
             }
             Divider()
             Label("Рекламные SDK", systemImage: "checkmark.shield").font(.subheadline)
-            Text("AdMob, AppLovin, Meta, Yandex, Unity и другие. Точные вызовы загрузки баннеров отключаются; остальные точки показываются для проверки.")
+            Text("AdMob, AppLovin, Meta, Yandex, Unity и другие. Подтверждённые вызовы отключаются по выбранным категориям; остальные точки показываются для проверки.")
                 .font(.caption).foregroundStyle(.secondary)
             Text("Аналитика, телеметрия, статистика, микрофон, ассистенты, VPN, другие приложения, идентификаторы, геолокация и прочие API.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -546,10 +555,26 @@ struct ContentView: View {
                 if let audit = ads.privacy {
                     Text("Признаки: \(audit.categories.filter { $0.total > 0 }.count)/\(audit.categories.count) категорий · \(audit.total) находок")
                         .font(.caption.monospacedDigit())
-                    Text("Признаки не доказывают фактическую слежку. Новые категории только для анализа.")
+                    Text("Признаки не доказывают фактическую слежку. Отключаются только точные вызовы из каталога.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
-                Text("Найдено: \(ads.patchableCalls) · для проверки: \(ads.reviewCalls)").font(.caption.monospacedDigit())
+                if let categories = ads.modifications {
+                    Text("Выбор отключения").font(.subheadline.weight(.semibold))
+                    ForEach(categories) { item in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Toggle(isOn: Binding(get: { model.universalCategories.contains(item.category) }, set: { enabled in
+                                if enabled { model.universalCategories.insert(item.category) }
+                                else { model.universalCategories.remove(item.category) }
+                            })) {
+                                Text(item.category.title + " · " + String(item.available)).font(.caption)
+                            }.disabled(item.available == 0 || model.busy || model.report?.analysisOnly != true)
+                            Text(item.category.detail).font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    let selectedCount = categories.filter { model.universalCategories.contains($0.category) }.reduce(0) { $0 + $1.available }
+                    Text("Выбрано вызовов: \(selectedCount) · для проверки: \(ads.reviewCalls)").font(.caption.monospacedDigit())
+                }
+                else { Text("Найдено: \(ads.patchableCalls) · для проверки: \(ads.reviewCalls)").font(.caption.monospacedDigit()) }
                 if !ads.sdkNames.isEmpty { Text(ads.sdkNames.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary) }
                 if ads.changedCalls > 0 { Text("Отключено: \(ads.changedCalls)").font(.caption) }
                 Button("Подробности анализа") { showReport = true }.buttonStyle(.bordered)
@@ -587,7 +612,7 @@ struct ContentView: View {
                 }
             }.disabled(model.busy || model.checkingTools)
             if model.canUseUniversalAds {
-                Button { model.universalAdMode = true; model.report = nil; model.output = nil } label: {
+                Button { model.universalAdMode = true; model.universalCategories = []; model.report = nil; model.output = nil } label: {
                     Label("Универсальный аудит приватности", systemImage: "magnifyingglass")
                 }.buttonStyle(.bordered).disabled(model.busy || model.checkingTools)
             }
@@ -942,7 +967,7 @@ struct ContentView: View {
                             }
                             ForEach(ads.findings) { finding in
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(finding.patchable ? "Отключаемый баннер · " + finding.sdk : "Требует проверки · " + finding.sdk)
+                                    Text((finding.modification?.title ?? "Требует проверки") + " · " + finding.sdk)
                                         .font(.caption.weight(.medium))
                                     Text(finding.file + ":" + String(finding.line)).font(.caption2).foregroundStyle(.secondary)
                                     Text(finding.target).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)

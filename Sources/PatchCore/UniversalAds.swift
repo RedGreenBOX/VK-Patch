@@ -8,6 +8,7 @@ public struct UniversalAdReport: Codable, Sendable {
         public let target: String
         public let sdk: String
         public let patchable: Bool
+        public let modification: UniversalModification?
     }
     public let sourceSHA256: String
     public let scannedFiles: Int
@@ -20,13 +21,14 @@ public struct UniversalAdReport: Codable, Sendable {
     public let changedFiles: Int
     public let findings: [Finding]
     public let privacy: UniversalPrivacyAudit?
+    public let modifications: [UniversalModificationCount]?
     public var canApply: Bool { scannedFiles == expectedFiles && expectedFiles > 0 && patchableCalls > 0 }
     public var lines: [String] {
         ["SDK: \(sdkNames.joined(separator: ", "))",
          "Проверено классов: \(scannedFiles)/\(expectedFiles). Точных вызовов: \(patchableCalls). Для проверки: \(reviewCalls).",
          "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles).",
-         "До 300 примеров. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. SDK и ресурсы не удаляются.",
-         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (privacy?.lines ?? [])
+         "До 300 примеров. Изменяются только выбранные точные вызовы. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. SDK и ресурсы не удаляются.",
+         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (privacy?.lines ?? [])
     }
 }
 
@@ -64,12 +66,12 @@ enum UniversalAds {
               let n = Int(s.dropFirst()), n <= 65535 else { return nil }
         return (first,n)
     }
-    static func validRegisters(_ text: String, opcode: String, expected: Int) -> Bool {
-        if opcode == "invoke-virtual" {
+    static func validRegisters(_ text: String, opcode: String, expected: Int, baseOpcode: String = "invoke-virtual") -> Bool {
+        if opcode == baseOpcode {
             let parts = text.components(separatedBy: ",")
             return parts.count == expected && parts.allSatisfy { register($0) != nil }
         }
-        if opcode == "invoke-virtual/range" {
+        if opcode == baseOpcode + "/range" {
             let parts = text.components(separatedBy: "..")
             if expected == 1, parts.count == 1 { return register(parts[0]) != nil }
             guard parts.count == 2, let first = register(parts[0]), let last = register(parts[1]), first.0 == last.0 else { return false }
@@ -84,18 +86,21 @@ enum UniversalAds {
         let patchable: Int
         let review: Int
         let findings: [UniversalAdReport.Finding]
+        let available: [UniversalModification:Int]
     }
-    static func inspect(_ source: String, file: String, apply: Bool, findingLimit: Int = 300) throws -> Inspection {
+    static func inspect(_ source: String, file: String, apply: Bool, findingLimit: Int = 300,
+                        categories: Set<UniversalModification> = [.banners]) throws -> Inspection {
         var ignored: UniversalPrivacy.Accumulator? = nil
-        return try inspect(source, file: file, apply: apply, findingLimit: findingLimit, privacy: &ignored)
+        return try inspect(source, file: file, apply: apply, findingLimit: findingLimit, privacy: &ignored, categories: categories)
     }
     static func inspect(_ source: String, file: String, apply: Bool, findingLimit: Int,
-                        privacy: inout UniversalPrivacy.Accumulator?) throws -> Inspection {
+                        privacy: inout UniversalPrivacy.Accumulator?, categories: Set<UniversalModification> = [.banners]) throws -> Inspection {
         var lines = source.components(separatedBy: "\n")
         var owner: String?, inMethod = false
         var methodEvidence = UniversalPrivacy.MethodEvidence()
         var names = Set<String>(), findings: [UniversalAdReport.Finding] = []
         var patchable = 0, review = 0
+        var available: [UniversalModification:Int] = [:]
         for i in lines.indices {
             let line = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
             if line.hasPrefix(".class ") || line.hasPrefix(".class\t") {
@@ -139,28 +144,32 @@ enum UniversalAds {
             }
             let knownSDK = sdk(target)
             if let knownSDK { names.insert(knownSDK) }
-            guard let owner, sdk(owner) == nil else { continue }
-            let actionable = bannerCalls[target].map { validRegisters(String(line[regs]), opcode: opcode, expected: $0) } ?? false
+            guard let owner, !UniversalModificationRules.isSDKInternal(owner) else { continue }
+            let rule = UniversalModificationRules.rule(target)
+            let recognized = rule.map { validRegisters(String(line[regs]), opcode: opcode, expected: $0.registers, baseOpcode: $0.opcode) } ?? false
+            if recognized, let rule { available[rule.category, default: 0] += 1 }
+            let actionable = recognized && rule.map { categories.contains($0.category) } == true
             let diagnostic = adNames.contains(method) ||
                 (knownSDK != nil && ["load","show","display","request","initialize"].contains(method))
-            guard actionable || diagnostic else { continue }
+            guard recognized || diagnostic else { continue }
             if actionable {
                 patchable += 1
                 if apply {
                     let indent = lines[i].prefix(while: { $0 == " " || $0 == "\t" })
                     let end = lines[i].hasSuffix("\r") ? "\r" : ""
                     // Keep an instruction at branch and try boundaries.
-                    lines[i] = String(indent) + "nop # VKPatch: banner request disabled" + end
+                    lines[i] = String(indent) + "nop # VKPatch: " + (rule?.category.rawValue ?? "call") + " disabled" + end
                 }
-            } else { review += 1 }
+            } else if !recognized { review += 1 }
             if findings.count < findingLimit {
                 findings.append(.init(file: file, line: i+1, target: target,
-                    sdk: knownSDK ?? "Неизвестный рекламный метод", patchable: actionable))
+                    sdk: rule?.sdk ?? knownSDK ?? "Неизвестный рекламный метод", patchable: actionable,
+                    modification: recognized ? rule?.category : nil))
             }
         }
         guard let owner, !inMethod else { throw invalid }
         return .init(owner: owner, output: apply ? lines.joined(separator: "\n") : source,
-                     sdkNames: names, patchable: patchable, review: review, findings: findings)
+                     sdkNames: names, patchable: patchable, review: review, findings: findings, available: available)
     }
 
     static func expected(apk: URL, archive: APKArchive) throws -> [String: Int] {
@@ -186,7 +195,7 @@ enum UniversalAds {
     }
 
     static func run(root: URL, expected: [String: Int], identity: APKIdentity, sha: String,
-                    apply: Bool, archive: APKArchive? = nil, nativeProgress: (Int,Int) -> Void = { _,_ in },
+                    apply: Bool, categories: Set<UniversalModification> = [.banners], archive: APKArchive? = nil, nativeProgress: (Int,Int) -> Void = { _,_ in },
                     progress: (Int, Int) -> Void) throws -> UniversalAdReport {
         let fm = FileManager.default
         let rootPath = Engine.scanPath(root.resolvingSymlinksInPath().path)
@@ -218,6 +227,7 @@ enum UniversalAds {
         guard Set(dirs.map(\.lastPathComponent)) == Set(expected.keys) else { throw invalid }
         var scanned = 0, patchable = 0, review = 0, totalBytes = 0, plannedBytes = 0
         var findings: [UniversalAdReport.Finding] = [], owners = Set<String>()
+        var available: [UniversalModification:Int] = [:]
         var changes: [(url: URL, before: String, after: String)] = []
         let total = expected.values.reduce(0,+)
         for dir in dirs.sorted(by: { $0.path < $1.path }) {
@@ -240,14 +250,15 @@ enum UniversalAds {
                 totalBytes += size
                 let source = try String(contentsOf: file, encoding: .utf8)
                 let relative = String(path.dropFirst(rootPath.count + 1))
-                let result = try inspect(source, file: relative, apply: apply, findingLimit: max(0,300-findings.count), privacy: &privacy)
+                let result = try inspect(source, file: relative, apply: apply, findingLimit: max(0,300-findings.count), privacy: &privacy, categories: categories)
                 guard owners.insert(result.owner).inserted else { throw invalid }
                 names.formUnion(result.sdkNames); findings += result.findings
                 patchable += result.patchable; review += result.review
+                for (category,count) in result.available { available[category,default:0] += count }
                 if apply && result.patchable > 0 {
                     guard plannedBytes <= 64 * 1024 * 1024 - size, patchable <= 10_000 else { throw invalid }
                     plannedBytes += size
-                    let verified = try inspect(result.output, file: relative, apply: false, findingLimit: 0)
+                    let verified = try inspect(result.output, file: relative, apply: false, findingLimit: 0, categories: categories)
                     guard verified.owner == result.owner, verified.patchable == 0 else { throw invalid }
                     changes.append((file, source, result.output))
                 }
@@ -261,6 +272,9 @@ enum UniversalAds {
         progress(scanned, total)
         if let archive { privacy?.inspectArchive(root:root,archive:archive,progress:nativeProgress) }
         if apply {
+            guard !categories.isEmpty, categories.allSatisfy({ (available[$0] ?? 0) > 0 }) else {
+                throw PatchError("Универсальный режим: одна или несколько выбранных категорий не имеют подтверждённых вызовов.")
+            }
             for change in changes {
                 guard try String(contentsOf: change.url, encoding: .utf8) == change.before else { throw invalid }
                 try change.after.write(to: change.url, atomically: true, encoding: .utf8)
@@ -269,6 +283,11 @@ enum UniversalAds {
         return .init(sourceSHA256: sha, scannedFiles: scanned, expectedFiles: total,
                      sdkNames: names.sorted(), manifestComponents: components.sorted(),
                      patchableCalls: patchable, reviewCalls: review, changedCalls: apply ? patchable : 0,
-                     changedFiles: changes.count, findings: findings, privacy: privacy?.report())
+                     changedFiles: changes.count, findings: findings, privacy: privacy?.report(),
+                     modifications: UniversalModification.allCases.map { category in
+                         let count = available[category] ?? 0
+                         return .init(category:category,available:count,selected:categories.contains(category),
+                                      changed:apply && categories.contains(category) ? count : 0)
+                     })
     }
 }
