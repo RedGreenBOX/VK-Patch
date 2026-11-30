@@ -116,14 +116,19 @@ public enum Pipeline {
         let removedARM32: Set<String>
         if arm64Only && !analysis {
             guard profile == .gis else {
-                throw PatchError("ARM64-оптимизация доступна для 2ГИС.")
+                throw PatchError("ARM64-оптимизация доступна только для 2ГИС.")
+            }
+            // An unknown APK version may reuse the exact audited library.
+            // Check archive identity here and verify its full digest after decode.
+            if !identity.knownBuild {
+                try GISNativePlan(GISNativeOptions(rawValue: 63)).validateOriginal(inventory)
             }
             removedARM32 = try inventory.arm64Removal()
         } else { removedARM32 = [] }
         let nativePlan: GISNativePlan?
         if !nativeOptions.isEmpty {
             guard !analysis, profile == .gis, !removedARM32.isEmpty else {
-                throw PatchError("Нативные патчи 2ГИС требуют режима «Только ARM64».")
+                throw PatchError("Нативные патчи 2ГИС требуют точной известной библиотеки и режима «Только ARM64».")
             }
             let plan = try GISNativePlan(nativeOptions)
             try plan.validateOriginal(inventory)
@@ -211,6 +216,10 @@ public enum Pipeline {
         if preserveResources { decodeArgs.append("--no-res") }
         decodeArgs.append(input.path)
         _ = try run(tools.apktool, decodeArgs, 1)
+        if !identity.knownBuild && !removedARM32.isEmpty {
+            activity("2ГИС: неизвестная версия APK; проверка SHA-256 исходной библиотеки…")
+            _ = try GISNativePlan.verifiedSource(root: decoded)
+        }
         event(1, "Поиск в Smali: \(selected.count) категорий · \(RuleCatalog.entries.filter { selected.contains($0.patch) }.count) правил…")
         var report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources) { scanned, matches, message in
             activity(message, scanned: scanned, matches: matches)

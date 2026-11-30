@@ -402,7 +402,7 @@ struct ContentView: View {
                     Toggle("Отключить коммерческие метки, окраску и рекламу по краям карты", isOn: $model.gisCommercialMarkers).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                     Toggle("Отключить брендированную рекламу в навигации", isOn: $model.gisNavigationAds).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
                     Toggle("Отключить интеграцию и промо «Звук» (без удаления SDK)", isOn: $model.gisZvukFlags).toggleStyle(.switch).font(.caption).disabled(model.busy || model.checkingTools)
-                    Text("Поддержка определяется по содержимому нативной библиотеки. Шесть экспериментальных опций применяются при сборке.")
+                    Text("Поддержка определяется по SHA-256 нативной библиотеки. Шесть экспериментальных опций применяются при сборке.")
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -641,6 +641,21 @@ struct ContentView: View {
                                                         ForEach(site.offsets, id: \.self) { offset in
                                                             Text("Кандидат: 0x" + String(offset, radix: 16))
                                                                 .font(.caption2).textSelection(.enabled)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if let matches = audit.relocationSignatures {
+                                            DisclosureGroup("Маскированные сигнатуры: \(audit.uniqueRelocations)/\(matches.count)") {
+                                                Text("Кандидаты с проверкой контекста перехода; не разрешают запись.").font(.caption2)
+                                                ForEach(matches) { site in
+                                                    VStack(alignment: .leading, spacing: 2) {
+                                                        Text("Исходное: 0x" + String(site.originalOffset, radix: 16)).font(.caption2)
+                                                        Text(site.searchLimited ? "Лимит поиска" : site.offsets.isEmpty ? "Не найдено" : site.unique ? "Один кандидат" : "Неоднозначно (2 или более)")
+                                                            .font(.caption2).foregroundStyle(site.unique ? Color.secondary : Color.orange)
+                                                        ForEach(site.offsets, id: \.self) { offset in
+                                                            Text("Кандидат: 0x" + String(offset, radix: 16)).font(.caption2).textSelection(.enabled)
                                                         }
                                                     }
                                                 }

@@ -244,7 +244,7 @@ struct GISNativePlan {
         try file.synchronize()
     }
 
-    func apply(root: URL) throws {
+    static func verifiedSource(root: URL) throws -> URL {
         let url = root.appendingPathComponent(Self.path)
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true,
@@ -253,6 +253,11 @@ struct GISNativePlan {
               try Self.digestFile(url) == Self.originalSHA else {
             throw PatchError("2ГИС: SHA-256 исходной библиотеки не совпадает. Нативные изменения отменены.")
         }
+        return url
+    }
+
+    func apply(root: URL) throws {
+        let url = try Self.verifiedSource(root: root)
         let file = try FileHandle(forUpdating: url)
         do { try Self.rewrite(file, edits: edits); try file.close() }
         catch { try? file.close(); throw error }

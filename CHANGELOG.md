@@ -1,3 +1,9 @@
+# 0.46.0
+
+- Add bounded masked ARM64 signatures and destination context validation for ten TBZ/TBNZ sites; report candidates and ambiguity in JSON/UI.
+- Allow reuse of the exact audited native library in another 2GIS APK version, with original digest and archive/ABI guards; never write a different library based on heuristic matches.
+- Add synthetic relocation tests. No SDK deletion or Android runtime validation.
+
 # 0.45.0
 
 - Fix Swift optional ELF range compilation error in 0.44.0.

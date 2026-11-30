@@ -8,8 +8,10 @@ public struct APKPresentation: Sendable {
 
     public init(input: URL, identity: APKIdentity, tools: Tools) throws {
         let archive = try APKArchive.read(input, requireCaseInsensitivePaths: false)
-        canRemoveARM32 = identity.profile == .gis && (try? archive.arm64Removal()) != nil
-        hasSupportedNativeLibrary = canRemoveARM32 && GISNativePlan.matchesOriginal(archive)
+        let knownLibrary = GISNativePlan.matchesOriginal(archive)
+        canRemoveARM32 = identity.profile == .gis && (identity.knownBuild || knownLibrary) &&
+            (try? archive.arm64Removal()) != nil
+        hasSupportedNativeLibrary = canRemoveARM32 && knownLibrary
 
         let rasterExtensions: Set<String> = ["png", "webp", "jpg", "jpeg"]
         func isRaster(_ path: String) -> Bool {
