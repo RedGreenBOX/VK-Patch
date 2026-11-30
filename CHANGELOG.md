@@ -1,3 +1,8 @@
+# 0.29.1
+- Explicitly sign AAPT2 variants and zipalign before app sealing; verify all architectures.
+- Preserve and validate signed temporary AAPT2 copy; preflight execution before full decode and add smoke checks.
+- Keep Gatekeeper and quarantine intact; document remaining Developer ID/notarization requirement.
+
 # 0.29.0
 - Preflight APK archive layout, case collisions, unsafe entries, disk estimate, tool paths and input CRC; accept valid POSIX Kotlin metadata filenames.
 - Verify original file inventory, DEX set, manifest identity, CRC and native library compression after rebuild and signing.

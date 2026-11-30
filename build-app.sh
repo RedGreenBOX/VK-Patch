@@ -19,7 +19,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>VK Patch Studio</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.29.0</string>
+<key>CFBundleShortVersionString</key><string>0.29.1</string>
 <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
@@ -37,5 +37,8 @@ trap - EXIT
 bash scripts/bundle-tools.sh "$APP"
 codesign --force --sign - "$APP"
 codesign --verify --strict --verbose=2 "$APP"
+for tool in aapt2-apktool aapt2 zipalign; do
+  codesign --verify --strict --all-architectures "$APP/Contents/Resources/Toolchain/bin/$tool"
+done
 bash scripts/smoke-tools.sh "$APP"
 echo "Собрано: $APP"

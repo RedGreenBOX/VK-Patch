@@ -4,6 +4,10 @@ APP="$1"
 BIN="$APP/Contents/Resources/Toolchain/bin"
 bash "$(dirname "$0")/check-oracle-jdk.sh" "$APP/Contents/Resources/Toolchain/jdk"
 "$BIN/java-check"
+for tool in aapt2-apktool aapt2 zipalign; do
+  /usr/bin/codesign --verify --strict --all-architectures "$BIN/$tool"
+done
+"$BIN/apktool" --check-aapt2
 SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
 source "$(dirname "$0")/android-versions.sh"
 PLATFORM="$SDK/platforms/android-$ANDROID_PLATFORM_VERSION/android.jar"

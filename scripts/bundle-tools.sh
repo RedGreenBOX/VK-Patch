@@ -43,6 +43,12 @@ printf '%s  %s\n' "$APKTOOL_DIGEST" "$ROOT/lib/apktool.jar" | shasum -a 256 -c -
 unzip -p "$ROOT/lib/apktool.jar" prebuilt/macosx/aapt2 > "$ROOT/bin/aapt2-apktool"
 chmod 755 "$ROOT/bin/aapt2-apktool"
 lipo "$ROOT/bin/aapt2-apktool" -verify_arch arm64
+# Explicitly sign each native tool before sealing the parent app.
+# Never alter Oracle's JDK or remove quarantine attributes.
+for tool in aapt2-apktool aapt2 zipalign; do
+  /usr/bin/codesign --force --sign - --identifier "local.vkpatchstudio.tool.$tool" "$ROOT/bin/$tool"
+  /usr/bin/codesign --verify --strict --all-architectures --verbose=2 "$ROOT/bin/$tool"
+done
 "$ROOT/bin/aapt2-apktool" version
 curl -fL --retry 3 --connect-timeout 20 -o "$ROOT/licenses/apktool-LICENSE" 'https://raw.githubusercontent.com/iBotPeaches/Apktool/v3.0.3/LICENSE.md'
 cat > "$ROOT/licenses/SOURCES.txt" <<'EOF'
@@ -74,15 +80,28 @@ elif (( memory > 17179869184 )); then heap=6g
 elif (( memory > 8589934592 )); then heap=4g
 fi
 echo "Apktool: JVM heap limit $heap" >&2
-if [[ "${1:-}" == b || "${1:-}" == build ]]; then
+if [[ "${1:-}" == b || "${1:-}" == build || "${1:-}" == --check-aapt2 ]]; then
   # Apktool calls setExecutable on aapt2. App Translocation and mounted
   # DMGs are read-only; never ask it to mutate the signed app bundle.
   temp_root="$(cd "${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" && pwd -P)"
   work="$(mktemp -d "$temp_root/vkpatch-aapt.XXXXXXXX")"
   trap 'rm -rf "$work"' EXIT
-  cp "$here/aapt2-apktool" "$work/aapt2"
+  /usr/bin/codesign --verify --strict --all-architectures "$here/aapt2-apktool" || {
+    echo 'ERROR: bundled AAPT2 signature is invalid; reinstall a verified DMG.' >&2
+    exit 1
+  }
+  /usr/bin/ditto "$here/aapt2-apktool" "$work/aapt2"
   chmod 700 "$work/aapt2"
-  echo "Apktool: using a private writable aapt2 copy (Apktool patched compiler)" >&2
+  /usr/bin/codesign --verify --strict --all-architectures "$work/aapt2" || {
+    echo 'ERROR: temporary AAPT2 signature is invalid.' >&2
+    exit 1
+  }
+  echo "Apktool: using a private writable aapt2 copy (signed Apktool patched compiler)" >&2
+  if ! "$work/aapt2" version; then
+    echo 'ERROR: AAPT2 could not start. Check macOS Privacy & Security and the exact system alert. This development build is not notarized.' >&2
+    exit 1
+  fi
+  if [[ "$1" == --check-aapt2 ]]; then exit 0; fi
   "$here/../jdk/bin/java" -Djava.awt.headless=true "-Xmx$heap" "-Djava.io.tmpdir=${TMPDIR:-$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)}" -jar "$here/../lib/apktool.jar" "$@" --aapt "$work/aapt2"
   exit $?
 fi

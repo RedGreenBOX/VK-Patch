@@ -194,6 +194,10 @@ public enum Pipeline {
         } else {
             activity("Изменение AndroidManifest: полная декомпиляция ресурсов, совместимый AAPT2 Apktool.")
         }
+        if !analysis, !preserveResources, tools.bundledJavaCheck() != nil {
+            activity("Проверка подписи и запуска AAPT2 до декомпиляции…")
+            _ = try run(tools.apktool, ["--check-aapt2"], -3)
+        }
         event(0, "Декомпиляция APK…")
         var decodeArgs = ["d", "--jobs", String(jobs), "-p", framework.path, "-o", decoded.path]
         if preserveResources { decodeArgs.append("--no-res") }
