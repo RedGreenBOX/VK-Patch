@@ -20,6 +20,28 @@ enum VKFeatureRules {
                     constructor: "<init>(Ljava/util/List;)V", register: "p1", field: "items")
     ]
 
+    static let clipsRecommendation = MarusiaList(
+        owner: "Lcom/vk/api/generated/shortVideo/dto/ShortVideoRecomFeedDto;",
+        constructor: "<init>(Ljava/util/List;Ljava/lang/String;)V", register: "p1", field: "items")
+
+    static let clipsRecommendationID = clipsRecommendation.owner + "->" + clipsRecommendation.constructor
+
+    static func transformClipsRecommendation(cls: String, signature: String, body: [String]) -> [String]? {
+        let rule = clipsRecommendation
+        guard cls == rule.owner, signature == rule.constructor else { return nil }
+        let (code, _) = Engine.splitAnnotations(body)
+        guard let code, VK62209Profile.instructions(code) == [
+            "invoke-direct {p0}, Ljava/lang/Object;-><init>()V", rule.assignment,
+            "iput-object p2, p0, " + rule.owner + "->pageAnchor:Ljava/lang/String;", "return-void"
+        ], let index = body.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == rule.assignment }) else { return nil }
+        var edited = body
+        edited.insert(contentsOf: [
+            "    new-instance p1, Ljava/util/ArrayList;",
+            "    invoke-direct {p1}, Ljava/util/ArrayList;-><init>()V"
+        ], at: index)
+        return edited
+    }
+
     static func transformMarusia(cls: String, signature: String, body: [String]) -> ([String], MarusiaList)? {
         guard let rule = marusiaLists.first(where: { $0.owner == cls && $0.constructor == signature }),
               let index = body.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == rule.assignment }) else { return nil }
@@ -39,6 +61,47 @@ enum VKFeatureRules {
             indent + "move-result-object " + rule.register
         ], at: index)
         return (edited, rule)
+    }
+
+    private static let channelTab = "Lcom/vk/video/channel/channelscreen/ui/entity/ChannelTabType;"
+    static let channelClipsField = channelTab + "->CLIPS:" + channelTab
+    static let channelClipsID = channelTab + "->CLIPS:channel-tab-list"
+
+    static func transformChannelClips(_ body: [String]) -> [String]? {
+        let ops = body.enumerated().compactMap { offset, line -> (Int, String)? in
+            let text = line.trimmingCharacters(in: .whitespaces)
+            return text.isEmpty || text.hasPrefix(".") || text.hasPrefix("#") ? nil : (offset, text)
+        }
+        let code = ops.map { $0.1 }
+        func jump(_ instruction: String) -> String? {
+            let words = instruction.split(separator: " ")
+            guard words.count == 2, ["goto", "goto/16", "goto/32"].contains(words[0]),
+                  words[1].hasPrefix(":") else { return nil }
+            return String(words[1])
+        }
+        let fields = code.indices.filter {
+            code[$0].hasPrefix("sget-object ") && code[$0].hasSuffix(", " + channelClipsField)
+        }
+        guard fields.count == 1, let index = fields.first, index > 0, index + 1 < code.count,
+              code[index - 1].hasPrefix(":pswitch_"),
+              let join = jump(code[index + 1]), let joinIndex = code.firstIndex(of: join),
+              joinIndex > index, joinIndex + 3 < code.count,
+              code[joinIndex + 1].hasPrefix("invoke-direct "),
+              code[joinIndex + 1].hasSuffix(channelTab + ")V"),
+              code[joinIndex + 2].hasPrefix("invoke-virtual "),
+              code[joinIndex + 2].hasSuffix("Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z"),
+              let loop = jump(code[joinIndex + 3]), let loopIndex = code.firstIndex(of: loop),
+              loopIndex < index, loopIndex + 1 < code.count,
+              code[loopIndex + 1].hasSuffix("Ljava/util/Iterator;->hasNext()Z"),
+              code.contains(where: {
+                  $0.hasPrefix("iget-object ") &&
+                  $0.contains(", Lcom/vk/video/channel/channelscreen/domain/ChannelCatalogSectionDo;->") &&
+                  $0.hasSuffix(":Lcom/vk/video/channel/channelscreen/domain/SectionContentType;")
+              }) else { return nil }
+        var result = body
+        let line = ops[index + 1].0
+        result[line] = body[line].prefix(while: \.isWhitespace) + "goto/32 " + loop
+        return result
     }
 
     private static let tabbarDTO = "Lcom/vk/api/generated/tabbar/dto/"

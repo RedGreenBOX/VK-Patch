@@ -19,7 +19,7 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
         case .gis: return Patch.allCases.filter { Self.gisOnly.contains($0) || $0 == .manifestPrivacy }
         case .video:
             let supported: Set<Patch> = Self.videoOnly.union([
-                .video, .feed, .clips, .manifestPrivacy, .nativeDiagnostics, .measurementTelemetry
+                .video, .feed, .clips, .manifestPrivacy, .nativeDiagnostics, .measurementTelemetry, .vkClips, .vkMarusia
             ])
             return Patch.allCases.filter { supported.contains($0) }
         }
@@ -27,7 +27,7 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
     public var recommended: Set<Patch> {
         switch self {
         case .vk: return [.music, .video, .feed, .clips, .banners]
-        case .video: return Set(patches.filter { $0 != .nativeDiagnostics })
+        case .video: return Set(patches.filter { ![.nativeDiagnostics, .vkClips, .vkMarusia].contains($0) })
         case .gis: return [.gisClickstream, .gisAIAnalytics, .gisAdvertisingID]
         }
     }

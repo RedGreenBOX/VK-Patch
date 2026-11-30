@@ -6,7 +6,28 @@ public struct APKPresentation: Sendable {
     public let canRemoveARM32: Bool
     public let hasSupportedNativeLibrary: Bool
 
+    public static func preparePackageSet(_ input: URL, tools: Tools) throws -> (APKIdentity, APKPresentation?) {
+        try APKPackageSet.withExtracted(input) { package in
+            let identity = package.presentationIdentity
+            let preview = try? APKPresentation(input: package.base.url, identity: identity, tools: tools)
+            return (identity, preview.map { APKPresentation(packagedIcons: $0.icons) })
+        }
+    }
+
+    private init(packagedIcons: [Data]) {
+        icons = packagedIcons
+        canRemoveARM32 = false
+        hasSupportedNativeLibrary = false
+    }
+
     public init(input: URL, identity: APKIdentity, tools: Tools) throws {
+        if input.pathExtension.lowercased() == "apks" {
+            let (_, preview) = try Self.preparePackageSet(input, tools: tools)
+            icons = preview?.icons ?? []
+            canRemoveARM32 = false
+            hasSupportedNativeLibrary = false
+            return
+        }
         let archive = try APKArchive.read(input, requireCaseInsensitivePaths: false)
         let knownLibrary = GISNativePlan.matchesOriginal(archive)
         canRemoveARM32 = identity.profile == .gis &&

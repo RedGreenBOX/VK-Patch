@@ -130,7 +130,10 @@ import PatchCore
         }
     }
     func choose() {
-        let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]; panel.allowsMultipleSelection = false; panel.canChooseDirectories = false
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = ["apk", "apks"].map { UTType(filenameExtension: $0) ?? .data }
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         load(url)
     }
@@ -147,12 +150,21 @@ import PatchCore
         Task {
             defer { busy = false }
             do {
-                let info = try await Task.detached(priority: .userInitiated) { try APKInspector.identify(url) }.value
+                let isPackageSet = url.pathExtension.lowercased() == "apks"
+                let settings = tools
+                let (info, packagePreview) = try await Task.detached(priority: .userInitiated) { () throws -> (APKIdentity, APKPresentation?) in
+                    if isPackageSet { return try APKPresentation.preparePackageSet(url, tools: settings) }
+                    return (try APKInspector.identify(url), nil)
+                }.value
                 identity = info
                 if let profile = info.profile {
                     selected = profile.recommended
                     status = "\(profile.title) распознано. Выберите модификации или запустите анализ."
-                    let settings = tools
+                    if isPackageSet {
+                        apkPresentation = packagePreview
+                        applicationIcon = packagePreview?.icons.lazy.compactMap { NSImage(data: $0) }.first
+                        return
+                    }
                     presentationTask = Task {
                         let preview = await Task.detached(priority: .utility) {
                             try? APKPresentation(input: url, identity: info, tools: settings)
@@ -163,7 +175,7 @@ import PatchCore
                     }
                 } else {
                     failed = true
-                    status = info.isSplit ? "Split APK не поддерживается. Выберите полный APK." :
+                    status = info.isSplit ? "Для split APK откройте полный набор APKS." :
                         "Неподдерживаемое приложение: \(info.package)."
                 }
             } catch {
@@ -194,9 +206,10 @@ import PatchCore
                 destination = suggested
             } else {
                 let panel = NSSavePanel()
-                panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
+                let fileExtension = input.pathExtension.lowercased()
+                panel.allowedContentTypes = [UTType(filenameExtension: fileExtension) ?? .data]
                 panel.directoryURL = input.deletingLastPathComponent()
-                panel.nameFieldStringValue = suggested?.lastPathComponent ?? input.deletingPathExtension().lastPathComponent + "-patched.apk"
+                panel.nameFieldStringValue = suggested?.lastPathComponent ?? input.deletingPathExtension().lastPathComponent + "-patched." + fileExtension
                 guard panel.runModal() == .OK, let url = panel.url else { return }
                 destination = url
             }
@@ -275,31 +288,45 @@ struct ContentView: View {
     @State private var focusJournal = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var ready: Bool { model.profile != nil && !model.selected.isEmpty && !model.busy && !model.checkingTools }
+    private var showJournal: Bool { model.startedAt != nil && !model.operationJournal.lines.isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
             header.padding(.horizontal, 16).padding(.vertical, 9)
             Divider()
-            GeometryReader { geometry in
-                VStack(spacing: 10) {
-                    if focusJournal {
-                        contextBar
-                    } else {
-                        source
-                    }
-                    if let report = model.report, !model.busy {
-                        result(report)
-                    }
-                    HStack(alignment: .top, spacing: 12) {
-                        if !focusJournal, model.profile != nil {
-                            ScrollView { presets }
-                                .frame(width: geometry.size.width < 850 ? 218 : 256)
-                                .accessibilityLabel("Модификации")
+            if showJournal {
+                GeometryReader { geometry in
+                    VStack(spacing: 10) {
+                        if focusJournal { contextBar } else { source }
+                        if let report = model.report, !model.busy { result(report) }
+                        HStack(alignment: .top, spacing: 12) {
+                            if !focusJournal, model.profile != nil {
+                                ScrollView { presets }
+                                    .frame(width: geometry.size.width < 850 ? 218 : 256)
+                                    .accessibilityLabel("Модификации")
+                            }
+                            journal.layoutPriority(1)
                         }
-                        journal.layoutPriority(1)
-                    }
-                    .frame(maxHeight: .infinity)
-                }.padding(12)
+                        .frame(maxHeight: .infinity)
+                    }.padding(12)
+                }
+            } else if model.input == nil {
+                VStack(spacing: 18) {
+                    source
+                }
+                .frame(maxWidth: 520)
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        source
+                        if model.profile != nil { presets }
+                    }.frame(maxWidth: 580)
+                    .padding(24)
+                    .frame(maxWidth: .infinity)
+                }
+                .frame(maxHeight: .infinity)
             }
             Divider()
             footer.fixedSize(horizontal: false, vertical: true)
@@ -333,12 +360,14 @@ struct ContentView: View {
             }
             Spacer()
             LiveIndicator(active: model.busy)
-            Button { focusJournal.toggle() } label: {
-                Label(focusJournal ? "Показать панель" : "Развернуть журнал",
-                      systemImage: focusJournal ? "sidebar.left" : "arrow.up.left.and.arrow.down.right")
-                    .labelStyle(.iconOnly)
-            }.help(focusJournal ? "Показать выбор APK и патчей" : "Развернуть журнал")
-                .keyboardShortcut("l", modifiers: [.command, .shift])
+            if showJournal {
+                Button { focusJournal.toggle() } label: {
+                    Label(focusJournal ? "Показать панель" : "Развернуть журнал",
+                          systemImage: focusJournal ? "sidebar.left" : "arrow.up.left.and.arrow.down.right")
+                        .labelStyle(.iconOnly)
+                }.help(focusJournal ? "Показать выбор APK и патчей" : "Развернуть журнал")
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
+            }
             if #available(macOS 14.0, *) {
                 SettingsLink { Image(systemName: "gearshape").font(.system(size: 16, weight: .medium)) }
                     .help("Настройки").accessibilityLabel("Настройки")
@@ -363,29 +392,39 @@ struct ContentView: View {
     }
 
     private var source: some View {
-        HStack(spacing: 12) {
-            applicationGlyph(size: 40)
-            VStack(alignment: .leading, spacing: 4) {
-                if let info = model.identity {
-                    Text(info.profile?.title ?? "Неподдерживаемый APK").font(.headline)
-                    Text([info.versionName, info.versionCode.map { "сборка \($0)" }, model.input?.lastPathComponent]
-                        .compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                        .lineLimit(1).truncationMode(.middle).help(model.input?.path ?? info.package)
-                } else {
-                    Text(model.busy ? "Распознавание APK…" : "Выберите или перетащите APK").font(.headline)
-                    Text("ВКонтакте, VK Видео и 2ГИС").font(.caption).foregroundStyle(.secondary)
+        Group {
+            if model.input == nil {
+                VStack(spacing: 12) {
+                    StudioGlyph(symbol: "doc.zipper", size: 60)
+                    Text("Выберите или перетащите APK или APKS").font(.title2.weight(.semibold))
+                    Text("ВКонтакте, VK Видео и 2ГИС").font(.callout).foregroundStyle(.secondary)
+                    Button("Открыть файл…") { model.choose() }
+                        .buttonStyle(StudioPrimaryStyle()).disabled(model.busy || model.checkingTools)
+                }
+                .padding(22)
+                .frame(maxWidth: .infinity)
+            } else {
+                HStack(spacing: 12) {
+                    applicationGlyph(size: 40)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.identity?.profile?.title ?? (model.busy ? "Распознавание…" : "Исходный файл"))
+                            .font(.headline)
+                        Text([model.identity?.versionName, model.identity?.versionCode.map { "сборка \($0)" },
+                              model.input?.lastPathComponent].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                            .lineLimit(1).truncationMode(.middle).help(model.input?.path ?? "")
+                    }
+                    Spacer(minLength: 8)
+                    Button("Заменить файл…") { model.choose() }
+                        .buttonStyle(.bordered).disabled(model.busy || model.checkingTools)
                 }
             }
-            Spacer(minLength: 8)
-            Button(model.input == nil ? "Выбрать APK…" : "Заменить APK…") { model.choose() }
-                .buttonStyle(.bordered).disabled(model.busy || model.checkingTools)
         }
         .padding(12).modifier(GlassPanel())
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(dropTarget ? Color.accentColor : Color.clear, lineWidth: 2))
         .dropDestination(for: URL.self) { urls, _ in
             guard !model.busy, !model.checkingTools, urls.count == 1, let url = urls.first, url.isFileURL,
-                  url.pathExtension.lowercased() == "apk" else { return false }
+                  ["apk", "apks"].contains(url.pathExtension.lowercased()) else { return false }
             model.load(url)
             return true
         } isTargeted: { dropTarget = $0 && !model.busy && !model.checkingTools }

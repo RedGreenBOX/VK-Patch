@@ -13,7 +13,20 @@ public struct APKIdentity: Sendable, Equatable, Codable {
 
 public enum APKInspector {
     static let maxManifestBytes = 8 * 1024 * 1024
-    public static func identify(_ input: URL) throws -> APKIdentity { try parse(readManifest(input)) }
+    public static func identify(_ input: URL) throws -> APKIdentity {
+        if input.pathExtension.lowercased() == "apks" {
+            return try APKPackageSet.withExtracted(input) { $0.presentationIdentity }
+        }
+        return try parse(readManifest(input))
+    }
+
+    struct ManifestDetails {
+        let identity: APKIdentity
+        let splitName: String?
+        let isFeatureSplit: Bool
+        let dependsOnSplit: Bool
+        let versionCodeMajor: UInt32
+    }
     static func readManifest(_ input: URL) throws -> Data {
         try readEntry(input, name: "AndroidManifest.xml", maxBytes: maxManifestBytes)
     }
@@ -61,6 +74,10 @@ public enum APKInspector {
     }
 
     static func parse(_ data: Data, visit: ((ManifestNode) throws -> Void)? = nil) throws -> APKIdentity {
+        try details(data, visit: visit).identity
+    }
+
+    static func details(_ data: Data, visit: ((ManifestNode) throws -> Void)? = nil) throws -> ManifestDetails {
         let invalid = PatchError("Повреждённый или неподдерживаемый AndroidManifest.xml.")
         guard data.count >= 8, data.count <= maxManifestBytes else { throw invalid }
         let bytes = [UInt8](data)
@@ -70,6 +87,7 @@ public enum APKInspector {
         var pool: [String]? = nil
         var package: String?, versionName: String?, versionCode: String?
         var split = false, stack: [String] = [], closedRoot = false
+        var splitName: String?, feature = false, depends = false, versionCodeMajor: UInt32 = 0
         let android = "http://schemas.android.com/apk/res/android"
         var pos = 8
         while pos < bytes.count {
@@ -134,7 +152,7 @@ public enum APKInspector {
                           count <= (size-header-attrStart)/attrSize else { throw invalid }
                     if stack.isEmpty { guard name == "manifest", package == nil else { throw invalid } }
                     let isRoot = stack.isEmpty
-                    if stack.count == 1 && name == "uses-split" { split = true }
+                    if stack.count == 1 && name == "uses-split" { split = true; depends = true }
                     if isRoot || (stack.count == 1 && name == "application") || visit != nil {
                         var seen = Set<String>()
                         var androidStrings: [String: String] = [:]
@@ -156,7 +174,16 @@ public enum APKInspector {
                                 androidStrings[key] = typed
                             }
                             if isRoot && ns.isEmpty && key == "package" { package = text }
-                            if isRoot && ns.isEmpty && key == "split" { split = true }
+                            if isRoot && ns.isEmpty && key == "split" {
+                                guard let text, !text.isEmpty else { throw invalid }
+                                splitName = text; split = true
+                            }
+                            if isRoot && ns == android && key == "isFeatureSplit" { feature = text == "true" || text == "1" }
+                            if isRoot && key == "configForSplit" && text?.isEmpty == false { depends = true }
+                            if isRoot && ns == android && key == "versionCodeMajor" {
+                                guard type == 0x10 || type == 0x11 else { throw invalid }
+                                versionCodeMajor = UInt32(value)
+                            }
                             if isRoot && ns == android && key == "versionName" { versionName = text }
                             if isRoot && ns == android && key == "versionCode" { versionCode = (type == 0x10 || type == 0x11) ? String(value) : text }
                             if stack.count == 1 && name == "application" && ns == android && key == "isSplitRequired" && (text == "true" || text == "1" || (type == 0x12 && value != 0)) { split = true }
@@ -174,6 +201,8 @@ public enum APKInspector {
             pos = end
         }
         guard closedRoot, stack.isEmpty, let package, !package.isEmpty else { throw invalid }
-        return APKIdentity(package: package, versionName: versionName, versionCode: versionCode, isSplit: split)
+        return ManifestDetails(identity: APKIdentity(package: package, versionName: versionName,
+            versionCode: versionCode, isSplit: split), splitName: splitName,
+            isFeatureSplit: feature, dependsOnSplit: depends, versionCodeMajor: versionCodeMajor)
     }
 }

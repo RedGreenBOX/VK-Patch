@@ -36,7 +36,7 @@ do {
         exit(0)
     }
     guard (2...3).contains(args.count), ["decoded", "apk"].contains(args[0]) else {
-        fail("Usage: VKPatchAudit identify <apk> | catalog | decoded <directory> [patch,patch] | apk <file> [patch,patch]")
+        fail("Usage: VKPatchAudit identify <apk|apks> | catalog | decoded <directory> [patch,patch] | apk <file> [patch,patch]")
     }
     let patches: Set<Patch>
     if args.count == 3 {

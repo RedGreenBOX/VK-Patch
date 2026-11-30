@@ -96,15 +96,15 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .gisAIAnalytics: return "Отключает передачу аналитических событий ИИ-ассистента в нативный обработчик; не удаляет сам ассистент."
     case .gisHuaweiAnalytics: return "Блокирует десять входов событий и отправки статистики Huawei HMS; не отключает HMS Core и карты."
     case .gisAnalyticsMaster: return "Использует существующий отказ AnalyticsTracker при выключенной аналитике. Не меняет глобальные параметры V4options."
-    case .gisAssistant: return "Экспериментально: блокирует инициализацию и запуск нового ИИ-ассистента через AgentBridge; кнопки QML и старый Салют остаются."
+    case .gisAssistant: return "Блокирует инициализацию и запуск ИИ-ассистента через AgentBridge, отключает фоновый голосовой сервис. Старый Салют дополнительно управляется нативным патчем."
     case .gisCrashlytics: return "Запрещает повторное включение автосбора Crashlytics через API и передачу пользовательских ключей. Для отключения автосбора при старте также выберите приватность манифеста."
     case .gisNativeCrashlytics: return "Экспериментально: блокирует создание нативной сессии диагностики NDK, не удаляя библиотеки и не меняя обработчики карт."
     case .gisClickstreamInit: return "Экспериментально: использует штатный отказ запуска Clickstream и блокирует обновление идентификаторов в этом провайдере."
     case .gisDeviceStats: return "Не собирает характеристики дисков, ОЗУ и экрана для MyTracker и Tracer через AnalyticsTracker."
-    case .vkMarusia: return "Скрывает виджеты и подсказки Маруси, которые загружаются через её API."
+    case .vkMarusia: return "Убирает ответы виджетов и подсказок Маруси и отключает её выделенные Android-компоненты."
     case .vkStories: return "Возвращает пустой список историй из основного ответа ленты историй."
     case .vkPopups: return "Блокирует два промо-окна, предлагающих открыть отдельное приложение VK Видео."
-    case .vkClips: return "Исключает «Клипы» из серверного списка вкладок и очищает основной список клипов."
+    case .vkClips: return "Очищает ленты и рекомендации клипов, отключает выделенные экраны редактирования и убирает серверную вкладку во ВКонтакте."
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {
@@ -268,6 +268,10 @@ public enum Engine {
                 identities.formUnion(structuralOnly ? CompatibilityCatalog.sdkRules : Engine.sdk)
             }
             scanPopups = selected.contains(.vkPopups)
+            if selected.contains(.vkClips) {
+                let rule = VKFeatureRules.clipsRecommendation
+                identities.insert(rule.owner + "->" + rule.constructor)
+            }
             if selected.contains(.vkMarusia) {
                 identities.formUnion(VKFeatureRules.marusiaLists.map { $0.owner + "->" + $0.constructor })
             }
@@ -306,10 +310,11 @@ public enum Engine {
         } else {
             declaration = source.components(separatedBy: "\n").first { $0.trimmingCharacters(in: .whitespaces).hasPrefix(".class ") }
         }
+        let scanChannelClips = selected.contains(.vkClips) && source.contains(VKFeatureRules.channelClipsField)
         guard let declaration, let cls = declaration.split(whereSeparator: \.isWhitespace).last.map(String.init),
-              plan.includesClass(cls) || plan.scanPopups else { return (source, []) }
+              plan.includesClass(cls) || plan.scanPopups || scanChannelClips else { return (source, []) }
         let popupRules = plan.scanPopups ? VKFeatureRules.rules.filter { source.contains($0.preference) } : []
-        guard !popupRules.isEmpty || plan.includesClass(cls) else { return (source, []) }
+        guard !popupRules.isEmpty || plan.includesClass(cls) || scanChannelClips else { return (source, []) }
         let lines = source.components(separatedBy: "\n")
         var out: [String] = [], hits: [Hit] = [], i = 0
         while i < lines.count {
@@ -317,7 +322,7 @@ public enum Engine {
             guard header.hasPrefix(".method "), let end = lines[(i+1)...].firstIndex(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == ".end method" }) else { out.append(lines[i]); i += 1; continue }
             let words = header.split(whereSeparator: { $0.isWhitespace }).map(String.init)
             let sig = words.last ?? ""
-            guard plan.includesMethod(cls: cls, signature: sig) || !popupRules.isEmpty else {
+            guard plan.includesMethod(cls: cls, signature: sig) || !popupRules.isEmpty || scanChannelClips else {
                 out += lines[i...end]
                 i = end + 1
                 continue
@@ -327,6 +332,12 @@ public enum Engine {
             if !popupRules.isEmpty, let (replacement, rules) = VKFeatureRules.transformPopups(Array(body), rules: popupRules) {
                 out += [lines[i]] + replacement + [lines[end]]
                 hits += rules.map { Hit(patch: .vkPopups, file: file, target: cls + "->" + sig + " · " + $0.flag, ruleID: $0.id) }
+                i = end + 1
+                continue
+            }
+            if scanChannelClips, let replacement = VKFeatureRules.transformChannelClips(Array(body)) {
+                out += [lines[i]] + replacement + [lines[end]]
+                hits.append(Hit(patch: .vkClips, file: file, target: cls + "->" + sig, ruleID: VKFeatureRules.channelClipsID))
                 i = end + 1
                 continue
             }
@@ -340,6 +351,13 @@ public enum Engine {
                let replacement = VKFeatureRules.clipsTabFilter(owner: cls, signature: sig, body: Array(body), accessor: accessor) {
                 out += [lines[i]] + replacement + [lines[end]]
                 hits.append(Hit(patch: .vkClips, file: file, target: cls + "->" + sig, ruleID: VKFeatureRules.clipsTabID))
+                i = end + 1
+                continue
+            }
+            if selected.contains(.vkClips),
+               let replacement = VKFeatureRules.transformClipsRecommendation(cls: cls, signature: sig, body: Array(body)) {
+                out += [lines[i]] + replacement + [lines[end]]
+                hits.append(Hit(patch: .vkClips, file: file, target: cls + "->" + sig, ruleID: VKFeatureRules.clipsRecommendationID))
                 i = end + 1
                 continue
             }
@@ -439,7 +457,7 @@ public enum Engine {
         walk(root)
         return (hits.isEmpty ? source : doc.xmlString, hits)
     }
-    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, compatibleOnly: Bool = false, scanWorkers: Int? = nil, preserveResources: Bool = false, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
+    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, compatibleOnly: Bool = false, scanWorkers: Int? = nil, preserveResources: Bool = false, allowSplitBase: Bool = false, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
         progress?(0, 0, "Проверка каталога правил и манифеста…")
         try RuleCatalog.validate()
         let root = root.resolvingSymlinksInPath().standardizedFileURL
@@ -456,7 +474,7 @@ public enum Engine {
             let attributes = try FileManager.default.attributesOfItem(atPath: manifestURL.path)
             guard let size = attributes[.size] as? NSNumber, size.intValue <= APKInspector.maxManifestBytes else { throw PatchError("Бинарный манифест слишком большой.") }
             let raw = try APKInspector.parse(Data(contentsOf: manifestURL))
-            guard !raw.isSplit, let identity, raw == identity else { throw PatchError("Бинарный манифест не совпадает с исходным APK.") }
+            guard (!raw.isSplit || allowSplitBase), let identity, raw == identity else { throw PatchError("Бинарный манифест не совпадает с исходным APK.") }
             actualIdentity = raw; package = raw.package; manifest = nil
         } else {
             let doc = try XMLDocument(contentsOf: manifestURL, options: [])
@@ -465,13 +483,13 @@ public enum Engine {
             package = name; manifest = doc; actualIdentity = identity
         }
         guard let profile = ApplicationProfile(rawValue: package) else { throw PatchError("Поддерживаются ВКонтакте, VK Видео и 2ГИС.") }
-        if let identity, identity.package != package || identity.isSplit { throw PatchError("Пакет APK изменился между распознаванием и декомпиляцией.") }
+        if let identity, identity.package != package || (identity.isSplit && !allowSplitBase) { throw PatchError("Пакет APK изменился между распознаванием и декомпиляцией.") }
         let selected = autoSelect ? Set(profile.patches) : requested
         guard selected.isSubset(of: Set(profile.patches)) else { throw PatchError("Выбранные модификации не относятся к \(profile.title).") }
-        var binaryPlan: (updated: Data?, hits: [Hit])?
-        if preserveResources && selected.contains(.manifestPrivacy) {
-            binaryPlan = try BinaryManifestPrivacy.plan(Data(contentsOf: manifestURL))
-        }
+        let scanManifest = FeatureManifest.canChangeManifest(Array(selected))
+        let manifestData = try preserveResources && scanManifest ? Data(contentsOf: manifestURL) : nil
+        let binaryPlan = try manifestData.map { try BinaryManifestPrivacy.plan($0, selected: selected) }
+
         let element = manifest?.rootElement()
         let fm = FileManager.default
         var enumerationErrors = 0
@@ -495,7 +513,7 @@ public enum Engine {
             return sources.count == 1 ? sources.first : nil
         }
         let tabbarAccessor: String?
-        if selected.contains(.vkClips),
+        if profile == .vk, selected.contains(.vkClips),
            let item = classSource(VKFeatureRules.tabbarItem), let name = classSource(VKFeatureRules.tabbarName) {
             tabbarAccessor = VKFeatureRules.tabbarAccessor(itemSource: item, nameSource: name)
         } else {
@@ -503,12 +521,8 @@ public enum Engine {
         }
         var hits: [Hit] = binaryPlan?.hits ?? [], candidates: [Hit] = [], scanned = 0, skipped = 0
         var pending: [(url: URL, replacement: String, hits: [Hit])] = []
-        if selected.contains(.manifestPrivacy), let manifest {
-            let result = ManifestPrivacy.plan(manifest)
-            hits += result.hits
-            if !analysisOnly, let updated = result.updated {
-                pending.append((root.appendingPathComponent("AndroidManifest.xml"), updated, result.hits))
-            }
+        if scanManifest, let manifest {
+            hits += ManifestPrivacy.plan(manifest, selected: selected).hits
         }
         let workers = ScanConcurrency.workers(requested: scanWorkers)
         let content = preserveResources ? "Smali" : "Smali и XML"
@@ -585,7 +599,7 @@ public enum Engine {
         progress?(scanned, hits.count, "Сканирование завершено: \(scanned) файлов за \(String(format: "%.2f", scanDuration)) с · \(workers) потоков.")
         progress?(scanned, hits.count, "Проверка полноты и конфликтов правил…")
         let selection = Patch.allCases.filter { selected.contains($0) }
-        var report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: actualIdentity?.versionName ?? element?.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: actualIdentity?.versionCode ?? element?.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates), strict: strict)
+        var report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: actualIdentity?.versionName ?? element?.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: actualIdentity?.versionCode ?? element?.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates, profile: profile), strict: strict)
         if !analysisOnly {
             let approved = report.canApply ? selected : compatibleOnly && strict ? Set(report.compatiblePatches) : []
             if !approved.isEmpty {
@@ -614,8 +628,12 @@ public enum Engine {
                         writes.append((item.url, replacement))
                     }
                 }
-                if approved.contains(.manifestPrivacy), let updated = binaryPlan?.updated {
-                    try updated.write(to: manifestURL, options: .atomic)
+                if FeatureManifest.canChangeManifest(Array(approved)) {
+                    if let manifestData, let updated = try BinaryManifestPrivacy.plan(manifestData, selected: approved).updated {
+                        try updated.write(to: manifestURL, options: .atomic)
+                    } else if let manifest, let updated = ManifestPrivacy.plan(manifest, selected: approved).updated {
+                        try updated.write(to: manifestURL, atomically: true, encoding: .utf8)
+                    }
                 }
                 progress?(scanned, hits.count, "Запись \(writes.count) изменённых файлов · категорий: \(approved.count)/\(selected.count)…")
                 for (index, item) in writes.enumerated() {

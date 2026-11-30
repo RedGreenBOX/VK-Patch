@@ -15,6 +15,9 @@ public enum RuleCatalog {
             entries += spec.1.map { CatalogEntry(patch: spec.0, ruleID: owner + "->" + $0) }
         }
         entries.append(CatalogEntry(patch: .vkClips, ruleID: VKFeatureRules.clipsTabID))
+        entries.append(CatalogEntry(patch: .vkClips, ruleID: VKFeatureRules.clipsRecommendationID))
+        entries.append(CatalogEntry(patch: .vkClips, ruleID: VKFeatureRules.channelClipsID))
+        entries += FeatureManifest.rules.map { CatalogEntry(patch: $0.patch, ruleID: $0.id) }
         entries += VKFeatureRules.marusiaLists.map { CatalogEntry(patch: .vkMarusia, ruleID: $0.id) }
         entries += VKFeatureRules.rules.map { CatalogEntry(patch: .vkPopups, ruleID: $0.id) }
         entries += ListFilterProfile.rules.map { CatalogEntry(patch: $0.patch, ruleID: $0.owner + "->items") }

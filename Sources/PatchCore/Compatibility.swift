@@ -26,9 +26,10 @@ enum CompatibilityCatalog {
     static func expected(_ patch: Patch) -> Set<String> {
         Set(RuleCatalog.entries.filter { $0.patch == patch }.map(\.ruleID))
     }
-    static func assess(selected: [Patch], hits: [Hit], candidates: [Hit]) -> [Compatibility] {
+    static func assess(selected: [Patch], hits: [Hit], candidates: [Hit], profile: ApplicationProfile? = nil) -> [Compatibility] {
         selected.map { patch in
-            let expected = expected(patch)
+            var expected = expected(patch)
+            if profile == .video { expected.remove(VKFeatureRules.clipsTabID) }
             let groups = Dictionary(grouping: hits.filter { $0.patch == patch }.compactMap(\.ruleID), by: { $0 })
             let matched = expected.filter { groups[$0]?.count == 1 }
             return Compatibility(patch: patch, expected: expected.count, matched: matched.count,
