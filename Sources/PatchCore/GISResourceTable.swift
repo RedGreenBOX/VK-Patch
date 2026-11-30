@@ -1,0 +1,249 @@
+import Foundation
+
+/// Inventory of the actual resource table, not a string-prefix count.
+public struct GISResourceAudit: Codable, Sendable {
+    public struct Kind: Codable, Sendable, Identifiable {
+        public var id: String { name }
+        public let name: String
+        public let count: Int
+    }
+    public struct Resource: Codable, Sendable, Identifiable {
+        public let id: UInt32
+        public let name: String
+        public let type: String
+        public let variants: Int
+        public let tableProtected: Bool
+        public let files: [String]
+    }
+    public let resourceCount: Int
+    public let variantCount: Int
+    public let complexVariants: Int
+    public let sdkResources: [Resource]
+    public let kinds: [Kind]
+    public let directExternalRoots: Int
+    public let protectedByTable: Int
+    public let resourceFiles: Int
+    public let referencedFiles: Int
+    public let missingFiles: [String]
+    public let unregisteredFiles: [String]
+    public let sdkOnlyFiles: Int
+    public let sdkOnlyBytes: UInt64
+    public let sharedFiles: Int
+    public let reviewFiles: [String]
+    public let error: String?
+    public var lines: [String] {
+        var lines = [
+            "resources.arsc: \(resourceCount) ID · \(variantCount) вариантов · \(complexVariants) сложных записей",
+            "Звук: \(sdkResources.count) именованных ID · \(directExternalRoots) внешних корней · \(protectedByTable) защищено таблицей",
+            "Файлы res/: \(referencedFiles)/\(resourceFiles) зарегистрировано · отсутствует \(missingFiles.count) · без записи \(unregisteredFiles.count)",
+            "Файлы только SDK: \(sdkOnlyFiles) (\(sdkOnlyBytes) байт распакованных) · совместные: \(sharedFiles)",
+            "Кандидаты только для проверки по таблице: \(reviewFiles.count). Файлы не удаляются."
+        ]
+        if let error { lines.append("Разбор таблицы неполный: " + error) }
+        return lines
+    }
+}
+
+enum GISResourceTable {
+    private static let invalid = PatchError("Неподдерживаемая или повреждённая таблица resources.arsc.")
+    private static let maxBytes = 32 * 1024 * 1024
+
+    private struct Chunk {
+        let start: Int
+        let header: Int
+        let end: Int
+        let kind: Int
+    }
+    private struct Reader {
+        let bytes: Data
+        func h(_ p: Int) -> Int { Int(bytes[p]) | (Int(bytes[p+1]) << 8) }
+        func w(_ p: Int) -> Int { h(p) | (h(p+2) << 16) }
+        func chunk(_ at: Int, limit: Int) throws -> Chunk {
+            guard at >= 0, limit <= bytes.count, at <= limit - 8 else { throw invalid }
+            let header = h(at+2), size = w(at+4)
+            guard header >= 8, size >= header, size <= limit-at, size % 4 == 0 else { throw invalid }
+            return Chunk(start: at, header: header, end: at+size, kind: h(at))
+        }
+        func children(_ chunk: Chunk) throws -> [Chunk] {
+            var result: [Chunk] = [], at = chunk.start + chunk.header
+            while at < chunk.end {
+                let c = try self.chunk(at, limit: chunk.end)
+                result.append(c); at = c.end
+                guard result.count <= 10_000 else { throw invalid }
+            }
+            return result
+        }
+        func pool(_ c: Chunk) throws -> [String] {
+            guard c.kind == 1, c.header >= 28 else { throw invalid }
+            let p = c.start, count = w(p+8), styles = w(p+12), flags = w(p+16)
+            let relative = w(p+20), styleStart = w(p+24)
+            guard count <= 200_000, styles <= 200_000,
+                  relative >= c.header + 4*(count+styles), relative <= c.end-p,
+                  styleStart == 0 || (styleStart >= relative && styleStart <= c.end-p) else { throw invalid }
+            let base = p+relative, limit = styleStart == 0 ? c.end : p+styleStart
+            var strings: [String] = []
+            strings.reserveCapacity(count)
+            var budget = maxBytes
+            for i in 0..<count {
+                let offset = w(p+c.header+i*4)
+                guard offset < limit-base else { throw invalid }
+                var at = base+offset
+                func length8() throws -> Int {
+                    guard at < limit else { throw invalid }
+                    let n = Int(bytes[at]); at += 1
+                    if n & 128 == 0 { return n }
+                    guard at < limit else { throw invalid }
+                    let v = ((n & 127) << 8) | Int(bytes[at]); at += 1; return v
+                }
+                if flags & 256 != 0 {
+                    _ = try length8()
+                    let n = try length8()
+                    guard n < limit-at, n <= budget, bytes[at+n] == 0 else { throw invalid }
+                    budget -= n
+                    // Android may use modified UTF-8 for display text. Names
+                    // and paths of interest are ASCII; do not rewrite strings.
+                    strings.append(String(decoding: bytes[at..<at+n], as: UTF8.self))
+                } else {
+                    guard at <= limit-2 else { throw invalid }
+                    var n = h(at); at += 2
+                    if n & 32768 != 0 {
+                        guard at <= limit-2 else { throw invalid }
+                        n = ((n & 32767) << 16) | h(at); at += 2
+                    }
+                    guard n <= (limit-at-2)/2, limit-at >= 2,
+                          2*n <= budget, h(at+2*n) == 0 else { throw invalid }
+                    budget -= 2*n
+                    strings.append(String(decoding: (0..<n).map { UInt16(h(at+2*$0)) }, as: UTF16.self))
+                }
+            }
+            return strings
+        }
+    }
+    private struct Entry {
+        let name: String
+        let type: String
+        var variants = 0
+        var references = Set<UInt32>()
+        var files = Set<String>()
+    }
+
+    static func inspect(_ data: Data, files: [String: UInt64]) throws -> GISResourceAudit {
+        guard data.count >= 12, data.count <= maxBytes else { throw invalid }
+        let r = Reader(bytes: data)
+        let root = try r.chunk(0, limit: data.count)
+        guard root.kind == 2, root.header >= 12, root.end == data.count else { throw invalid }
+        let top = try r.children(root)
+        let packages = top.filter { $0.kind == 0x200 }
+        let pools = top.filter { $0.kind == 1 }
+        guard packages.count == 1, r.w(8) == 1, pools.count == 1, top.count == 2,
+              let package = packages.first, let global = pools.first, package.header == 288 else { throw invalid }
+        let strings = try r.pool(global)
+        let p = package.start, packageID = r.w(p+8)
+        guard packageID == 0x7f, r.w(p+284) == 0 else { throw invalid }
+        let chunks = try r.children(package)
+        let typeOffset = r.w(p+268), keyOffset = r.w(p+276)
+        guard let typeChunk = chunks.first(where: { $0.start-p == typeOffset }),
+              let keyChunk = chunks.first(where: { $0.start-p == keyOffset }),
+              typeOffset != keyOffset else { throw invalid }
+        let types = try r.pool(typeChunk), keys = try r.pool(keyChunk)
+        var entries: [UInt32: Entry] = [:]
+        var variants = 0, complex = 0, valueBudget = 2_000_000
+        for c in chunks {
+            if c.kind == 1 || c.kind == 0x202 { continue }
+            // Only ordinary dense entry offsets and noncompact entries.
+            // New table encodings must be implemented explicitly.
+            guard c.kind == 0x201, c.header >= 24 else { throw invalid }
+            let q = c.start, type = Int(data[q+8]), flags = data[q+9]
+            let count = r.w(q+12), start = r.w(q+16)
+            guard flags == 0, type > 0, type <= types.count, type <= 255,
+                  count <= 65_536, start >= c.header+4*count,
+                  start <= c.end-q, r.w(q+20) >= 4, r.w(q+20) <= c.header-20 else { throw invalid }
+            let base = q+start
+            for i in 0..<count {
+                let offset = r.w(q+c.header+4*i)
+                if offset == 0xffffffff { continue }
+                guard offset % 4 == 0, offset <= c.end-base-8 else { throw invalid }
+                let e = base+offset, size = r.h(e), flags = r.h(e+2), key = r.w(e+4)
+                guard flags & ~7 == 0, key < keys.count,
+                      size == (flags & 1 == 0 ? 8 : 16), size <= c.end-e else { throw invalid }
+                let id = UInt32(packageID << 24 | type << 16 | i)
+                var entry = entries[id] ?? Entry(name: keys[key], type: types[type-1])
+                guard entry.name == keys[key], entry.type == types[type-1] else { throw invalid }
+                func value(_ v: Int) throws {
+                    guard valueBudget > 0, v <= c.end-8, r.h(v) == 8, data[v+2] == 0 else { throw invalid }
+                    valueBudget -= 1
+                    let kind = data[v+3], payload = r.w(v+4)
+                    if kind == 3 {
+                        guard payload < strings.count else { throw invalid }
+                        let s = strings[payload]
+                        if s.hasPrefix("res/") { entry.files.insert(s) }
+                    } else if [UInt8(1),2,7,8].contains(kind), payload != 0 {
+                        entry.references.insert(UInt32(payload))
+                    }
+                }
+                if flags & 1 != 0 {
+                    let parent = r.w(e+8), n = r.w(e+12)
+                    if parent != 0 { entry.references.insert(UInt32(parent)) }
+                    guard n <= (c.end-e-size)/12, n <= valueBudget else { throw invalid }
+                    for j in 0..<n {
+                        let map = e+size+12*j
+                        entry.references.insert(UInt32(r.w(map)))
+                        try value(map+4)
+                    }
+                    complex += 1
+                } else { try value(e+size) }
+                entry.variants += 1; variants += 1
+                guard variants <= 500_000 else { throw invalid }
+                entries[id] = entry
+            }
+        }
+        guard !entries.isEmpty else { throw invalid }
+        let sdk = Set(entries.filter { $0.value.name.hasPrefix("zvuk_") }.keys)
+        var owners: [String: Set<UInt32>] = [:], roots = Set<UInt32>()
+        for (id,entry) in entries {
+            for path in entry.files { owners[path,default: []].insert(id) }
+            if !sdk.contains(id) { roots.formUnion(entry.references.intersection(sdk)) }
+        }
+        var protected = roots, queue = Array(roots), index = 0
+        while index < queue.count {
+            let id = queue[index]; index += 1
+            for target in entries[id]?.references ?? [] where sdk.contains(target) {
+                if protected.insert(target).inserted { queue.append(target) }
+            }
+        }
+        let registered = Set(owners.keys), existing = Set(files.keys)
+        let missing = registered.subtracting(existing).sorted()
+        let unregistered = existing.subtracting(registered).sorted()
+        let only = owners.filter { !$0.value.isEmpty && $0.value.isSubset(of: sdk) }
+        let shared = owners.filter { !$0.value.isDisjoint(with: sdk) && !$0.value.isSubset(of: sdk) }
+        let records = sdk.sorted().compactMap { id -> GISResourceAudit.Resource? in
+            guard let e = entries[id] else { return nil }
+            return .init(id: id, name: e.name, type: e.type, variants: e.variants,
+                         tableProtected: protected.contains(id), files: e.files.sorted())
+        }
+        let kinds = Dictionary(grouping: records, by: \.type).map {
+            GISResourceAudit.Kind(name: $0.key, count: $0.value.count)
+        }.sorted { $0.name < $1.name }
+        return .init(resourceCount: entries.count, variantCount: variants, complexVariants: complex,
+            sdkResources: records, kinds: kinds, directExternalRoots: roots.count, protectedByTable: protected.count,
+            resourceFiles: existing.count, referencedFiles: registered.intersection(existing).count,
+            missingFiles: missing, unregisteredFiles: unregistered, sdkOnlyFiles: only.count,
+            sdkOnlyBytes: only.keys.reduce(UInt64(0)) { $0 + (files[$1] ?? 0) },
+            sharedFiles: shared.count,
+            reviewFiles: missing.isEmpty ? only.filter { $0.value.isDisjoint(with: protected) }.keys.sorted() : [],
+            error: missing.isEmpty ? nil : "В APK отсутствуют зарегистрированные файлы ресурсов.")
+    }
+
+    static func audit(apk: URL, archive: APKArchive) -> GISResourceAudit {
+        let files = archive.entries.filter { $0.key.hasPrefix("res/") }.mapValues(\.size)
+        do {
+            let data = try APKInspector.readEntry(apk, name: "resources.arsc", maxBytes: maxBytes)
+            return try inspect(data, files: files)
+        } catch {
+            return .init(resourceCount: 0, variantCount: 0, complexVariants: 0, sdkResources: [],
+                kinds: [], directExternalRoots: 0, protectedByTable: 0, resourceFiles: files.count,
+                referencedFiles: 0, missingFiles: [], unregisteredFiles: [], sdkOnlyFiles: 0,
+                sdkOnlyBytes: 0, sharedFiles: 0, reviewFiles: [], error: error.localizedDescription)
+        }
+    }
+}

@@ -1,3 +1,9 @@
+# 0.57.1
+
+- Parse actual dense Android resource tables, string pools, simple and bag entries, configuration variants and resource/file references with bounds checks.
+- Report Zvuk-prefixed resource IDs, external and transitive table roots, registered/missing files, shared paths and a table-only review queue in UI/JSON.
+- Add synthetic parser tests. Preserve resources.arsc and every resource file; table-only reachability is insufficient to authorize deletion.
+
 # 0.57.0
 
 - Add two separate opt-in MAX categories: five MyTracker auto-collection flags at initialization and setter boundaries; suppress only the DailyAnalyticsWorker permission_status analytics dispatch.

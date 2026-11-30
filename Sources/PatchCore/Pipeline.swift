@@ -293,6 +293,8 @@ public enum Pipeline {
                 activity("Звук: нативные файлы и ресурсы \(done)/\(total)")
             }
             report.gisMusicBinaryAudit = binary
+            activity("2ГИС: разбор resources.arsc и связей идентификаторов SDK…")
+            report.gisResourceAudit = GISResourceTable.audit(apk: input, archive: inventory)
             activity("2ГИС: граф ссылок SDK по всем Smali-файлам…")
             report.gisMusicGraph = GISMusicGraphScanner.scan(root: decoded, inventory: music, binary: binary) { count in
                 activity("Звук: проверено \(count)/\(music.dex.reduce(0) { $0 + $1.classCount }) классов")

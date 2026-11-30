@@ -873,6 +873,31 @@ struct ContentView: View {
                                 }
                             }.font(.subheadline)
                         }
+                        if let resources = report.gisResourceAudit {
+                            DisclosureGroup("Таблица ресурсов «Звук»: \(resources.sdkResources.count) ID") {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    ForEach(Array(resources.lines.enumerated()), id: \.offset) { _, line in
+                                        Text(line).font(.caption2).textSelection(.enabled)
+                                    }
+                                    ForEach(resources.kinds) { kind in
+                                        Text("\(kind.name): \(kind.count)").font(.caption2)
+                                    }
+                                    DisclosureGroup("Идентификаторы и файлы") {
+                                        ForEach(resources.sdkResources) { resource in
+                                            DisclosureGroup("0x" + String(resource.id, radix: 16) + " · " + resource.name) {
+                                                Text("\(resource.type) · вариантов \(resource.variants) · " + (resource.tableProtected ? "защищён таблицей" : "не подтверждён для удаления"))
+                                                    .font(.caption2)
+                                                ForEach(resource.files, id: \.self) { path in
+                                                    Text(path).font(.caption2).textSelection(.enabled)
+                                                }
+                                            }.font(.caption2)
+                                        }
+                                    }
+                                    Text("Требуется проверка ссылок из DEX, XML и нативного кода. Ресурсы сохраняются без изменений.")
+                                        .font(.caption2).foregroundStyle(Color.secondary)
+                                }
+                            }.font(.subheadline)
+                        }
                         if let graph = report.gisMusicGraph {
                             DisclosureGroup("Граф SDK: \(graph.scannedClasses)/\(graph.expectedClasses) классов") {
                                 VStack(alignment: .leading, spacing: 4) {

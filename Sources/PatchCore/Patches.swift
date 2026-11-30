@@ -151,6 +151,7 @@ public struct Report: Codable, Sendable {
     public internal(set) var gisMusicInventory: GISMusicInventory? = nil
     public internal(set) var gisMusicGraph: GISMusicGraph? = nil
     public internal(set) var gisMusicBinaryAudit: GISMusicBinaryAudit? = nil
+    public internal(set) var gisResourceAudit: GISResourceAudit? = nil
     public internal(set) var gisMusicCleanup: GISMusicCleanupResult? = nil
     public internal(set) var gisMusicIsolation: GISMusicIsolationResult? = nil
     public internal(set) var gisMusicPruning: GISMusicPruningResult? = nil
@@ -216,6 +217,7 @@ public struct Report: Codable, Sendable {
         if let gisNativeAudit { lines += gisNativeAudit.lines }
         if let gisMusicInventory { lines += gisMusicInventory.lines }
         if let gisMusicBinaryAudit { lines += gisMusicBinaryAudit.lines }
+        if let gisResourceAudit { lines += gisResourceAudit.lines }
         if let gisMusicGraph { lines += gisMusicGraph.lines }
         return lines
     }
