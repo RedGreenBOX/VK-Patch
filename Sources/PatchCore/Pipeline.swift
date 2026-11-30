@@ -215,6 +215,13 @@ public enum Pipeline {
         var report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources) { scanned, matches, message in
             activity(message, scanned: scanned, matches: matches)
         }
+        if profile == .gis && analysis {
+            activity("2ГИС: поиск нативных ключей конфигурации и ссылок ARM64…")
+            report.gisNativeAudit = GISNativeScanner.audit(root: decoded, inventory: inventory, identity: identity)
+            if let audit = report.gisNativeAudit {
+                activity(audit.error == nil ? "2ГИС: найдено \(audit.found)/\(audit.features.count) ключей, \(audit.referenced) со ссылками." : "2ГИС: нативная диагностика не завершена. Подробности в отчёте.")
+            }
+        }
         progress(Event(step: completed, total: total, message: report.diagnosticLines.joined(separator: "\n"), kind: .output))
         event(2, analysis ? "Анализ завершён: \(report.hits.count) совпадений." :
             report.canPublish ? "Пересборка APK · \(report.appliedPatches?.count ?? 0) из \(report.selected.count) категорий…" : "Совместимость не подтверждена. APK не создан.")

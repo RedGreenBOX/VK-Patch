@@ -1,3 +1,9 @@
+# 0.44.0
+
+- Integrate bounded read-only ELF64/AArch64 feature scan into Swift analysis, report sheet, log and JSON export.
+- Separate exact original library compatibility from heuristic candidate references; inventory SDK-related archive filenames without deletion.
+- Add synthetic ELF tests for signed ADRP displacement, VA mapping, malformed headers, register mismatches and terminator checks. Native patch rules unchanged.
+
 # 0.43.0
 
 - 2GIS ARM64: six guarded availability and advertising field changes for Salute, self-promo, ecommerce ads and marker coloring; 22 instruction edits and 63 pinned variants.

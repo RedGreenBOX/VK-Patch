@@ -470,6 +470,10 @@ struct ContentView: View {
             if let report = model.report {
                 Text("\(report.hits.count) совпадений · \(report.compatiblePatches.count)/\(report.selected.count) категорий")
                     .font(.caption).foregroundStyle(.secondary)
+                if let audit = report.gisNativeAudit {
+                    Text(audit.error == nil ? "ARM64: \(audit.found)/\(audit.features.count) ключей · \(audit.referenced) со ссылками" : "ARM64: диагностика не завершена")
+                        .font(.caption).foregroundStyle(Color.secondary)
+                }
             }
             if let output = model.output {
                 Text(output.lastPathComponent).font(.caption2).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
@@ -604,6 +608,47 @@ struct ContentView: View {
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
+                        if let audit = report.gisNativeAudit {
+                            DisclosureGroup {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    if let sha = audit.sha256 {
+                                        Text("SHA-256: " + sha).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                                    }
+                                    if let error = audit.error {
+                                        Text(error).font(.caption).foregroundStyle(Color.orange)
+                                    } else {
+                                        Text(audit.knownLibrary ? "Известная библиотека: \(audit.matchedInstructions)/\(audit.expectedInstructions) инструкций" : "Неизвестная библиотека: только диагностика")
+                                            .font(.caption).foregroundStyle(audit.knownLibrary ? Color.green : Color.orange)
+                                        Text("Найдено: \(audit.found)/\(audit.features.count) ключей · Со ссылками: \(audit.referenced)")
+                                            .font(.caption).monospacedDigit()
+                                        ForEach(audit.features) { feature in
+                                            DisclosureGroup {
+                                                ForEach(feature.anchors, id: \.self) { offset in
+                                                    Text("Строка: 0x" + String(offset, radix: 16)).font(.caption2).textSelection(.enabled)
+                                                }
+                                                ForEach(Array(feature.references.enumerated()), id: \.offset) { _, reference in
+                                                    Text("ADRP 0x" + String(reference.adrpOffset, radix: 16) + " → ADD 0x" + String(reference.addOffset, radix: 16))
+                                                        .font(.caption2).textSelection(.enabled)
+                                                }
+                                                if feature.truncated { Text("Достигнут лимит диагностики").font(.caption2) }
+                                            } label: {
+                                                Text("\(feature.key) · \(feature.anchors.count)/\(feature.references.count)")
+                                                    .font(.caption2)
+                                            }
+                                        }
+                                    }
+                                    Text("Кандидаты не являются проверенными патчами.").font(.caption2).foregroundStyle(Color.secondary)
+                                    DisclosureGroup("Файлы SDK: \(audit.sdkCandidates.count)" + (audit.sdkInventoryTruncated ? "+" : "")) {
+                                        Text("Поиск по именам; не доказательство отсутствия зависимостей.").font(.caption2)
+                                        ForEach(audit.sdkCandidates, id: \.self) { path in
+                                            Text(path).font(.caption2).textSelection(.enabled)
+                                        }
+                                    }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            } label: {
+                                Text("Нативная диагностика 2ГИС").font(.subheadline.weight(.semibold))
+                            }
+                        }
                         ForEach(report.compatibility) { item in
                             DisclosureGroup {
                                 VStack(alignment: .leading, spacing: 4) {

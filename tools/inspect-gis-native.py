@@ -54,7 +54,7 @@ def inspect(data):
     for key in KEYS:
         needle = key.encode() + b"\0"
         for flags, pos, va, length in segments:
-            if flags & 1 or not flags & 4:
+            if not flags & 4:
                 continue
             start = pos
             while True:

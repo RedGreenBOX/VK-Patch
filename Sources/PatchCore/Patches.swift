@@ -124,6 +124,7 @@ public struct Report: Codable, Sendable {
     /// analysis-only or rejected operation; not proof of an Android install.
     public internal(set) var appliedPatches: [Patch]? = nil
     public internal(set) var gisNativeOptions: GISNativeOptions? = nil
+    public internal(set) var gisNativeAudit: GISNativeAudit? = nil
     public internal(set) var arm64Only: Bool? = nil
     public var canApply: Bool {
         guard !selected.isEmpty, !hits.isEmpty else { return false }
@@ -180,6 +181,7 @@ public struct Report: Codable, Sendable {
         } else if !analysisOnly {
             lines.append("Патчи не записаны.")
         }
+        if let gisNativeAudit { lines += gisNativeAudit.lines }
         return lines
     }
 }
