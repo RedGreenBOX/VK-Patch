@@ -1,3 +1,8 @@
+# 0.20.0
+- Identify APK package and version directly from binary manifest without full decode; reject unsupported and split APKs.
+- Automatically select matching application profile and recommended patches, remove manual profile picker.
+- Cross-check decoded package, preserve source version in reports; add four regression tests.
+
 # 0.19.0
 - Preserve valid parameter metadata in exact SDK patches; fix the 22 missing annotated method targets identified in the VK 62209 user report.
 - Keep strict validation and reject malformed parameter metadata.

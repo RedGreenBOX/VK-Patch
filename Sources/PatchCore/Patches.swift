@@ -282,7 +282,7 @@ public enum Engine {
         walk(root)
         return (hits.isEmpty ? source : doc.xmlString, hits)
     }
-    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
+    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
         progress?(0, 0, "Проверка каталога правил и манифеста…")
         try RuleCatalog.validate()
         let root = root.resolvingSymlinksInPath().standardizedFileURL
@@ -295,6 +295,9 @@ public enum Engine {
         guard let element = manifest.rootElement(), let package = element.attribute(forName: "package")?.stringValue,
               let profile = ApplicationProfile(rawValue: package) else {
             throw PatchError("Поддерживаются APK ВКонтакте (com.vkontakte.android) и VK Видео (com.vk.vkvideo).")
+        }
+        if let identity, identity.package != package || identity.isSplit {
+            throw PatchError("Пакет APK изменился между распознаванием и декомпиляцией.")
         }
         let selected = autoSelect ? Set(profile.patches) : requested
         let incompatible = selected.subtracting(Set(profile.patches))
@@ -368,7 +371,7 @@ public enum Engine {
         }
         progress?(scanned, hits.count, "Проверка полноты и конфликтов правил…")
         let selection = Patch.allCases.filter { selected.contains($0) }
-        let report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: element.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: element.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates), strict: strict)
+        let report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: identity?.versionName ?? element.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: identity?.versionCode ?? element.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates), strict: strict)
         if !analysisOnly, report.canApply {
             progress?(scanned, hits.count, "Запись \(pending.count) изменённых файлов…")
             for (index, item) in pending.enumerated() {

@@ -85,9 +85,17 @@ public enum Pipeline {
         guard process.terminationStatus == 0, process.terminationReason == .exit else { throw PatchError("\(URL(fileURLWithPath: path).lastPathComponent): код \(process.terminationStatus)\n\(text.suffix(5000))") }
         return text
     }
-    public static func run(input: URL, output: URL?, selected: Set<Patch>, tools: Tools, autoSelect: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = analysis ? 2 : 7
-        guard input.pathExtension.lowercased() == "apk", !selected.isEmpty else { throw PatchError("Выберите APK и хотя бы одну модификацию.") }
+        progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
+        let identity = try APKInspector.identify(input)
+        guard !identity.isSplit else { throw PatchError("Нужен самостоятельный APK, а не split APK.") }
+        guard let profile = identity.profile else { throw PatchError("Неподдерживаемое приложение: \(identity.package).") }
+        let selected = autoSelect ? Set(profile.patches) : requested
+        guard !selected.isEmpty, selected.isSubset(of: Set(profile.patches)) else {
+            throw PatchError("Выберите подходящие модификации для \(profile.title).")
+        }
+        progress(Event(step: 0, total: total, message: "\(profile.title) · \(identity.versionName ?? "?") (\(identity.versionCode ?? "?"))"))
         if let output { guard input.resolvingSymlinksInPath().standardizedFileURL != output.resolvingSymlinksInPath().standardizedFileURL, output.pathExtension.lowercased() == "apk", !fm.fileExists(atPath: output.path) else { throw PatchError("Выходной APK должен иметь новое имя и не существовать.") } }
         var completed = 0
         func activity(_ message: String, scanned: Int? = nil, matches: Int? = nil) {
@@ -126,7 +134,7 @@ public enum Pipeline {
         event(0, "Декомпиляция APK…")
         _ = try run(tools.apktool, ["d", "-p", framework.path, "-o", decoded.path, input.path], 1)
         event(1, "Поиск \(selected.count) категорий правил…")
-        let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, autoSelect: autoSelect) { scanned, matches, message in
+        let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity) { scanned, matches, message in
             activity(message, scanned: scanned, matches: matches)
         }
         event(2, analysis ? "Анализ завершён: \(report.hits.count) совпадений." :

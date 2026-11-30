@@ -897,3 +897,101 @@ extension PatchCoreTests {
         XCTAssertFalse(output.contains("nop"))
     }
 }
+
+extension PatchCoreTests {
+    private func binaryManifest(package: String, split: Bool = false, utf8: Bool = true) -> Data {
+        let strings = ["manifest", "package", package, "http://schemas.android.com/apk/res/android",
+                       "versionName", "2.0", "versionCode", "split", "config.arm64_v8a"]
+        func half(_ n: Int) -> [UInt8] { [UInt8(truncatingIfNeeded: n), UInt8(truncatingIfNeeded: n >> 8)] }
+        func word(_ n: Int) -> [UInt8] { half(n) + half(n >> 16) }
+        func chunk(_ kind: Int, _ header: Int, _ payload: [UInt8]) -> [UInt8] {
+            half(kind) + half(header) + word(payload.count + 8) + payload
+        }
+        var offsets: [UInt8] = [], data: [UInt8] = []
+        for string in strings {
+            offsets += word(data.count)
+            if utf8 {
+                data += [UInt8(string.utf16.count), UInt8(string.utf8.count)]
+                data += Array(string.utf8); data.append(0)
+            } else {
+                data += half(string.utf16.count)
+                for unit in string.utf16 { data += half(Int(unit)) }
+                data += [0, 0]
+            }
+        }
+        while data.count % 4 != 0 { data.append(0) }
+        var pool = word(strings.count) + word(0)
+        pool += word(utf8 ? 0x100 : 0)
+        pool += word(28 + offsets.count) + word(0) + offsets + data
+        let none = 0xffffffff
+        func attr(_ ns: Int, _ name: Int, _ raw: Int, _ type: Int, _ value: Int) -> [UInt8] {
+            var bytes = word(ns) + word(name) + word(raw)
+            bytes += half(8) + [0, UInt8(type)] + word(value)
+            return bytes
+        }
+        var start = word(1) + word(none) + word(none) + word(0)
+        start += half(20) + half(20) + half(split ? 4 : 3)
+        start += half(0) + half(0) + half(0)
+        start += attr(none, 1, 2, 3, 2)
+        start += attr(3, 4, 5, 3, 5)
+        start += attr(3, 6, none, 0x10, 57043)
+        if split { start += attr(none, 7, 8, 3, 8) }
+        let end = word(1) + word(none) + word(none) + word(0)
+        var xml = chunk(1, 28, pool)
+        xml += chunk(0x102, 16, start)
+        xml += chunk(0x103, 16, end)
+        return Data(chunk(3, 8, xml))
+    }
+
+    func testAPKIdentityRecognizesBothPackagesAndUnknown() throws {
+        for utf8 in [true, false] {
+            let video = try APKInspector.parse(binaryManifest(package: ApplicationProfile.video.rawValue, utf8: utf8))
+            XCTAssertEqual(video.profile, .video)
+            XCTAssertEqual(video.versionName, "2.0")
+            XCTAssertEqual(video.versionCode, "57043")
+            XCTAssertTrue(video.knownBuild)
+            let vk = try APKInspector.parse(binaryManifest(package: ApplicationProfile.vk.rawValue, utf8: utf8))
+            XCTAssertEqual(vk.profile, .vk)
+            XCTAssertFalse(vk.knownBuild)
+            let unknown = try APKInspector.parse(binaryManifest(package: "com.example.other", utf8: utf8))
+            XCTAssertNil(unknown.profile)
+        }
+    }
+
+    func testAPKIdentityRejectsSplitAndMalformedManifest() throws {
+        let split = try APKInspector.parse(binaryManifest(package: ApplicationProfile.video.rawValue, split: true))
+        XCTAssertTrue(split.isSplit)
+        XCTAssertNil(split.profile)
+        let valid = binaryManifest(package: ApplicationProfile.video.rawValue)
+        XCTAssertThrowsError(try APKInspector.parse(Data(valid.dropLast())))
+        XCTAssertThrowsError(try APKInspector.parse(Data()))
+        XCTAssertThrowsError(try APKInspector.parse(valid + valid))
+        for size in 0..<valid.count {
+            XCTAssertThrowsError(try APKInspector.parse(Data(valid.prefix(size))))
+        }
+    }
+
+    func testAPKIdentifyReadsOnlyManifestFromZIP() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try binaryManifest(package: ApplicationProfile.video.rawValue).write(to: root.appendingPathComponent("AndroidManifest.xml"))
+        let archive = root.appendingPathComponent("not a recognizable name.apk")
+        let zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.currentDirectoryURL = root
+        zip.arguments = ["-q", archive.path, "AndroidManifest.xml"]
+        try zip.run(); zip.waitUntilExit()
+        XCTAssertEqual(zip.terminationStatus, 0)
+        XCTAssertEqual(try APKInspector.identify(archive).profile, .video)
+    }
+
+    func testAPKIdentityMismatchFailsBeforeScan() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try "<manifest package=\"com.vkontakte.android\"><application/></manifest>".write(to: root.appendingPathComponent("AndroidManifest.xml"), atomically: true, encoding: .utf8)
+        let info = try APKInspector.parse(binaryManifest(package: ApplicationProfile.video.rawValue))
+        XCTAssertThrowsError(try Engine.inspect(root: root, selected: [.video], analysisOnly: true, identity: info))
+    }
+}

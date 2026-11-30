@@ -9,8 +9,10 @@ import PatchCore
 }
 @MainActor final class Model: ObservableObject {
     @Published var input: URL?
-    @Published var profile = ApplicationProfile.vk
-    @Published var selected = ApplicationProfile.vk.recommended
+    @Published var identity: APKIdentity?
+    @Published var selected = Set<Patch>()
+    var profile: ApplicationProfile? { identity?.profile }
+    var availablePatches: [Patch] { profile?.patches ?? [] }
     @Published var tools = Tools.discover()
     @Published var busy = false
     @Published var step = 0
@@ -65,10 +67,32 @@ import PatchCore
     }
     func choose() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]; panel.allowsMultipleSelection = false; panel.canChooseDirectories = false
-        if panel.runModal() == .OK { input = panel.url; report = nil; output = nil; step = 0; total = 0; failed = false; status = "APK выбран." }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        input = url; identity = nil; selected = []; report = nil; output = nil
+        step = 0; total = 0; failed = false; activity = ""; log = ""
+        scanned = nil; matches = nil; startedAt = nil; endedAt = nil; lastMessageAt = nil
+        busy = true; status = "Распознавание APK…"
+        Task {
+            defer { busy = false }
+            do {
+                let info = try await Task.detached(priority: .userInitiated) { try APKInspector.identify(url) }.value
+                identity = info
+                if let profile = info.profile {
+                    selected = profile.recommended
+                    status = info.knownBuild ? "\(profile.title) распознано. Выберите модификации." :
+                        "\(profile.title) распознано. Для этой сборки нужна проверка совместимости."
+                } else {
+                    failed = true
+                    status = info.isSplit ? "Split APK не поддерживается. Выберите полный APK." :
+                        "Неподдерживаемое приложение: \(info.package)."
+                }
+            } catch {
+                failed = true; status = error.localizedDescription
+            }
+        }
     }
     func start(analysis: Bool) {
-        guard let input, !busy, !selected.isEmpty else { return }
+        guard let input, profile != nil, !busy, !selected.isEmpty else { return }
         var destination: URL? = nil
         if !analysis {
             let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]; panel.nameFieldStringValue = input.deletingPathExtension().lastPathComponent + "-patched.apk"
@@ -114,23 +138,28 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack { VStack(alignment: .leading) { Text("VK Patch Studio").font(.largeTitle.bold()); Text("Локальный модификатор Android APK").foregroundStyle(.secondary) }; Spacer(); Button("Инструменты") { showTools.toggle() }.disabled(model.busy) }
             GroupBox("Исходное приложение") { HStack { Image(systemName: "shippingbox").font(.title2); Text(model.input?.lastPathComponent ?? "APK не выбран").lineLimit(1).truncationMode(.middle); Spacer(); Button("Выбрать APK…") { model.choose() }.disabled(model.busy) }.padding(8) }.frame(maxWidth: .infinity)
-            Picker("Профиль APK", selection: $model.profile) {
-                ForEach(ApplicationProfile.allCases) { profile in Text(profile.title).tag(profile) }
-            }.pickerStyle(.segmented).disabled(model.busy)
-                .onChange(of: model.profile) { profile in
-                    model.selected = profile.recommended
-                    model.report = nil
-                    model.output = nil
+            if let info = model.identity {
+                GroupBox("Распознанное приложение") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(info.profile?.title ?? (info.isSplit ? "Split APK" : "Неподдерживаемое приложение"))
+                            .font(.headline)
+                        Text("\(info.package) · Версия \(info.versionName ?? "не определена") · Сборка \(info.versionCode ?? "не определена")")
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        if info.profile != nil && !info.knownBuild {
+                            Text("Сборка не исследована; требуется структурная проверка.").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
                 }
+            }
             GroupBox("Модификации и приватность (экспериментальные)") {
                 ScrollView { VStack(alignment: .leading, spacing: 10) {
-                    ForEach(model.profile.patches) { patch in
+                    ForEach(model.availablePatches) { patch in
                         Toggle(isOn: Binding(get: { model.selected.contains(patch) }, set: { enabled in if enabled { model.selected.insert(patch) } else { model.selected.remove(patch) } })) { VStack(alignment: .leading, spacing: 2) { Text(patch.title); Text(patch.detail).font(.caption).foregroundStyle(.secondary) } }.toggleStyle(.checkbox)
                     }
-                    HStack { Button("Выбрать все") { model.selected = Set(model.profile.patches) }; Button("Снять все") { model.selected.removeAll() }; Spacer(); Text("Выбрано: \(model.selected.count) из \(model.profile.patches.count)").foregroundStyle(.secondary) }
-                }.padding(8) }.frame(maxHeight: model.busy ? 150 : 260).disabled(model.busy)
+                    HStack { Button("Выбрать все") { model.selected = Set(model.availablePatches) }; Button("Снять все") { model.selected.removeAll() }; Spacer(); Text("Выбрано: \(model.selected.count) из \(model.availablePatches.count)").foregroundStyle(.secondary) }
+                }.padding(8) }.frame(maxHeight: model.busy ? 150 : 260).disabled(model.busy || model.profile == nil)
             }
-            HStack { Button("Только анализ") { model.start(analysis: true) }; Button("Модифицировать APK…") { model.start(analysis: false) }.buttonStyle(.borderedProminent); Spacer(); if model.busy { ProgressView().controlSize(.small) } }.disabled(model.busy || model.input == nil || model.selected.isEmpty)
+            HStack { Button("Только анализ") { model.start(analysis: true) }; Button("Модифицировать APK…") { model.start(analysis: false) }.buttonStyle(.borderedProminent); Spacer(); if model.busy { ProgressView().controlSize(.small) } }.disabled(model.busy || model.profile == nil || model.selected.isEmpty)
             if model.total > 0 { ProgressView(value: Double(model.step), total: Double(model.total)); Text("Всего: \(model.total) · Сделано: \(model.step) · Осталось: \(max(0, model.total-model.step))").font(.caption).foregroundStyle(.secondary) }
             Text(model.status).foregroundColor(model.failed ? .red : .primary).textSelection(.enabled).lineLimit(5)
             if let start = model.startedAt {

@@ -26,12 +26,17 @@ private func fail(_ message: String, code: Int32 = 1) -> Never {
 do {
     try RuleCatalog.validate()
     let args = Array(CommandLine.arguments.dropFirst())
+    if args.count == 2, args[0] == "identify" {
+        let identity = try APKInspector.identify(URL(fileURLWithPath: args[1]))
+        try writeJSON(identity)
+        exit(identity.profile == nil ? 2 : 0)
+    }
     if args == ["catalog"] {
         try writeJSON(RuleCatalog.entries)
         exit(0)
     }
     guard (2...3).contains(args.count), ["decoded", "apk"].contains(args[0]) else {
-        fail("Usage: VKPatchAudit catalog | decoded <directory> [patch,patch] | apk <file> [patch,patch]")
+        fail("Usage: VKPatchAudit identify <apk> | catalog | decoded <directory> [patch,patch] | apk <file> [patch,patch]")
     }
     let patches: Set<Patch>
     if args.count == 3 {
