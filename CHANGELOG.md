@@ -1,3 +1,9 @@
+# 0.72.1
+
+- Cache SwiftPM debug/release intermediates separately by platform and toolchain; restore timestamps only for SHA-256-identical tracked compiler inputs and invalidate incompatible cache graphs.
+- Reuse the already-built catalog CLI, keep every XCTest and offline toolchain verification, record build timings.
+- Wake subprocess output polling immediately on termination; test fast success/error and cache invalidation. Retain optimized release compilation.
+
 # 0.72.0
 
 - Add measured MAX 6936 source-reference diagnostics: SHA-256, 17 declared method flags/code sizes and four exact Tracer metadata entries.

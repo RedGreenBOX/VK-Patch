@@ -775,6 +775,18 @@ extension PatchCoreTests {
         XCTAssertEqual(buffer.receive(Data("last".utf8)), "progress\n")
         XCTAssertEqual(buffer.receive(Data(), final: true), "last")
     }
+    func testCommandCapturesFastExitAndFailureOutput() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: log) }
+        var received = ""
+        let result = try Pipeline.command("/bin/sh", ["-c", "printf 'ok'"], log: log) { received += $0 }
+        XCTAssertEqual(result, "ok")
+        XCTAssertEqual(received, result)
+        received = ""
+        XCTAssertThrowsError(try Pipeline.command("/bin/sh", ["-c", "printf 'error' >&2; exit 7"], log: log) { received += $0 })
+        XCTAssertEqual(received, "error")
+    }
+
     func testCommandStreamsAndReturnsFinalOutput() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: log) }

@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 
 public struct Tools: Sendable, Codable, Equatable {
     public var apktool: String
@@ -86,9 +87,13 @@ public enum Pipeline {
             if let text = buffer.receive(data), !text.isEmpty { onOutput(text) }
             return true
         }
+        // Wake immediately on exit instead of imposing a 150 ms minimum
+        // latency on every short-lived zip/unzip/tool process.
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         try process.run()
         while process.isRunning {
-            if !drain() { Thread.sleep(forTimeInterval: 0.15) }
+            if !drain() { _ = exited.wait(timeout: .now() + .milliseconds(150)) }
         }
         process.waitUntilExit()
         try handle.synchronize()
