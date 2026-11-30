@@ -154,7 +154,7 @@ enum UniversalPrivacy {
     static func classSignals(_ owner: String) -> [Signal] {
         var signals = nameSignals(owner)
         if let sdk = UniversalAds.sdk(owner) {
-            signals.append(.init(category: .advertising, kind: .sdk, explanation: sdk))
+            signals.append(.init(category: owner.contains("/identifier/") ? .identifiers : .advertising, kind: .sdk, explanation: sdk))
         }
         if let family = families.first(where: { owner.hasPrefix($0.prefix) }) {
             signals.append(.init(category: family.category, kind: .sdk, explanation: family.name))
@@ -335,14 +335,13 @@ enum UniversalPrivacy {
             let native = paths.filter { $0.hasPrefix("lib/") && $0.hasSuffix(".so") }
             nativeExpected = native.count
             let markers: [(String,Category)] = [
-                ("AAudioStream_requestStart",.microphone),("AudioRecord",.microphone),
+                ("AudioRecord",.microphone),
                 ("SL_IID_RECORD",.microphone),("startRecording",.microphone),
                 ("HotwordDetectionService",.assistant),("wakeword",.assistant),
                 ("TRANSPORT_VPN",.vpn),("getInstalledPackages",.installedApps),
                 ("getInstalledApplications",.installedApps),("getAdvertisingId",.identifiers),
                 ("getDeviceId",.identifiers),("FirebaseAnalytics",.analytics),
-                ("Crashlytics",.crashes),("AppsFlyer",.tracking),("telemetry",.telemetry),
-                ("ANativeActivity",.background)
+                ("Crashlytics",.crashes),("AppsFlyer",.tracking),("telemetry",.telemetry)
             ]
             var budget: UInt64 = 512 * 1024 * 1024
             let rootPath = Engine.scanPath(root.resolvingSymlinksInPath().path)

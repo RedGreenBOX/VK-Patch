@@ -18,7 +18,12 @@ final class GISResourceReferencesTests: XCTestCase {
         let pool = chunk(1,28,Array(repeating:0,count:20))
         let map = chunk(0x180,8,w(Int(a)))
         let node = w(1)+w(0xffffffff)
-        let attr = w(0xffffffff)+w(0)+w(0xffffffff)+h(8)+[0,1]+w(Int(b))
+        var attr: [UInt8] = w(0xffffffff)
+        attr += w(0)
+        attr += w(0xffffffff)
+        attr += h(8)
+        attr += [0,1]
+        attr += w(Int(b))
         var startBody = node
         startBody += w(0xffffffff)
         startBody += w(0)
