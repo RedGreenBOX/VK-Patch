@@ -8,11 +8,55 @@ import FoundationXML
 final class MAXProfileTests: XCTestCase {
     func testProfileDoesNotExposeUnrelatedPatches() throws {
         XCTAssertEqual(ApplicationProfile(rawValue: "ru.oneme.app"), .maxMessenger)
-        XCTAssertEqual(Set(ApplicationProfile.maxMessenger.patches), [.videoMyTracker, .maxTrackerStartup, .maxTracer, .maxOneLog, .maxTrackerConfig, .maxDailyAnalytics, .manifestPrivacy])
+        XCTAssertEqual(Set(ApplicationProfile.maxMessenger.patches), [.videoMyTracker, .maxTrackerStartup, .maxTracer, .maxOneLog, .maxTrackerConfig, .maxDailyAnalytics, .maxTrackerLocation, .maxTracerStorage, .manifestPrivacy])
         XCTAssertEqual(ApplicationProfile.maxMessenger.recommended, [.videoMyTracker])
         XCTAssertFalse(ApplicationProfile.vk.patches.contains(.maxTracer))
         XCTAssertFalse(ApplicationProfile.video.patches.contains(.maxTrackerStartup))
         try RuleCatalog.validate()
+    }
+
+    func testTrackerLocationSetterOnly() throws {
+        let rule = try XCTUnwrap(MAX6936Profile.locationRules.first)
+        let owner = MAX6936Profile.configOwner, settings = MAX6936Profile.settingsOwner
+        let body = ["iget-object v0, p0, " + owner + "->a:" + settings,
+                    "iput p1, v0, " + settings + "->f:I", "return-object p0"]
+        let result = try XCTUnwrap(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 1", code: body))
+        XCTAssertEqual(result, [body[0], "    const/4 p1, 0x0", body[1], body[2]])
+        XCTAssertNil(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 1", code: result))
+        XCTAssertNil(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 2", code: body))
+        var wrong = body; wrong[1] = "iput p1, v0, " + settings + "->l:I"
+        XCTAssertNil(MAX6936Profile.privacyBody(rule: rule, registers: ".locals 1", code: wrong))
+        let input = ".class public " + owner + "\n.super Ljava/lang/Object;\n.method public " + rule.signature +
+            "\n    .locals 1\n" + body.joined(separator: "\n") + "\n.end method\n"
+        let (output, hits) = Engine.transformSmali(input, selected: [.maxTrackerLocation], file: "fixture", structuralOnly: true)
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertTrue(output.contains("const/4 p1, 0x0"))
+        XCTAssertTrue(CompatibilityCatalog.assess(selected: [.maxTrackerLocation], hits: hits, candidates: [], profile: .maxMessenger)[0].ready)
+        XCTAssertEqual(Engine.transformSmali(input, selected: [.maxTrackerConfig], file: "fixture", structuralOnly: true).0, input)
+        XCTAssertFalse(ApplicationProfile.maxMessenger.recommended.contains(.maxTrackerLocation))
+    }
+
+    func testStorageTracerDoesNotTouchCommonStartupOrPush() throws {
+        let rules = FeatureManifest.rules.filter { $0.patch == .maxTracerStorage }
+        XCTAssertEqual(rules.count, 2)
+        let metadata = try rules.map { rule in
+            let value = try XCTUnwrap(rule.exactValue)
+            return "<meta-data android:name=\"\(rule.component)\" android:value=\"\(value)\"/>"
+        }.joined()
+        let preserved = "<provider android:name=\"ru.ok.tracer.startup.InitializationProvider\"/><meta-data android:name=\"common\" android:value=\"ru.ok.tracer.TracerInitializer\"/><service android:name=\"com.google.firebase.messaging.FirebaseMessagingService\"/><service android:name=\"ru.ok.android.onelog.UploadService\"/>"
+        let xml = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"ru.oneme.app\"><application>" + metadata + preserved + "</application></manifest>"
+        let result = ManifestPrivacy.plan(try XMLDocument(xmlString: xml), selected: [.maxTracerStorage])
+        let updated = try XCTUnwrap(result.updated)
+        XCTAssertEqual(result.hits.count, 2)
+        XCTAssertTrue(CompatibilityCatalog.assess(selected: [.maxTracerStorage], hits: result.hits, candidates: [], profile: .maxMessenger)[0].ready)
+        for rule in rules { XCTAssertFalse(updated.contains(rule.component)) }
+        for name in ["ru.ok.tracer.startup.InitializationProvider", "ru.ok.tracer.TracerInitializer",
+                     "com.google.firebase.messaging.FirebaseMessagingService", "ru.ok.android.onelog.UploadService"] {
+            XCTAssertTrue(updated.contains(name))
+        }
+        let wrong = xml.replacingOccurrences(of: try XCTUnwrap(rules[0].exactValue), with: "unexpected")
+        XCTAssertNil(ManifestPrivacy.plan(try XMLDocument(xmlString: wrong), selected: [.maxTracerStorage]).updated)
+        XCTAssertFalse(ApplicationProfile.maxMessenger.recommended.contains(.maxTracerStorage))
     }
 
     func testTrackerDefaultsAndFiveSetters() throws {

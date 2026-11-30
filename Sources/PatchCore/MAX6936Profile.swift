@@ -62,6 +62,12 @@ enum MAX6936Profile {
     ] + autoFields.map { name, field in
         .init(patch: .maxTrackerConfig, owner: configOwner, signature: name + "(Z)" + configOwner, action: .maxTrackerSetter(field))
     }
+    // The audited constructor already sets f:I to zero (SDK's default NONE).
+    // Only the SDK's public setter is restricted; never spoof a location value.
+    static let locationRules: [PrivacyProfile.Rule] = [
+        .init(patch: .maxTrackerLocation, owner: configOwner,
+              signature: "setLocationTrackingMode(I)" + configOwner, action: .maxTrackerLocation)
+    ]
     static let dailyRules: [PrivacyProfile.Rule] = [
         .init(patch: .maxDailyAnalytics, owner: "Lone/me/android/DailyAnalyticsWorker;",
               signature: "e()Ltka;", action: .maxDailyPermissionEvent)
@@ -97,6 +103,12 @@ enum MAX6936Profile {
                   lines == ["iget-object v0, p0, " + configOwner + "->a:" + settingsOwner,
                             "iput-boolean p1, v0, " + settingsOwner + "->" + field + ":Z", "return-object p0"] else { return nil }
             result.insert("    const/4 p1, 0x0", at: indices[1])
+        case .maxTrackerLocation:
+            guard rule.owner == configOwner, rule.signature == "setLocationTrackingMode(I)" + configOwner,
+                  [".locals 1", ".registers 3"].contains(reg),
+                  lines == ["iget-object v0, p0, " + configOwner + "->a:" + settingsOwner,
+                            "iput p1, v0, " + settingsOwner + "->f:I", "return-object p0"] else { return nil }
+            result.insert("    const/4 p1, 0x0", at: indices[1])
         case .maxDailyPermissionEvent:
             guard rule.owner == "Lone/me/android/DailyAnalyticsWorker;", rule.signature == "e()Ltka;",
                   [".locals 12", ".registers 13"].contains(reg),
@@ -114,7 +126,7 @@ enum MAX6936Profile {
         return result
     }
 
-    static let rules: [PrivacyProfile.Rule] = oneLogRules + configRules + dailyRules + [
+    static let rules: [PrivacyProfile.Rule] = oneLogRules + configRules + locationRules + dailyRules + [
         .init(patch: .maxTrackerStartup, owner: tracker,
               signature: "initTracker(Ljava/lang/String;Landroid/app/Application;)V",
               action: .guardedNoReport(true, [

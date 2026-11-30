@@ -25,7 +25,9 @@ enum FeatureManifest {
         Rule(patch: .vkClips, element: "activity", component: "com.vk.clips.edit.editor.ClipsChoosePreviewActivity"),
         Rule(patch: .gisAssistant, element: "service", component: "ru.assistant.mobile.core.assistantb2c.voicemode.presentation.notification.VoiceModeBackgroundService"),
         Rule(patch: .maxTracer, element: "meta-data", component: "ru.ok.tracer.startup.Initializer@b7b8ba75-c336-4dee-8e2a-64ef488e0218", exactValue: "ru.ok.tracer.crash.report.CrashReportInitializer"),
-        Rule(patch: .maxTracer, element: "meta-data", component: "ru.ok.tracer.startup.Initializer@06f2fae1-db2b-4f87-bc14-fc15c26da3b9", exactValue: "ru.ok.tracer.performance.metrics.PerformanceMetricsInitializer")
+        Rule(patch: .maxTracer, element: "meta-data", component: "ru.ok.tracer.startup.Initializer@06f2fae1-db2b-4f87-bc14-fc15c26da3b9", exactValue: "ru.ok.tracer.performance.metrics.PerformanceMetricsInitializer"),
+        Rule(patch: .maxTracerStorage, element: "meta-data", component: "ru.ok.tracer.startup.Initializer@c776f0d5-2110-4920-b53e-7b72536d8135", exactValue: "ru.ok.tracer.heap.dumps.HeapDumpInitializer"),
+        Rule(patch: .maxTracerStorage, element: "meta-data", component: "ru.ok.tracer.startup.Initializer@0d46a772-bffc-4ede-ac88-5dcaf5f822c1", exactValue: "ru.ok.tracer.disk.usage.DiskUsageInitializer")
     ]
 
     static func canonical(_ name: String, package: String) -> String {

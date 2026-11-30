@@ -1,3 +1,9 @@
+# 0.58.0
+
+- Add separate opt-in MyTracker location-mode restriction to NONE and precise manifest removal of Tracer heap/disk diagnostic initialization entries.
+- Preserve common Tracer, Firebase, OneLog upload and actual Android location permissions; verify structural guards and category isolation in regression tests.
+- Document advertising identifier API and background service evidence from original MAX and older WhiteMAX; no broad identifier/transport changes or runtime verification.
+
 # 0.57.1
 
 - Parse actual dense Android resource tables, string pools, simple and bag entries, configuration variants and resource/file references with bounds checks.
