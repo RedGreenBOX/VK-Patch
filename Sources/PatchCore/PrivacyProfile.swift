@@ -17,6 +17,8 @@ enum PrivacyProfile {
         case sakWrite
         case sakRead
         case guardedClearBanner
+        case videoEmptyAdResponse
+        case videoEmptyAdTracking
     }
     struct Rule {
         let patch: Patch
@@ -83,6 +85,7 @@ enum PrivacyProfile {
         r.append(contentsOf: AnalyticsDispatchProfile.rules)
         r.append(contentsOf: SAKDatabaseProfile.rules)
         r.append(contentsOf: VKVideo57043Profile.rules)
+        r.append(contentsOf: VKVideoNetworkProfile.rules)
         return r
     }()
     // Duplicate declarations must fail preflight, not crash the Swift process.
@@ -122,6 +125,9 @@ enum PrivacyProfile {
         case .sakWrite, .sakRead:
             guard !isStatic, let prefix = SAKDatabaseProfile.prefix(rule: rule, registers: parsed.registers, code: instructions) else { return nil }
             replacement = [parsed.registers] + parsed.metadata + prefix + parsed.code
+        case .videoEmptyAdResponse, .videoEmptyAdTracking:
+            guard let body = VKVideoNetworkProfile.replacement(rule: rule, isStatic: isStatic, instructions: instructions) else { return nil }
+            replacement = ["    .locals 1"] + parsed.metadata + body
         case .guardedClearBanner:
             guard !isStatic, signature == "b(Ljava/lang/String;Ljava/lang/String;)V",
                   let replacementBody = VKVideo57043Profile.clearBanner(owner: cls, instructions: instructions) else { return nil }

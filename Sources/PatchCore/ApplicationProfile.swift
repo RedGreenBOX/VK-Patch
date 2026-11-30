@@ -9,7 +9,7 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
     public var title: String { self == .vk ? "ВКонтакте" : "VK Видео" }
 
     private static let videoOnly: Set<Patch> = [
-        .videoSportAds, .videoBannerRequests, .videoMyTracker, .videoMyTrackerConfig, .videoVKTracker
+        .videoSportAds, .videoBannerRequests, .videoMyTracker, .videoMyTrackerConfig, .videoVKTracker, .videoNetworkAds, .videoAdStats, .videoUsageStats
     ]
     public var patches: [Patch] {
         switch self {

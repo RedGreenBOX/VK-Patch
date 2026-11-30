@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -35,6 +35,9 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .videoMyTracker: return "VK Видео: события MyTracker"
     case .videoMyTrackerConfig: return "VK Видео: автоматический сбор MyTracker"
     case .videoVKTracker: return "VK Видео: внутренние трекеры событий"
+    case .videoNetworkAds: return "VK Видео: сетевой запрос рекламы"
+    case .videoAdStats: return "VK Видео: статистика рекламы"
+    case .videoUsageStats: return "VK Видео: время использования и статистика клипов"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -65,6 +68,9 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .videoMyTracker: return "Отключает 18 подтверждённых входов событий и принудительной отправки MyTracker"
     case .videoMyTrackerConfig: return "Отключает пять внутренних флагов автосбора; инициализация SDK сохраняется"
     case .videoVKTracker: return "Блокирует два входа VkMainTracker и отправку событий MailMyTracker"
+    case .videoNetworkAds: return "Возвращает штатный пустой рекламный ответ без HTTP-запроса"
+    case .videoAdStats: return "Отключает video.trackAdEvent и отдельную статистику нижнего баннера"
+    case .videoUsageStats: return "Отключает пять счётчиков времени MyTracker и статистику интерфейса выбора интересов клипов"
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {

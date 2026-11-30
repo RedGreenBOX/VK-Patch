@@ -610,11 +610,11 @@ extension PatchCoreTests {
 }
 
 extension PatchCoreTests {
-    func testWholeCatalogHas147DistinctRulesAcross28Categories() throws {
+    func testWholeCatalogHas156DistinctRulesAcross31Categories() throws {
         try RuleCatalog.validate()
-        XCTAssertEqual(RuleCatalog.entries.count, 147)
-        XCTAssertEqual(Set(RuleCatalog.entries.map(\.ruleID)).count, 147)
-        XCTAssertEqual(Set(RuleCatalog.entries.map(\.patch)).count, 28)
+        XCTAssertEqual(RuleCatalog.entries.count, 156)
+        XCTAssertEqual(Set(RuleCatalog.entries.map(\.ruleID)).count, 156)
+        XCTAssertEqual(Set(RuleCatalog.entries.map(\.patch)).count, 31)
         XCTAssertEqual(PrivacyProfile.byID.count, PrivacyProfile.rules.count)
     }
     func testCatalogRejectsCrossCategoryCollisionAndMissingCategory() {
@@ -730,11 +730,11 @@ extension PatchCoreTests {
 extension PatchCoreTests {
     func testApplicationProfilesKeepVKAndVideoIndependent() {
         XCTAssertEqual(ApplicationProfile.vk.patches.count, 23)
-        XCTAssertEqual(ApplicationProfile.video.patches.count, 11)
+        XCTAssertEqual(ApplicationProfile.video.patches.count, 14)
         XCTAssertTrue(ApplicationProfile.video.patches.contains(.videoBannerRequests))
         XCTAssertFalse(ApplicationProfile.vk.patches.contains(.videoBannerRequests))
         XCTAssertFalse(ApplicationProfile.video.patches.contains(.reporterTelemetry))
-        XCTAssertEqual(ApplicationProfile.video.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 45)
+        XCTAssertEqual(ApplicationProfile.video.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 54)
     }
     func testVideoTrackerTargetsRequireExactInvocation() {
         for rule in VKVideo57043Profile.rules {
@@ -797,5 +797,46 @@ extension PatchCoreTests {
         let report = try Engine.inspect(root: root, selected: Set(Patch.allCases), analysisOnly: true, autoSelect: true)
         XCTAssertEqual(report.package, ApplicationProfile.video.rawValue)
         XCTAssertEqual(Set(report.selected), Set(ApplicationProfile.video.patches))
+    }
+}
+
+extension PatchCoreTests {
+    func testVideoNetworkEmptyResponsesRequireExactMarkers() {
+        for rule in VKVideoNetworkProfile.rules.prefix(2) {
+            let fetch = rule.patch == .videoNetworkAds
+            let calls = fetch ? VKVideoNetworkProfile.fetchCalls : VKVideoNetworkProfile.trackingCalls
+            let strings = fetch ? VKVideoNetworkProfile.fetchStrings : VKVideoNetworkProfile.trackingStrings
+            var lines = ["    .locals 2"]
+            for value in strings { lines.append("    const-string v0, \"\(value)\"") }
+            for call in calls { lines.append("    invoke-virtual {v0}, " + call) }
+            if !fetch { lines.append("    sget-object v0, " + VKVideoNetworkProfile.emptyCompletable) }
+            lines.append("    return-object v0")
+            var input = smali(rule.owner, rule.signature, body: lines.joined(separator: "\n"))
+            if !fetch { input = input.replacingOccurrences(of: ".method public ", with: ".method public static ") }
+            let (output, hits) = Engine.transformSmali(input, selected: [rule.patch], file: "x", structuralOnly: true)
+            XCTAssertEqual(hits.map(\.ruleID), [rule.id])
+            XCTAssertTrue(output.contains(fetch ? VKVideoNetworkProfile.optionalFactory : VKVideoNetworkProfile.emptyCompletable))
+            XCTAssertFalse(output.contains(calls[0]))
+            for value in strings {
+                let wrong = input.replacingOccurrences(of: "\"" + value + "\"", with: "\"other\"")
+                XCTAssertEqual(Engine.transformSmali(wrong, selected: [rule.patch], file: "x").0, wrong)
+            }
+            XCTAssertEqual(Engine.transformSmali(output, selected: [rule.patch], file: "x").1.count, 0)
+        }
+    }
+    func testVideoUsageAndBannerAnalyticsAreGuarded() {
+        for rule in VKVideoNetworkProfile.rules.dropFirst(2) {
+            guard case let .guardedNoReport(isStatic, markers) = rule.action else { XCTFail("unexpected action"); continue }
+            var lines = ["    .locals 0"]
+            for marker in markers { lines.append("    invoke-virtual {p0}, " + marker) }
+            lines.append("    return-void")
+            var input = smali(rule.owner, rule.signature, body: lines.joined(separator: "\n"))
+            if isStatic { input = input.replacingOccurrences(of: ".method public ", with: ".method public static ") }
+            let (out, hits) = Engine.transformSmali(input, selected: [rule.patch], file: "x")
+            XCTAssertEqual(hits.map(\.ruleID), [rule.id])
+            XCTAssertFalse(out.contains("invoke-virtual"))
+            let wrong = input.replacingOccurrences(of: markers[0], with: "Lx/Other;->a()V")
+            XCTAssertEqual(Engine.transformSmali(wrong, selected: [rule.patch], file: "x").0, wrong)
+        }
     }
 }

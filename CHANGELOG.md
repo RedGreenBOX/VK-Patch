@@ -1,3 +1,8 @@
+# 0.18.0
+- Add nine guarded VK Video rules for dedicated ad JSON fetch, ad event tracking, and time/interest analytics.
+- Reuse original empty Optional / Completable fallback paths without modifying shared HTTP.
+- Add two regression tests; full APK runtime verification pending.
+
 # 0.17.0
 - Add independent VK Video application profile, 28 new guarded rules and 17 shared rules.
 - Block lower-banner ad requests while preserving original state cleanup; add sports overlay and MyTracker/VK event rules.
