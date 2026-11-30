@@ -1,3 +1,9 @@
+# 0.81.0
+
+- Verify all six selected MAX MyTracker setter instruction forms directly from DEX, resolving field IDs and checking registers, literal, return and absence of exception handlers.
+- Reject unchanged selected setters and unexpected changes to known unselected setter forms. Preserve remaining partial-rule limitations. Add two regression tests and extend MAX verification tests.
+- Original APK's six setter bodies independently inspected. No new patch or runtime verification; no manual Actions reruns.
+
 # 0.80.0
 
 - Extend ARM64 graph with bounded adjacent ADRP/LDR/BLR and ADRP/ADD/LDR/BLR patterns backed by validated data slots and known RELATIVE/import relocations.

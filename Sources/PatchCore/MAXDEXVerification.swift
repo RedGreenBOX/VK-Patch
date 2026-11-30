@@ -44,9 +44,11 @@ public struct MAXDEXVerificationResult: Codable, Sendable {
     public let expectedVoidStubs: Int
     public let verifiedVoidStubs: Int
     public let selectedMethodTargets: Int
+    public let verifiedPartialSetters: Int?
     public let limitation: String
     public var lines: [String] {
-        ["MAX DEX: сохранено \(preservedDeclarations) объявлений; заглушки \(verifiedVoidStubs)/\(expectedVoidStubs); целевые методы \(selectedMethodTargets).", limitation]
+        ["MAX DEX: сохранено \(preservedDeclarations) объявлений; заглушки \(verifiedVoidStubs)/\(expectedVoidStubs); целевые методы \(selectedMethodTargets).",
+         "Проверено точных изменений сеттеров: \(verifiedPartialSetters.map(String.init) ?? "не проверено").", limitation]
     }
 }
 
@@ -55,6 +57,7 @@ enum MAXDEXVerification {
     struct Snapshot {
         var classes = Set<String>()
         var methods: [String: Method] = [:]
+        var setters: [String: MAXSetterDEX.State] = [:]
     }
     private static let invalid = PatchError("MAX: проверка объявлений или тел методов итогового DEX не пройдена. APK не опубликован.")
     // Only the precise MAX rules and three shared tracker event entries.
@@ -100,6 +103,9 @@ enum MAXDEXVerification {
             }, visitMethod: { key, method in
                 guard result.methods[key] == nil, result.methods.count < 4096 else { throw invalid }
                 result.methods[key] = method
+            }, visitMAXSetter: { key, state in
+                guard result.setters[key] == nil else { throw invalid }
+                result.setters[key] = state
             }, memberOwnerFilter: { owners.contains($0) })
             for owner in classes {
                 guard result.classes.insert(owner).inserted else { throw invalid }
@@ -137,8 +143,9 @@ enum MAXDEXVerification {
                 guard before.returnVoidOnly == after.returnVoidOnly else { throw invalid }
             }
         }
+        let partial = try MAXSetterDEX.verify(original: original.setters, rebuilt: rebuilt.setters, selected: targets)
         return .init(preservedDeclarations: original.methods.count, expectedVoidStubs: expected.count,
-            verifiedVoidStubs: expected.count, selectedMethodTargets: targets.count,
-            limitation: "Проверены объявления и однокомандные void-заглушки; частичные изменения, JNI и работа Android требуют отдельных тестов.")
+            verifiedVoidStubs: expected.count, selectedMethodTargets: targets.count, verifiedPartialSetters: partial,
+            limitation: "Проверены объявления, однокомандные void-заглушки и выбранные точные сеттеры. Остальные частичные правила, JNI и работа Android требуют отдельных тестов.")
     }
 }

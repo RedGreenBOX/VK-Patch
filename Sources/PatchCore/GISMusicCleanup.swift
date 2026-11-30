@@ -134,6 +134,7 @@ enum GISMusicDEX {
                         visitField: ((String, GISMusicMembers.Field) throws -> Void)? = nil,
                         visitShape: ((String, GISMusicMembers.Shape) throws -> Void)? = nil,
                         visitMemberID: ((String, Bool) throws -> Void)? = nil,
+                        visitMAXSetter: ((String, MAXSetterDEX.State) throws -> Void)? = nil,
                         memberOwnerFilter: ((String) -> Bool)? = nil) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
@@ -310,7 +311,24 @@ enum GISMusicDEX {
                             guard units > 0, units <= (data.count-code-16)/2 else { throw invalid }
                             stub = units == 1 && u16(code+6) == 0 && u16(code+16) == 0x000e
                         } else { guard flags & 0x500 != 0 else { throw invalid } }
-                        try visit?(types[owner] + "->" + signature, .init(flags: flags, codeUnits: units, returnVoidOnly: stub))
+                        let key = types[owner] + "->" + signature
+                        try visit?(key, .init(flags: flags, codeUnits: units, returnVoidOnly: stub))
+                        if let visitMAXSetter, MAXSetterDEX.specs[key] != nil {
+                            // Only read the five/six words of the exact setter.
+                            // The code_item extent was validated above.
+                            let state: MAXSetterDEX.State
+                            if code != 0, [5,6].contains(units) {
+                                let words = (0..<units).map { UInt16(u16(code+16+2*$0)) }
+                                state = try MAXSetterDEX.classify(id: key, registers: u16(code),
+                                    incoming: u16(code+2), outgoing: u16(code+4), tries: u16(code+6),
+                                    words: words) { fieldIndex in
+                                        guard fieldIndex >= 0, fieldIndex < fieldCount else { throw invalid }
+                                        let f = fieldOffset + 8*fieldIndex
+                                        return types[u16(f)] + "->" + (try memberName(u32(f+4))) + ":" + types[u16(f+2)]
+                                    }
+                            } else { state = .unsupported }
+                            try visitMAXSetter(key, state)
+                        }
                     }
                 }
             }
@@ -322,7 +340,7 @@ enum GISMusicDEX {
                 guard index < types.count, seen.insert(index).inserted else { throw invalid }
                 let owner = types[index]
                 visitClass?(owner)
-                if (memberOwnerFilter?(owner) ?? GISMusicGroupPruning.allowed(owner)), visitMethod != nil || visitField != nil {
+                if (memberOwnerFilter?(owner) ?? GISMusicGroupPruning.allowed(owner)), visitMethod != nil || visitField != nil || visitMAXSetter != nil {
                     try declaredMethods(index, at: u32(p+24), visit: visitMethod, fieldVisitor: visitField)
                 }
                 guard owner.hasPrefix("L"), owner.hasSuffix(";") else { throw invalid }

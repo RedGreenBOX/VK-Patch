@@ -28,12 +28,15 @@ final class MAXDEXVerificationTests: XCTestCase {
 
     func testPartialChangesAreNotMisrepresentedAsVoidStubs() throws {
         let id = try XCTUnwrap(MAX6936Profile.locationRules.first?.id)
-        let before = MAXDEXVerification.Snapshot(classes: [MAX6936Profile.configOwner],methods:[id:method(5,flags:1)])
+        let before = MAXDEXVerification.Snapshot(classes: [MAX6936Profile.configOwner],methods:[id:method(5,flags:1)], setters:[id:.original])
         var after = before
         after.methods[id] = method(6,flags:1)
+        XCTAssertThrowsError(try MAXDEXVerification.verify(original:before,rebuilt:after,selected:[.maxTrackerLocation]))
+        after.setters[id] = .zeroed
         let result = try MAXDEXVerification.verify(original:before,rebuilt:after,selected:[.maxTrackerLocation])
         XCTAssertEqual(result.selectedMethodTargets,1)
         XCTAssertEqual(result.verifiedVoidStubs,0)
+        XCTAssertEqual(result.verifiedPartialSetters,1)
         after.methods[id] = method(6,flags:9)
         XCTAssertThrowsError(try MAXDEXVerification.verify(original:before,rebuilt:after,selected:[.maxTrackerLocation]))
         XCTAssertThrowsError(try MAXDEXVerification.verify(original:before,rebuilt:before,selected:[.maxOneLog]))
