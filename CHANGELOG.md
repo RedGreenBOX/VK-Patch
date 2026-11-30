@@ -1,3 +1,8 @@
+# 0.38.0
+- Suppress ordinary Clickstream events in addition to technical events.
+- Optional existing Clickstream startup refusal and identifier update suppression; dedicated device properties collector suppression.
+- Document native AArch64 string-reference investigation; do not modify unvalidated native functions.
+
 # 0.37.0
 - Add exact 2GIS Crashlytics collection argument guard, custom-key suppression, optional NDK session suppression.
 - Preserve Firebase state transitions and common executors; add regression tests.

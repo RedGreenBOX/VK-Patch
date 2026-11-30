@@ -7,7 +7,7 @@ enum GIS282010641Profile {
     static let my = "Lru/dublgis/statistic/providers/MyTrackerProvider;"
     static let cs = "Lru/dublgis/statistic/providers/ClickstreamProvider;"
     static let options = "Lru/dublgis/qsdk/V4options;->contains(Landroid/content/Context;Ljava/lang/String;)Z"
-    static let rules: [PrivacyProfile.Rule] = baseRules + huaweiRules + additionalRules + crashRules
+    static let rules: [PrivacyProfile.Rule] = baseRules + huaweiRules + additionalRules + crashRules + clickstreamRules
     private static let baseRules: [PrivacyProfile.Rule] = [
         .init(patch: .gisAppsFlyer, owner: apps, signature: "isDisabled(Landroid/content/Context;)Z",
               action: .gisReturn(true, [options], ["--gatest"], "true")),
@@ -148,6 +148,39 @@ enum GIS282010641Profile {
               instructions.contains("return-void") else { return nil }
         return ["    " + assignment]
     }
+
+    // Dedicated provider methods; do not modify enqueue, native transports
+    // or the asynchronous analytics initialization completion callback.
+    private static let clickstreamRules: [PrivacyProfile.Rule] = [
+        .init(patch: .gisClickstream, owner: cs, signature: "sendEvent(Ljava/lang/String;Ljava/util/Map;)V",
+              action: .guardedNoReport(false, [
+                "Ljava/util/HashMap;-><init>(Ljava/util/Map;)V",
+                "Lvg2;-><init>(Ljava/lang/String;Ljava/util/HashMap;I)V",
+                cs + "->enqueue(Ljava/lang/Runnable;)V"
+              ])),
+        .init(patch: .gisClickstreamInit, owner: cs, signature: "start(Landroid/app/Activity;)Lru/dublgis/statistic/providers/ClickstreamProvider;",
+              action: .gisReturn(true, [
+                options,
+                "Lcg2;-><init>(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                "Lcg2;->a()Ldg2;",
+                cs + "-><init>(Ldg2;)V"
+              ], ["--gatest", "Not starting Clickstream for analytics test mode."], "null")),
+        .init(patch: .gisClickstreamInit, owner: analytics,
+              signature: "updateClickstreamIdentifiers(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+              action: .guardedNoReport(true, [
+                cs + "->updateIdentifiers(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"
+              ])),
+        .init(patch: .gisDeviceStats, owner: analytics,
+              signature: "collectUserProperties(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+              action: .guardedNoReport(true, [
+                "Ljava/io/File;->getFreeSpace()J",
+                "Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;",
+                "Lru/dublgis/qsdk/SystemInformationCollector;->getMemorySizeRoundedGb(Landroid/content/Context;)Ljava/lang/String;",
+                "Lru/dublgis/statistic/providers/MyTrackerProvider;->setUserProperty(Ljava/lang/String;Ljava/lang/String;)V",
+                "Lru/dublgis/dgismobile/GrymMobileApplication;->setTracerSystemInfo(Ljava/lang/String;Ljava/lang/String;)V",
+                "Lru/dublgis/dgismobile/GrymMobileApplication;->commitTracerStrings()V"
+              ]))
+    ]
 
     static func replacement(rule: PrivacyProfile.Rule, instructions: [String], calls: [String],
                             literals: [String], result: String) -> [String]? {

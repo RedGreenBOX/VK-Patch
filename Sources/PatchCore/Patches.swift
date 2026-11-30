@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics
+    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -49,6 +49,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .gisAssistant: return "2ГИС: отключение ИИ-ассистента"
     case .gisCrashlytics: return "2ГИС: сбор Crashlytics"
     case .gisNativeCrashlytics: return "2ГИС: нативная диагностика Crashlytics"
+    case .gisClickstreamInit: return "2ГИС: запуск Clickstream и идентификаторы"
+    case .gisDeviceStats: return "2ГИС: характеристики устройства в аналитике"
     } }
     public var detail: String { switch self {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
@@ -84,7 +86,7 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .videoUsageStats: return "Отключает пять счётчиков времени MyTracker и статистику интерфейса выбора интересов клипов"
     case .gisAppsFlyer: return "Использует штатную ветку отключения атрибуции, блокирует получение UID и явную отправку событий."
     case .gisMyTracker: return "Не запускает провайдер статистики, блокирует отправку событий и установку пользовательских свойств."
-    case .gisClickstream: return "Отключает постановку технических событий в очередь Clickstream. Не меняет транспорт карт."
+    case .gisClickstream: return "Отключает постановку обычных и технических событий в очередь Clickstream. Не меняет транспорт карт."
     case .gisAdvertisingID: return "Возвращает штатное отсутствие GAID/OAID из обёрток GMS/HMS."
     case .gisTracer: return "Включает штатный флаг отключения Tracer; нативные библиотеки не удаляются."
     case .gisAIAnalytics: return "Отключает передачу аналитических событий ИИ-ассистента в нативный обработчик; не удаляет сам ассистент."
@@ -93,6 +95,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .gisAssistant: return "Экспериментально: блокирует инициализацию и запуск нового ИИ-ассистента через AgentBridge; кнопки QML и старый Салют остаются."
     case .gisCrashlytics: return "Запрещает повторное включение автосбора Crashlytics через API и передачу пользовательских ключей. Для отключения автосбора при старте также выберите приватность манифеста."
     case .gisNativeCrashlytics: return "Экспериментально: блокирует создание нативной сессии диагностики NDK, не удаляя библиотеки и не меняя обработчики карт."
+    case .gisClickstreamInit: return "Экспериментально: использует штатный отказ запуска Clickstream и блокирует обновление идентификаторов в этом провайдере."
+    case .gisDeviceStats: return "Не собирает характеристики дисков, ОЗУ и экрана для MyTracker и Tracer через AnalyticsTracker."
     } }
 }
 public struct Hit: Codable, Sendable, Equatable {
