@@ -19,6 +19,8 @@ jobs:
         run: swift --version
       - name: Test Android smoke-test helper
         run: python3 tools/test-max-android-check.py
+      - name: Test 2GIS Android smoke-test helper
+        run: python3 tools/test-gis-android-check.py
       - name: Test core and export rule catalog
         shell: bash
         run: |

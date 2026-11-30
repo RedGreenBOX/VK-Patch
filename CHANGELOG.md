@@ -1,3 +1,8 @@
+# 0.67.1
+
+- Add an explicit opt-in 2GIS Android launch smoke-test helper for an already installed APK; sample process and foreground state, classify target-attributed crash/ANR/linkage/resource errors without exporting raw logs or device identifiers.
+- Include manual functional checklist and mocked ADB regression tests in Linux CI. No installation, log clearing, data reset or actual Android execution in CI.
+
 # 0.67.0
 
 - Add 10 opt-in SDK boolean privacy setters and four additional selectable categories (location collection, collection/sending, identifiers, network operator data).

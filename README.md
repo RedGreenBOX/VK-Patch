@@ -1,4 +1,4 @@
-# VK Patch Studio 0.67.0
+# VK Patch Studio 0.67.1
 
 Экспериментальный локальный модификатор Android APK ВКонтакте для macOS 13+ на SwiftUI / Swift Package Manager. Неофициальный проект.
 
@@ -368,3 +368,7 @@ Apktool получает приватную временную копию aapt2 
 Добавлено 10 точных boolean-сигнатур: AppMetrica location tracking и отправка статистики (включая прежнее имя метода), Firebase Analytics/Crashlytics, AppsFlyer Android ID/IMEI/OAID/рекламные ID и данные оператора. Выбор из 10 категорий отключения. Вместо подавления вызова используется приватный статический вспомогательный метод с тем же набором аргументов: он передаёт документированное значение отключения, не изменяя регистры вызывающего метода. Интерфейсы и классы с уже существующим зарезервированным именем helper исключены. Меняются только существующие точные вызовы; отсутствующие настройки не внедряются, порядок запуска SDK не меняется. Не изменяются системные Location/PackageManager/идентификаторы, VPN или авторизация. Полный запрет сбора и Android-совместимость не подтверждены.
 
 Справочники: https://appmetrica.yandex.com/docs/en/sdk/android/analytics/android-operations.html ; https://appmetrica.yandex.com/docs/en/sdk/android/analytics/migration-io-6-0-0 ; https://firebase.google.com/docs/reference/android/com/google/firebase/analytics/FirebaseAnalytics ; https://firebase.google.com/docs/reference/android/com/google/firebase/crashlytics/FirebaseCrashlytics ; https://dev.appsflyer.com/hc/docs/android-sdk-reference-appsflyerlib .
+
+## 2ГИС: Android smoke test (0.67.1)
+
+Подключите авторизованное Android-устройство/эмулятор с уже установленным исходным или модифицированным 2ГИС. `python3 tools/gis-android-check.py --label candidate --launch --duration 60` открывает приложение, наблюдает основной процесс и активное окно, классифицирует ошибки классов, полей, методов, JNI, ресурсов, падения и ANR по ограниченной выборке журналов. Не устанавливает APK, не очищает данные или logcat, не выгружает исходные журналы. Для исходной версии используйте `--label original`. Результат no_failure_observed не равен полной проверке: ручные сценарии карты, поиска, маршрутов и навигации остаются not_run. Реальный тест требует устройства; CI проверяет имитацию ADB.
