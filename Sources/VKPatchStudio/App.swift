@@ -320,6 +320,7 @@ struct ContentView: View {
     @ObservedObject var model: Model
     @State private var showTools = false
     @State private var showAndroid = false
+    @StateObject private var updater = StudioUpdater()
     @State private var showPatches = false
     @State private var showReport = false
     @State private var dropTarget = false
@@ -363,6 +364,7 @@ struct ContentView: View {
         .sheet(isPresented: $showPatches) { patchesSheet }
         .sheet(isPresented: $showReport) { reportSheet }
         .sheet(isPresented: $showAndroid) { GISAndroidSheet() }
+        .task { await updater.monitor() }
     }
 
     private var welcome: some View {
@@ -475,6 +477,7 @@ struct ContentView: View {
                 .fixedSize()
                 .accessibilityLabel("Версия VK Patch Studio")
                 .accessibilityValue(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev")
+            UpdateStatusButton(updater: updater, busy: model.busy || model.checkingTools)
             Button { showAndroid = true } label: {
                 Image(systemName: "iphone.and.arrow.forward")
                     .font(.system(size: 13, weight: .medium))

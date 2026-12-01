@@ -106,7 +106,8 @@ jobs:
             echo "A newer main commit exists; skipping obsolete release."
             exit 0
           fi
-          notes="$(printf 'Commit: %s\nBuild: %s\n\nApple Silicon ARM64. Bundled Oracle JDK 27.0.1.1, Apktool 3.0.3 and Android Build Tools 37.0.0. Built with Xcode 26.3. Built and smoke-tested on macOS 15. Exact Sequoia 15.8.3 compatibility requires local verification. Ad-hoc signed, not notarized.\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER")"
+          digest="$(shasum -a 256 "$asset" | awk '{print $1}')"
+          notes="$(printf 'Commit: %s\nBuild: %s\nDMG SHA256: %s\n\nApple Silicon ARM64. Bundled Oracle JDK 27.0.1.1, Apktool 3.0.3 and Android Build Tools 37.0.0. Built with Xcode 26.3. Built and smoke-tested on macOS 15. Exact Sequoia 15.8.3 compatibility requires local verification. Ad-hoc signed, not notarized.\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$digest")"
           if gh release view dev --repo "$repo" >/dev/null 2>&1; then
             gh release upload dev "$asset" --clobber --repo "$repo"
             gh api --method PATCH "repos/$repo/git/refs/tags/dev" -f sha="$GITHUB_SHA" -F force=true >/dev/null
