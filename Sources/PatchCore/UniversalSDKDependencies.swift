@@ -43,6 +43,7 @@ public struct UniversalSDKDependencyAudit: Codable, Sendable {
     public var groups: UniversalSDKGroupAudit? = nil
     public var rootPaths: UniversalSDKRootPathAudit? = nil
     public var cleanup: UniversalSDKCleanupAudit? = nil
+    public var nativeDependencies: UniversalSDKNativeDependencyAudit? = nil
     public var lines: [String] {
         var result = [
             "Зависимости SDK (\(projected ? "планируемый Smali" : "исходный Smali")): \(scannedClasses)/\(expectedClasses) классов, SDK \(sdkClasses), ссылок \(lexicalEdges).",
@@ -52,6 +53,7 @@ public struct UniversalSDKDependencyAudit: Codable, Sendable {
         if let n = reviewCandidates { result.append("Без найденного статического пути: \(n) классов, только для ручной проверки.") }
         if let bytes = reviewSmaliBytes { result.append("Объём Smali кандидатов: \(bytes) байт; это не оценка экономии APK.") }
         result.append(contentsOf:binary?.lines ?? [])
+        result.append(contentsOf:nativeDependencies?.lines ?? [])
         result.append(contentsOf:groups?.lines ?? [])
         result.append(contentsOf:rootPaths?.lines ?? [])
         result.append(contentsOf:cleanup?.lines ?? [])
@@ -174,7 +176,7 @@ enum UniversalSDKDependencies {
             }
         }
 
-        func finish(expected: Int,manifest: Data,package: String,archive: APKArchive?,projected: Bool,binary: UniversalSDKBinaryScan? = nil) -> UniversalSDKDependencyAudit {
+        func finish(expected: Int,manifest: Data,package: String,archive: APKArchive?,projected: Bool,binary: UniversalSDKBinaryScan? = nil,nativeEvidence: UniversalSDKNativeDependencyAudit? = nil) -> UniversalSDKDependencyAudit {
             var manifestRefs = Set<String>(), manifestBudget = budget, failed = limited || scanned != expected || expected <= 0
             if !failed {
                 do {
@@ -194,8 +196,12 @@ enum UniversalSDKDependencies {
             let definitions = Set(graph.keys)
             let direct = external.intersection(definitions), declared = manifestRefs.intersection(definitions)
             let binaryRoots = (binary?.nativeRoots ?? []).union(binary?.resourceRoots ?? []).intersection(definitions)
+            let exports = Set(nativeEvidence?.exportRoots ?? []).intersection(definitions)
+            let registrations = Set(nativeEvidence?.registrationRoots ?? []).intersection(definitions)
+            let nativeRoots = exports.union(registrations)
             if binary?.audit.complete == false { failed = true }
-            var seen = direct.union(declared).union(native).union(dynamic).union(binaryRoots)
+            if let nativeEvidence,nativeEvidence.expectedLibraries > 0 && !nativeEvidence.inventoryComplete { failed = true }
+            var seen = direct.union(declared).union(native).union(dynamic).union(binaryRoots).union(nativeRoots)
             var queue = seen.sorted(), cursor = 0
             var missing = external.union(manifestRefs).subtracting(definitions)
             var cross: [String:[String:Int]] = [:]
@@ -234,13 +240,13 @@ enum UniversalSDKDependencies {
             }
             let groupAudit = UniversalSDKGroups.analyze(graph:graph,families:familyByOwner,
                 roots:["приложение":direct,"манифест":declared,"native":native,"динамические API":dynamic,
-                       "файлы APK":binaryRoots],reachable:seen,externalDynamic:externalDynamic,
+                       "файлы APK":binaryRoots,"JNI export":exports,"JNI table (кандидат)":registrations],reachable:seen,externalDynamic:externalDynamic,
                 binaryComplete:binary?.audit.complete == true,graphComplete:!failed)
             let rootPaths = UniversalSDKRootPaths.analyze(graph:graph,
                 roots:["приложение":direct,"манифест":declared,"native":native,"динамические API":dynamic,
-                       "файлы APK":binaryRoots],expected:seen,graphComplete:!failed)
+                       "файлы APK":binaryRoots,"JNI export":exports,"JNI table (кандидат)":registrations],expected:seen,graphComplete:!failed)
             let cleanup = UniversalSDKCleanup.analyze(graph:graph,families:familyByOwner,sizes:sourceSizes,
-                protected:seen,external:direct.union(declared).union(native).union(dynamic).union(binaryRoots),
+                protected:seen,external:direct.union(declared).union(native).union(dynamic).union(binaryRoots).union(nativeRoots),
                 graphComplete:!failed,binaryComplete:binary?.audit.complete == true,externalDynamic:externalDynamic)
             return .init(projected:projected,expectedClasses:expected,scannedClasses:scanned,
                 sdkClasses:sdkCount,lexicalEdges:edges,externalRoots:direct.count,manifestRoots:declared.count,
@@ -250,7 +256,7 @@ enum UniversalSDKDependencies {
                 candidateExamples:Array(candidates.sorted().prefix(maxExamples)),
                 unscannedNativeFiles:binary.map { $0.audit.nativeExpected - $0.audit.nativeScanned } ?? archive.map { $0.entries.keys.filter { $0.hasPrefix("lib/") && $0.hasSuffix(".so") }.count },
                 unscannedResourceFiles:binary.map { $0.audit.resourceExpected - $0.audit.resourceScanned } ?? archive.map { $0.entries.keys.filter { $0 == "resources.arsc" || $0.hasPrefix("res/") || $0.hasPrefix("assets/") }.count },
-                limited:failed,binary:binary?.audit,reviewSmaliBytes:reviewBytes,groups:groupAudit,rootPaths:rootPaths,cleanup:cleanup)
+                limited:failed,binary:binary?.audit,reviewSmaliBytes:reviewBytes,groups:groupAudit,rootPaths:rootPaths,cleanup:cleanup,nativeDependencies:nativeEvidence)
         }
     }
 }

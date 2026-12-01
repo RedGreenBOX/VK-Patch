@@ -406,8 +406,12 @@ enum UniversalAds {
         let binaryDependencies = archive.map {
             UniversalSDKBinaryDependencies.scan(root:root,archive:$0,definitions:dependencies.definitions,progress:nativeProgress)
         }
+        let nativeEvidence = archive.map {
+            UniversalSDKNativeDependencies.evaluate(archive:$0,elf:privacy?.nativeELF,
+                binary:binaryDependencies,definitions:dependencies.definitions,expectedClasses:total)
+        }
         let dependencyAudit = dependencies.finish(expected:total,manifest:startupPlan.updated ?? manifest,
-            package:identity.package,archive:archive,projected:apply,binary:binaryDependencies)
+            package:identity.package,archive:archive,projected:apply,binary:binaryDependencies,nativeEvidence:nativeEvidence)
         // The SDK class graph was built before member cleanup; it remains a
         // conservative overapproximation. Original Smali references protect
         // methods even when a caller was itself rewritten.

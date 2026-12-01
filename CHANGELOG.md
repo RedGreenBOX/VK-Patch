@@ -1,3 +1,7 @@
+# 0.132.0
+
+- Integrate full matched JNI owner sets and native ELF/ABI coverage into SDK reachability using existing reports; retain native cleanup blocker. Add regression fixtures; CI deferred.
+
 # 0.131.0
 
 - Share sequential source DEX buffers between existing resource and structural SDK audits; complete unread entries through the original bounded fallback.

@@ -30,6 +30,9 @@ enum UniversalSDKCleanupCoordinator {
             Set(resourceEvidence?.checkedOwners ?? []) == markerOwners &&
             Set(resourceEvidence?.referencedOwners ?? []).isSubset(of:markerOwners)
         if !archiveEligible && !resourceMode { block("Не подтверждён допустимый состав APK и полный анализ ресурсов; очистка недоступна.") }
+        if let native = dependencies.nativeDependencies,native.expectedLibraries > 0 {
+            block("Нативные библиотеки: "+(native.inventoryComplete ? "ограниченный статический инвентарь собран, но runtime JNI не доказан." : "неполное покрытие ELF/JNI."))
+        }
         if overflow { block("Превышен лимит кандидатов.") }
         if dependencies.limited || dependencies.cleanup?.limited != false || dependencies.binary?.complete != true {
             block("Неполный граф классов или бинарное покрытие.")

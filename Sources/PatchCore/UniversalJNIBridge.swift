@@ -31,6 +31,8 @@ public struct UniversalJNIBridgeAudit: Codable, Sendable {
     public let competingDeclarations: Int
     public let matchedDeclarations: Int
     public let matches: [Match]
+    public var exportOwners: [String]? = nil
+    public var registrationOwners: [String]? = nil
     public var lines: [String] {
         var result = ["JNI ↔ Smali: \(indexedDeclarations)/\(declarations) объявлений в \(scannedClasses) классах; пропущено \(skippedDeclarations).",
                       "Совпадения экспортов: \(exportMatches), таблиц: \(tableMatches), неоднозначных записей: \(ambiguousMatches), без совпадения: \(unmatchedNativeEntries).",
@@ -165,10 +167,14 @@ enum UniversalJNIBridge {
                 }
             }
             var matched = 0, competing = 0
+            var exportOwners = Set<String>(), registrationOwners = Set<String>()
             for item in entries {
                 guard let names = UniversalJNIBridge.names(item) else { continue }
-                let count = (exportHits[names.short] ?? 0) +
-                    (exportHits[names.long] ?? 0) + (tableHits[item.name+item.descriptor] ?? 0)
+                let exportCount = (exportHits[names.short] ?? 0)+(exportHits[names.long] ?? 0)
+                let tableCount = tableHits[item.name+item.descriptor] ?? 0
+                if exportCount > 0 { exportOwners.insert(item.owner) }
+                if tableCount > 0 { registrationOwners.insert(item.owner) }
+                let count = exportCount+tableCount
                 if count > 0 { matched += 1 }
                 if count > 1 { competing += 1 }
             }
@@ -178,7 +184,8 @@ enum UniversalJNIBridge {
                          skippedDeclarations:skipped,declarationLimited:limited,librariesIndexed:indexed,
                          incompleteLibraries:incomplete,exportMatches:exportCount,tableMatches:tableCount,
                          ambiguousMatches:ambiguous,unmatchedNativeEntries:unmatched,
-                         competingDeclarations:competing,matchedDeclarations:matched,matches:matches)
+                         competingDeclarations:competing,matchedDeclarations:matched,matches:matches,
+                         exportOwners:limited ? nil : exportOwners.sorted(),registrationOwners:limited ? nil : registrationOwners.sorted())
         }
     }
 }
