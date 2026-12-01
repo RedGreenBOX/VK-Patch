@@ -7,11 +7,14 @@ final class UniversalSDKResourcePruningTests:XCTestCase {
         var entries = ["AndroidManifest.xml":entry,"classes.dex":entry,"resources.arsc":entry,"res/layout/main.xml":entry]
         XCTAssertTrue(UniversalSDKResourcePruning.eligibleArchive(.init(entries:entries,archiveSize:256)))
         XCTAssertFalse(UniversalSDKMarkerPruning.eligibleArchive(.init(entries:entries,archiveSize:256)))
-        for path in ["assets/config.xml","res/raw/code.xml","lib/arm64-v8a/libx.so","res/layout/a*.xml","res/drawable/icon.png"] {
+        for path in ["assets/config.xml","res/raw/code.xml","lib/arm64-v8a/libx.so","res/layout/a*.xml","res/drawable/icon.jpg","res/layout/icon.png","res/raw/icon.webp"] {
             entries[path] = entry
             XCTAssertFalse(UniversalSDKResourcePruning.eligibleArchive(.init(entries:entries,archiveSize:256)))
             entries.removeValue(forKey:path)
         }
+        entries["res/drawable/icon.png"] = entry
+        entries["res/mipmap-hdpi/icon.webp"] = entry
+        XCTAssertTrue(UniversalSDKResourcePruning.eligibleArchive(.init(entries:entries,archiveSize:384)))
         entries["res/layout/big.xml"] = .init(size:UInt64(UniversalSDKResourcePruning.maxXML)+1,crc:0,method:0)
         XCTAssertFalse(UniversalSDKResourcePruning.eligibleArchive(.init(entries:entries,archiveSize:256)))
     }

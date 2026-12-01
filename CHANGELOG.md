@@ -1,3 +1,8 @@
+# 0.125.0
+
+- Allow a narrow subset of static PNG and simple WebP drawable/mipmap payloads in isolated SDK class pruning, with bounded container validation and macOS ImageIO decoding checks.
+- Reject unknown chunks, trailing bytes, animation and native payloads; retain exact byte preservation and reference checks. Add container regression fixtures; CI deferred.
+
 # 0.124.0
 
 - Compare normalized bodies for narrowly scoped existing optional SDK call-to-nop edits at exact instruction positions; preserve all other normalized instructions in the comparison.

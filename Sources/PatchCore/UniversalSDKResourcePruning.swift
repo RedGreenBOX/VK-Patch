@@ -9,11 +9,13 @@ public struct UniversalSDKResourcePruningAudit: Codable, Sendable {
     public var checkedOwners:[String] = []
     public var referencedOwners:[String] = []
     public var error:String? = nil
+    public var rasterFiles:Int? = nil
     public var complete:Bool {
         error == nil && expectedFiles > 0 && expectedFiles == scannedFiles && !checkedOwners.isEmpty
     }
     public var lines:[String] {
         var result = ["Допуск ресурсов: \(scannedFiles)/\(expectedFiles) файлов, \(scannedBytes) байт; защищено совпадениями \(referencedOwners.count) классов."]
+        if let rasterFiles { result.append("  Проверено растровых ресурсов: \(rasterFiles).") }
         if let error { result.append("  " + error) }
         return result
     }
@@ -23,6 +25,7 @@ enum UniversalSDKResourcePruning {
     static let maxTotal:UInt64 = 64*1024*1024
     static let maxTable = 32*1024*1024
     static let maxXML = 1024*1024
+    static let maxRaster = 4*1024*1024
     private static let invalid = PatchError("SDK: ресурсы не прошли строгий допуск или изменились после сборки.")
     static func payloads(_ archive:APKArchive) -> [String] {
         archive.entries.keys.filter {
@@ -32,14 +35,19 @@ enum UniversalSDKResourcePruning {
     static func acceptedPath(_ path:String) -> Bool {
         if path == "resources.arsc" { return true }
         let parts = path.split(separator:"/",omittingEmptySubsequences:false)
-        guard parts.count == 3,parts[0] == "res",parts[2].hasSuffix(".xml"),
+        guard parts.count == 3,parts[0] == "res",
               path.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) ||
                  (48...57).contains($0) || [UInt8(45),46,47,95].contains($0) }) else { return false }
         let kind = parts[1].split(separator:"-").first
+        if isRaster(path) { return kind == "drawable" || kind == "mipmap" }
+        guard parts[2].hasSuffix(".xml") else { return false }
         // raw and arbitrary asset files can contain code or nested archives.
         return ["anim","animator","color","drawable","font","interpolator","layout","menu","mipmap","navigation","transition","xml"].contains(kind.map(String.init) ?? "")
     }
-    static func limit(_ path:String) -> Int { path == "resources.arsc" ? maxTable : maxXML }
+    static func isRaster(_ path:String) -> Bool { path.hasSuffix(".png") || path.hasSuffix(".webp") }
+    static func limit(_ path:String) -> Int {
+        path == "resources.arsc" ? maxTable : (isRaster(path) ? maxRaster : maxXML)
+    }
     static func eligibleArchive(_ archive:APKArchive?) -> Bool {
         guard let archive,!archive.dex.isEmpty else { return false }
         if UniversalSDKMarkerPruning.eligibleArchive(archive) { return true }
@@ -75,6 +83,7 @@ enum UniversalSDKResourcePruning {
             result.error = "Неподдерживаемые файлы или неполный анализ resources.arsc."; return result
         }
         var referenced = Set<String>()
+        result.rasterFiles = 0
         do {
             for path in paths {
                 let bytes = try APKInspector.readEntry(apk,name:path,maxBytes:limit(path))
@@ -82,6 +91,9 @@ enum UniversalSDKResourcePruning {
                 if path == "resources.arsc" {
                     // The resource inventory already validated table layout.
                     guard bytes.prefix(4).elementsEqual([2,0,12,0]) else { throw invalid }
+                } else if isRaster(path) {
+                    guard UniversalSDKRasterResource.validate(bytes,path:path) else { throw invalid }
+                    result.rasterFiles = (result.rasterFiles ?? 0)+1
                 } else {
                     _ = try GISResourceReferences.binaryXML(bytes,candidates:[])
                 }
