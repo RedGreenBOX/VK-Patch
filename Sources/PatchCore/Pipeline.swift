@@ -233,8 +233,14 @@ public enum Pipeline {
                 throw PatchError("Отсутствует исполняемый инструмент: \(path.isEmpty ? "пустой путь" : path)")
             }
         }
-        let jobs = ScanConcurrency.workers(requested: scanWorkers)
-        activity("Параллельная обработка: \(jobs) потоков. Оценка рабочего места: \(required / 1_048_576) МиБ.")
+        let workerLimit = ScanConcurrency.workers(requested: scanWorkers)
+        let largestDEX = inventory.dex.compactMap { inventory.entries[$0]?.size }.max() ?? 0
+        func javaJobs() -> Int {
+            ScanConcurrency.adaptiveWorkers(limit: workerLimit, largestBytes: largestDEX,
+                                            available: ScanConcurrency.availableMemory(), expansion: 4)
+        }
+        let jobs = javaJobs()
+        activity("Декомпиляция: до \(jobs)/\(workerLimit) потоков. Оценка рабочего места: \(required / 1_048_576) МиБ.")
         activity("Проверка оставшихся рабочих каталогов…")
         let cleanup = Workspace.sweep()
         activity("Автоочистка: удалено старых каталогов \(cleanup.removed), ошибок \(cleanup.failed).")
@@ -439,7 +445,9 @@ public enum Pipeline {
         var markerOriginal = markerRemoved.isEmpty ? nil : try UniversalSDKUtilityClass.snapshot(apk:input,archive:inventory)
         let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
         let rawCommand = tools.bundledJavaCheck() != nil ? "--raw-build" : "b"
-        _ = try run(tools.apktool, [rawCommand, "--jobs", String(jobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
+        let rebuildJobs = javaJobs()
+        activity("Пересборка: до \(rebuildJobs)/\(workerLimit) потоков с учётом памяти.")
+        _ = try run(tools.apktool, [rawCommand, "--jobs", String(rebuildJobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
         guard try APKInspector.readManifest(unsigned) == expectedManifest else { throw PatchError("Пересборка изменила бинарный манифест.") }
         activity("Проверка сохранности файлов и DEX после пересборки…")
         let unsignedInventory = try APKArchive.read(unsigned, requireCaseInsensitivePaths:false)

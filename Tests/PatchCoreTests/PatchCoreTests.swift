@@ -1236,6 +1236,25 @@ extension PatchCoreTests {
         XCTAssertEqual(ScanConcurrency.batches(values, workers: 8) { $0.map { $0 * 2 } }.flatMap { $0 }, values.map { $0 * 2 })
     }
 
+    func testAdaptiveConcurrencyAndWeightedOrdering() {
+        let mib: UInt64 = 1_048_576
+        XCTAssertEqual(ScanConcurrency.adaptiveWorkers(limit: 8, largestBytes: mib, available: 8 * 1024 * mib), 8)
+        XCTAssertEqual(ScanConcurrency.adaptiveWorkers(limit: 8, largestBytes: 64 * mib, available: 1024 * mib), 1)
+        XCTAssertEqual(ScanConcurrency.adaptiveWorkers(limit: 8, largestBytes: 64 * mib, available: 8 * 1024 * mib), 2)
+        XCTAssertEqual(ScanConcurrency.adaptiveWorkers(limit: 1, largestBytes: 1, available: UInt64.max), 1)
+        XCTAssertEqual(ScanConcurrency.adaptiveWorkers(limit: 4, largestBytes: UInt64.max, available: nil), 4)
+        let weights: [UInt64] = [1000, 1, 1, 1, 1000, 1, 1, 1]
+        let ranges = ScanConcurrency.ranges(count: weights.count, workers: 3, weights: weights)
+        XCTAssertEqual(ranges.count, 3)
+        XCTAssertTrue(ranges.allSatisfy { !$0.isEmpty })
+        XCTAssertEqual(ranges.flatMap { Array($0) }, Array(weights.indices))
+        let items = Array(weights.indices)
+        let output = ScanConcurrency.batches(items, workers: 3, weights: weights) { Array($0) }
+        XCTAssertEqual(output.flatMap { $0 }, items)
+        XCTAssertEqual(ScanConcurrency.ranges(count: 0, workers: 4), [])
+        XCTAssertEqual(ScanConcurrency.ranges(count: 2, workers: 12, weights: [0, UInt64.max]), [0..<1, 1..<2])
+    }
+
     func testParallelScanMatchesSerialReportAndWrites() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)

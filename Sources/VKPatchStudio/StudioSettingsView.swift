@@ -194,9 +194,9 @@ struct StudioSettingsView: View {
                 HStack(spacing: 22) {
                     metric("Активных CPU", String(ProcessInfo.processInfo.activeProcessorCount))
                     metric("ОЗУ", "\(ProcessInfo.processInfo.physicalMemory / 1_073_741_824) ГБ")
-                    metric("Будет потоков", String(model.preferences.effectiveWorkers))
+                    metric("Макс. потоков", String(model.preferences.effectiveWorkers))
                 }
-                Text("Один предел применяется к декомпиляции, анализу и пересборке. Фактическое число потоков ограничено CPU и памятью; JVM выбирает лимит автоматически.")
+                Text("Это верхний предел. Декомпиляция, анализ и пересборка адаптируют число потоков к размеру файлов и оценке доступной памяти. JVM выбирает лимит автоматически.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.disabled(locked)
             panel("Ресурсы APK") {

@@ -719,7 +719,7 @@ public enum Engine {
         let element = manifest?.rootElement()
         let fm = FileManager.default
         var enumerationErrors = 0
-        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles], errorHandler: { _, _ in enumerationErrors += 1; return true }) else { throw PatchError("Не удалось прочитать декодированный APK.") }
+        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey], options: [.skipsHiddenFiles], errorHandler: { _, _ in enumerationErrors += 1; return true }) else { throw PatchError("Не удалось прочитать декодированный APK.") }
         var availableClasses = Set<String>()
         var required = Set(ListFilterProfile.rules.filter { selected.contains($0.patch) }.flatMap(\.excluded))
         if selected.contains(.vkRecommendations) { required.formUnion(VKNewsfeedProfile.recommendationTypes) }
@@ -759,6 +759,8 @@ public enum Engine {
             hits += ManifestPrivacy.plan(manifest, selected: selected).hits
         }
         let workers = ScanConcurrency.workers(requested: scanWorkers)
+        var availableMemory = ScanConcurrency.availableMemory()
+        var lastMemorySample = ProcessInfo.processInfo.systemUptime
         let content = preserveResources ? "Smali" : "Smali и XML"
         progress?(0, hits.count, "Сканирование \(content) · \(workers) потоков…")
         let scanStart = ProcessInfo.processInfo.systemUptime
@@ -777,7 +779,18 @@ public enum Engine {
             var lastPath = ""
         }
         func flush(_ batch: [URL]) {
-            let results = ScanConcurrency.batches(batch, workers: workers) { files -> ScanResult in
+            let sampleTime = ProcessInfo.processInfo.systemUptime
+            if sampleTime - lastMemorySample >= 1 {
+                availableMemory = ScanConcurrency.availableMemory()
+                lastMemorySample = sampleTime
+            }
+            let sizes = batch.map { url -> UInt64 in
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                return UInt64(max(0, size))
+            }
+            let activeWorkers = ScanConcurrency.adaptiveWorkers(limit: workers, largestBytes: sizes.max() ?? 0, available: availableMemory)
+            let weights = sizes.map { min($0, 256 * 1_048_576) + 4096 }
+            let results = ScanConcurrency.batches(batch, workers: activeWorkers, weights: weights) { files -> ScanResult in
                 var result = ScanResult()
                 for url in files {
                     let ext = url.pathExtension
@@ -824,7 +837,7 @@ public enum Engine {
             if now - lastUpdate >= 0.25 {
                 lastUpdate = now
                 let speed = Int(Double(scanned) / max(0.001, now - scanStart))
-                progress?(scanned, hits.count, "Проверено \(scanned) · \(speed) файлов/с · \(workers) потоков · \(lastPath)")
+                progress?(scanned, hits.count, "Проверено \(scanned) · \(speed) файлов/с · \(min(activeWorkers, batch.count))/\(workers) потоков · \(lastPath)")
             }
         }
         // Keep enumeration and writes serial; bounded independent read-only
@@ -839,7 +852,7 @@ public enum Engine {
         }
         if !batch.isEmpty { flush(batch) }
         let scanDuration = ProcessInfo.processInfo.systemUptime - scanStart
-        progress?(scanned, hits.count, "Сканирование завершено: \(scanned) файлов за \(String(format: "%.2f", scanDuration)) с · \(workers) потоков.")
+        progress?(scanned, hits.count, "Сканирование завершено: \(scanned) файлов за \(String(format: "%.2f", scanDuration)) с · лимит \(workers) потоков.")
         progress?(scanned, hits.count, "Проверка полноты и конфликтов правил…")
         let selection = Patch.allCases.filter { selected.contains($0) }
         var report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: actualIdentity?.versionName ?? element?.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: actualIdentity?.versionCode ?? element?.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates, profile: profile, versionCode: actualIdentity?.versionCode ?? element?.attribute(forLocalName: "versionCode", uri: android)?.stringValue), strict: strict)
