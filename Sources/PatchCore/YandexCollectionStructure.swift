@@ -1,17 +1,21 @@
 import Foundation
 
-/// Structural fingerprints of four methods decoded from the original classes3.dex.
+/// Structural fingerprints of eight methods decoded from the original DEX files.
 /// FNV-1a is a compatibility check, not a cryptographic integrity guarantee.
 /// Each caller additionally checks the method identity and its own patch anchors.
 enum YandexCollectionStructure {
     enum Method {
-        case gaid, network, battery, build
+        case gaid, network, battery, build, touch, feed, pinned, dialog
         var spec: (locals: Int, parameters: Int, count: Int, digest: UInt64) {
             switch self {
             case .gaid: return (23, 1, 190, 0x0415fdde7d4f9381)
             case .network: return (4, 2, 54, 0x447b0d24e276f431)
             case .battery: return (3, 2, 32, 0xbb420dd0467f19d6)
             case .build: return (4, 1, 43, 0xb17ac425d8c70637)
+            case .touch: return (6, 5, 104, 0xaefe0c53e25188c3)
+            case .feed: return (5, 4, 38, 0x731b5b0c8bc51e13)
+            case .pinned: return (4, 2, 57, 0x2c6f59962422afca)
+            case .dialog: return (4, 2, 31, 0x1695890f5f2d6699)
             }
         }
     }
@@ -35,6 +39,10 @@ enum YandexCollectionStructure {
         var hash: UInt64 = 14695981039346656037
         for (index, original) in instructions.enumerated() {
             var line = original
+            // baksmali may annotate the literal with its floating-point value.
+            if line.hasPrefix("const/high16 "), let comment = line.range(of: " #") {
+                line = String(line[..<comment.lowerBound]).trimmingCharacters(in: .whitespaces)
+            }
             if line.hasPrefix("const-string/jumbo ") { line = "const-string " + line.dropFirst("const-string/jumbo ".count) }
             for op in ["goto/16 ", "goto/32 "] where line.hasPrefix(op) { line = "goto " + line.dropFirst(op.count) }
             // Normalize only register operands, not descriptors, labels or strings.

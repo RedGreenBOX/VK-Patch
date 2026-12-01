@@ -52,6 +52,15 @@ final class YandexFeedBulkAdsTests: XCTestCase {
 
     func testOriginalShapeAndLocalEmptyList() throws {
         let lines = code.components(separatedBy: "\n")
+        XCTAssertTrue(YandexCollectionStructure.matches(lines, method: .feed))
+        for (from, to) in [
+            ("if-eqz v2, :start", "if-eqz v2, :result"),
+            ("const/4 v4, 0x1", "const/4 v4, 0x2"),
+            ("iput v4, v0, Lfqr;->c:I", "iput v3, v0, Lfqr;->c:I")
+        ] {
+            let altered = code.replacingOccurrences(of: from, with: to)
+            XCTAssertNil(YandexFeedBulkAdsProfile.replacement(registers: ".locals 5", code: altered.components(separatedBy: "\n")), from)
+        }
         let output = try XCTUnwrap(YandexFeedBulkAdsProfile.replacement(registers: ".locals 5", code: lines))
         XCTAssertEqual(output, [
             "    invoke-static {}, Ljava/util/Collections;->emptyList()Ljava/util/List;",

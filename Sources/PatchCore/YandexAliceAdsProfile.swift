@@ -23,6 +23,11 @@ enum YandexAliceAdsProfile {
     static func transform(owner: String, signature: String, registers: String, code: [String]) -> [String]? {
         let reg = registers.trimmingCharacters(in: .whitespacesAndNewlines)
         guard [".locals 4", ".registers 6"].contains(reg) else { return nil }
+        if owner == pinned && signature == "a(Ljava/lang/String;)V" {
+            guard YandexCollectionStructure.matches(code, method: .pinned) else { return nil }
+        } else if owner == dialog && signature == "E(Lx7d;)V" {
+            guard YandexCollectionStructure.matches(code, method: .dialog) else { return nil }
+        } else { return nil }
         let lines = code.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard !lines.contains(where: { $0.hasPrefix(".catch") || $0.hasPrefix("monitor-") ||
             $0.hasPrefix(".packed-switch") || $0.hasPrefix(".sparse-switch") || $0.hasPrefix(".array-data") }) else { return nil }

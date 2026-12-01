@@ -32,7 +32,8 @@ enum YandexFeedBulkAdsProfile {
 
     static func replacement(registers: String, code: [String]) -> [String]? {
         let reg = registers.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard [".locals 5", ".registers 9"].contains(reg) else { return nil }
+        guard [".locals 5", ".registers 9"].contains(reg),
+              YandexCollectionStructure.matches(code, method: .feed) else { return nil }
         let lines = code.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard !lines.contains(where: {
             $0.hasPrefix(".catch") || $0.hasPrefix("monitor-") || $0.hasPrefix(".packed-switch") ||
