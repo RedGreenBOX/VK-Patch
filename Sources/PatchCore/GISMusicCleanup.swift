@@ -142,6 +142,7 @@ enum GISMusicDEX {
                         memberIDOwnerFilter: ((String) -> Bool)? = nil,
                         visitSDKCode: ((String, [UInt16]?, Int, (Int) throws -> String?) throws -> Void)? = nil,
                         resolveAllCodeTargets: Bool = false,
+                        visitDependencyCode: ((String, [UInt16]?, Int, Int, (Int) throws -> String?, (Int) throws -> String) throws -> Void)? = nil,
                         visitPrivacyHelper: ((String, Bool) throws -> Void)? = nil) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
@@ -315,6 +316,18 @@ enum GISMusicDEX {
                 sdkCallTargets[index] = target
                 return target
             }
+            var fieldTargets: [Int:String] = [:]
+            var fieldTargetBytes = 0
+            func dependencyField(_ index:Int) throws -> String {
+                guard index >= 0,index < fieldCount else { throw invalid }
+                if let known = fieldTargets[index] { return known }
+                let f = fieldOffset+8*index
+                let key = types[u16(f)]+"->"+(try memberName(u32(f+4)))+":"+types[u16(f+2)]
+                guard key.utf8.count <= 4096,key.utf8.count <= 32*1024*1024-fieldTargetBytes else { throw invalid }
+                fieldTargetBytes += key.utf8.count
+                fieldTargets[index] = key
+                return key
+            }
             func declaredMethods(_ owner: Int, at start: Int,
                                  visit: ((String, GISMusicCompaction.Method) throws -> Void)?,
                                  fieldVisitor: ((String, GISMusicMembers.Field) throws -> Void)?) throws {
@@ -376,6 +389,11 @@ enum GISMusicDEX {
                                     resolve:methodReference)
                             }
                             try visitPrivacyHelper(key,verified)
+                        }
+                        if let visitDependencyCode,code != 0 {
+                            let words = units <= UniversalSDKInvokeReview.maxBodyWords ?
+                                (0..<units).map { UInt16(u16(code+16+2*$0)) } : nil
+                            try visitDependencyCode(key,words,methodCount,fieldCount,optionalSDKTarget,dependencyField)
                         }
                         if let visitSDKCode,code != 0 {
                             let words = units <= UniversalSDKInvokeReview.maxBodyWords ?
@@ -469,7 +487,7 @@ enum GISMusicDEX {
                 guard index < types.count, seen.insert(index).inserted else { throw invalid }
                 let owner = types[index]
                 visitClass?(owner)
-                if (memberOwnerFilter?(owner) ?? GISMusicGroupPruning.allowed(owner)), visitMethod != nil || visitField != nil || visitMAXSetter != nil || visitMAXPartial != nil || visitSDKCode != nil || visitPrivacyHelper != nil {
+                if (memberOwnerFilter?(owner) ?? GISMusicGroupPruning.allowed(owner)), visitMethod != nil || visitField != nil || visitMAXSetter != nil || visitMAXPartial != nil || visitDependencyCode != nil || visitSDKCode != nil || visitPrivacyHelper != nil {
                     try declaredMethods(index, at: u32(p+24), visit: visitMethod, fieldVisitor: visitField)
                 }
                 guard owner.hasPrefix("L"), owner.hasSuffix(";") else { throw invalid }

@@ -1,3 +1,8 @@
+# 0.119.0
+
+- Extend DEX dispatch diagnostics with all standard field read/write opcodes, validated field IDs, inherited field candidates and bounded class-super resolution. Keep interface default and external cases unresolved.
+- Share instruction decoding and report coverage; no new deletion authorization. Add regression fixtures; CI deferred.
+
 # 0.118.0
 
 - Expand diagnostic MAX non-target bodies to 512 code units and 256 registers; normalize equivalent arithmetic /2addr encodings with wide operand guards.

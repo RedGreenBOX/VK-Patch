@@ -153,6 +153,8 @@ enum UniversalSDKDEXReview {
                     if targets.contains(cls) { file.types.insert(cls) }
                 },visitMethod:{ key,value in
                     dispatch.method(key,flags:value.flags)
+                },visitField:{ key,value in
+                    dispatch.field(key,value:value)
                 },visitShape:{ key,value in
                     dispatch.shape(key,value)
                 },visitMemberID:{ key,method in
@@ -160,9 +162,9 @@ enum UniversalSDKDEXReview {
                     try account(key)
                     if method { file.methods.insert(key) } else { file.fields.insert(key) }
                 },visitAllShapes:true,memberOwnerFilter:{ _ in true },memberIDOwnerFilter:targets.contains,
-                   visitSDKCode:{ _,words,count,resolve in
-                    try dispatch.body(words,methodCount:count,resolve:resolve)
-                },resolveAllCodeTargets:true)
+                   resolveAllCodeTargets:true,visitDependencyCode:{ caller,words,count,fieldCount,resolve,resolveField in
+                    try dispatch.body(words,methodCount:count,caller:caller,fieldCount:fieldCount,resolveField:resolveField,resolve:resolve)
+                })
                 guard !duplicate else { throw invalid }
                 inventory[name] = file
                 audit.scannedDEX += 1; progress(audit.scannedDEX,names.count)

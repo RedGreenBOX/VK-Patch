@@ -32,6 +32,7 @@ public struct UniversalSDKDispatchAudit: Codable, Sendable {
     public var limited = false
     public var complete = false
     public var targets: [Target] = []
+    public var memberAccess: UniversalSDKMemberAccessAudit? = nil
     public var lines: [String] {
         var result = [
             "DEX · наследование: \(indexedClasses)/\(expectedClasses) классов, \(inheritanceEdges) связей, \(externalParents) внешних родительских типов.",
@@ -44,7 +45,8 @@ public struct UniversalSDKDispatchAudit: Codable, Sendable {
             result.append("  \(item.opcode) \(item.symbolic) · \(item.sites) инструкций · возможных объявлений \(item.possibleSDKDeclarations), неабстрактных \(item.nonAbstractSDKDeclarations).")
             result += item.examples.prefix(4).map { "    "+$0 }
         }
-        result.append("CHA учитывает точный дескриптор, наследование, интерфейсы и возможные унаследованные реализации. Не разрешает фактический тип объекта, выбор default-метода, invoke-super, внешние классы, JNI или рефлексию. Отсутствие кандидата не разрешает удаление.")
+        result.append("CHA учитывает точный дескриптор, наследование, интерфейсы и возможные унаследованные реализации. Не разрешает фактический тип объекта, выбор default-метода, внешние классы, JNI или рефлексию. Отсутствие кандидата не разрешает удаление.")
+        result += memberAccess?.lines ?? []
         return result
     }
 }
@@ -75,6 +77,7 @@ enum UniversalSDKDispatchReview {
         private var calls:[Key:Int] = [:]
         private var words = 0,bytes = 0
         private var audit = UniversalSDKDispatchAudit()
+        private var access = UniversalSDKMemberAccess.Index()
 
         private mutating func account(_ n:Int) -> Bool {
             guard n >= 0,n <= maxBytes-bytes else { audit.limited = true; return false }
@@ -88,23 +91,31 @@ enum UniversalSDKDispatchReview {
                   parents.count <= maxEdges-audit.inheritanceEdges,
                   account(owner.utf8.count+parents.reduce(0,{$0+$1.utf8.count})) else { audit.limited = true; return }
             shapes[owner] = value
+            access.shape(owner,value)
             audit.inheritanceEdges += parents.count
         }
         mutating func method(_ key:String,flags:Int) {
+            access.method(key,flags:flags)
             guard !audit.limited,let parts = split(key),UniversalPrivacy.dependencyFamily(parts.owner) != nil else { return }
             guard flags & 0x1000a == 0,!parts.signature.hasPrefix("<") else { return }
             guard methods.count < maxMethods,methods[key] == nil,account(key.utf8.count) else { audit.limited = true; return }
             methods[key] = flags
         }
-        mutating func body(_ code:[UInt16]?,methodCount:Int,resolve:(Int)throws->String?) throws {
+        mutating func field(_ key:String,value:GISMusicMembers.Field) {
+            access.field(key,value:value)
+        }
+        mutating func body(_ code:[UInt16]?,methodCount:Int,caller:String? = nil,
+                           fieldCount:Int? = nil,resolveField:((Int)throws->String)? = nil,
+                           resolve:(Int)throws->String?) throws {
             audit.bodies += 1
             guard !audit.limited,let code else { return }
             guard code.count <= UniversalSDKInvokeReview.maxWords-words else { audit.limited = true; return }
             words += code.count
-            guard let decoded = UniversalSDKInvokeReview.decode(code,methodCount:methodCount) else { return }
+            guard let decoded = UniversalSDKInvokeReview.decode(code,methodCount:methodCount,fieldCount:fieldCount) else { return }
             guard decoded.calls.count <= maxCalls-audit.ordinaryInvokes else { audit.limited = true; return }
             audit.decodedBodies += 1
             audit.dynamicInvokes += decoded.dynamic
+            if let resolveField { for item in decoded.fields { access.reference(try resolveField(item.index),write:item.write,isStatic:item.isStatic) } }
             for call in decoded.calls {
                 audit.ordinaryInvokes += 1
                 let opcode = call.opcode.hasSuffix("/range") ? String(call.opcode.dropLast(6)) : call.opcode
@@ -115,7 +126,7 @@ enum UniversalSDKDispatchReview {
                 switch opcode {
                 case "invoke-virtual": audit.virtualSites += 1
                 case "invoke-interface": audit.interfaceSites += 1
-                case "invoke-super": audit.superSites += 1; continue
+                case "invoke-super": audit.superSites += 1; access.superCall(caller:caller,target:target); continue
                 default:
                     if UniversalPrivacy.dependencyFamily(parts.owner) != nil { audit.symbolicSDKDirectSites += 1 }
                     continue
@@ -132,6 +143,7 @@ enum UniversalSDKDispatchReview {
             out.expectedClasses = expected
             out.indexedClasses = shapes.count
             out.sdkVirtualDeclarations = methods.count
+            out.memberAccess = access.finish(expected:expected,complete:inventoryComplete && !out.limited && out.bodies == out.decodedBodies && out.unresolvedOwners == 0)
             guard !out.limited,inventoryComplete,shapes.count == expected,expected > 0 else { return out }
             var children:[String:Set<String>] = [:], external = Set<String>()
             for (owner,shape) in shapes {

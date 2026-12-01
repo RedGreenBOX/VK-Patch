@@ -36,7 +36,14 @@ enum UniversalSDKInvokeReview {
         let index: Int
         let opcode: String
     }
+    struct FieldAccess {
+        let index: Int
+        let opcode: String
+        let isStatic: Bool
+        let write: Bool
+    }
     struct Body {
+        var fields: [FieldAccess] = []
         var calls: [Call] = []
         var dynamic = 0
     }
@@ -44,7 +51,7 @@ enum UniversalSDKInvokeReview {
 
     /// DEX 035–040 standard opcodes. Do not scan raw words for opcode
     /// patterns: operands and payload data can contain identical bytes.
-    static func decode(_ words:[UInt16],methodCount:Int) -> Body? {
+    static func decode(_ words:[UInt16],methodCount:Int,fieldCount:Int? = nil) -> Body? {
         guard !words.isEmpty,words.count <= maxBodyWords else { return nil }
         var result = Body(), i = 0
         while i < words.count {
@@ -70,14 +77,24 @@ enum UniversalSDKInvokeReview {
                 }
             case 0x01,0x04,0x07,0x0a...0x12,0x1d...0x1e,0x21,0x27,0x28,0x7b...0x8f,0xb0...0xcf:
                 width = 1
-            case 0x02,0x05,0x08,0x13,0x15,0x16,0x19,0x1a,0x1c,0x1f,0x20,0x22,0x23,0x29,0x2d...0x3d,0x44...0x6d,0x90...0xaf,0xd0...0xe2,0xfe,0xff:
+            case 0x02,0x05,0x08,0x13,0x15,0x16,0x19,0x1a,0x1c,0x1f,0x20,0x22,0x23,0x29,0x2d...0x3d,0x44...0x51,0x90...0xaf,0xd0...0xe2,0xfe,0xff:
                 width = 2
             case 0x03,0x06,0x09,0x14,0x17,0x1b,0x24...0x26,0x2a...0x2c:
                 width = 3
             case 0x18: width = 5
+            case 0x52...0x6d:
+                width = 2
+                guard i+width <= words.count else { return nil }
+                if let fieldCount {
+                    let index = Int(words[i+1]), group = (op-0x52)/7
+                    guard index < fieldCount,result.fields.count+result.calls.count < maxEdgesPerBody else { return nil }
+                    let prefix = ["iget","iput","sget","sput"][group]
+                    let suffix = ["","-wide","-object","-boolean","-byte","-char","-short"][(op-0x52)%7]
+                    result.fields.append(.init(index:index,opcode:prefix+suffix,isStatic:group >= 2,write:group%2 == 1))
+                }
             case 0x6e...0x72,0x74...0x78:
                 width = 3
-                guard i+width <= words.count,result.calls.count < maxEdgesPerBody else { return nil }
+                guard i+width <= words.count,result.calls.count+result.fields.count < maxEdgesPerBody else { return nil }
                 let index = Int(words[i+1])
                 guard index < methodCount else { return nil }
                 let range = op >= 0x74
