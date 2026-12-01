@@ -33,6 +33,8 @@ public struct UniversalSDKDispatchAudit: Codable, Sendable {
     public var complete = false
     public var targets: [Target] = []
     public var memberAccess: UniversalSDKMemberAccessAudit? = nil
+    public var watchedOwners: [String]? = nil
+    public var referencedWatchedOwners: [String]? = nil
     public var lines: [String] {
         var result = [
             "DEX · наследование: \(indexedClasses)/\(expectedClasses) классов, \(inheritanceEdges) связей, \(externalParents) внешних родительских типов.",
@@ -78,6 +80,11 @@ enum UniversalSDKDispatchReview {
         private var words = 0,bytes = 0
         private var audit = UniversalSDKDispatchAudit()
         private var access = UniversalSDKMemberAccess.Index()
+        private var watched = Set<String>(), referencedWatched = Set<String>()
+        mutating func watch(_ owners:Set<String>) {
+            watched = owners
+            access.watch(owners)
+        }
 
         private mutating func account(_ n:Int) -> Bool {
             guard n >= 0,n <= maxBytes-bytes else { audit.limited = true; return false }
@@ -123,6 +130,7 @@ enum UniversalSDKDispatchReview {
                     audit.unresolvedOwners += 1
                     continue
                 }
+                if watched.contains(parts.owner) { referencedWatched.insert(parts.owner) }
                 switch opcode {
                 case "invoke-virtual": audit.virtualSites += 1
                 case "invoke-interface": audit.interfaceSites += 1
@@ -143,6 +151,7 @@ enum UniversalSDKDispatchReview {
             out.expectedClasses = expected
             out.indexedClasses = shapes.count
             out.sdkVirtualDeclarations = methods.count
+            out.watchedOwners = watched.sorted()
             out.memberAccess = access.finish(expected:expected,complete:inventoryComplete && !out.limited && out.bodies == out.decodedBodies && out.unresolvedOwners == 0)
             guard !out.limited,inventoryComplete,shapes.count == expected,expected > 0 else { return out }
             var children:[String:Set<String>] = [:], external = Set<String>()
@@ -204,6 +213,9 @@ enum UniversalSDKDispatchReview {
                 }
             }
             out.sdkDeclarationsReferenced = referenced.count
+            let resolvedOwners = Set(referenced.compactMap(UniversalSDKDEXReview.owner))
+            out.referencedWatchedOwners = referencedWatched.union(resolvedOwners.intersection(watched))
+                .union(out.memberAccess?.referencedWatchedOwners ?? []).sorted()
             out.complete = !out.limited && out.bodies == out.decodedBodies && out.unresolvedOwners == 0
             return out
         }

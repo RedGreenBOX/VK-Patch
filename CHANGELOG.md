@@ -1,3 +1,8 @@
+# 0.121.0
+
+- Unify existing SDK cleanup evidence in a fail-closed preliminary gate, using exact watched batch owners and symbolic/resolved DEX references rather than samples. Preserve the narrow cleanup policy and independent final checks.
+- Aggregate group ID counts in one inventory traversal; skip redundant original-Smali cleanup pass when no group qualifies. Add regression fixtures; CI deferred, performance unmeasured.
+
 # 0.120.0
 
 - Reuse the existing normalized short-body decoder for universal APK diagnostics; compare original and signed common code methods outside the exact changed-Smali method plan.

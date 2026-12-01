@@ -30,6 +30,7 @@ public struct UniversalAdReport: Codable, Sendable {
     public var markerPruning: UniversalSDKMarkerAudit? = nil
     public var sdkDEX: UniversalSDKDEXAudit? = nil
     public var sdkMembers: UniversalSDKMemberAudit? = nil
+    public var sdkCleanupDecision: UniversalSDKCleanupDecision? = nil
     public var declarationDelta: UniversalDEXDeclarationDelta? = nil
     public var invokePlan: UniversalSDKInvokeDelta? = nil
     public var bodyPlan: UniversalDEXBodyPlan? = nil
@@ -41,7 +42,7 @@ public struct UniversalAdReport: Codable, Sendable {
          "Проверено классов: \(scannedFiles)/\(expectedFiles). Точных вызовов: \(patchableCalls). Для проверки: \(reviewCalls).",
          "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles). Удалено инструкций подготовки телеметрии: \(removedTelemetrySetup ?? 0).",
          "До 300 примеров. Изменяются только выбранные точные вызовы. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. Экспериментальная очистка ограничена пустыми интерфейсами и простыми изолированными классами SDK; ресурсы не удаляются.",
-         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (sdkResources?.lines ?? []) + (markerPruning?.lines ?? []) + (sdkDEX?.lines ?? []) + (sdkMembers?.lines ?? []) + (finalDEXStructure?.lines ?? []) + (telemetryMethods?.lines ?? []) + (privacy?.lines ?? [])
+         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (sdkResources?.lines ?? []) + (markerPruning?.lines ?? []) + (sdkDEX?.lines ?? []) + (sdkMembers?.lines ?? []) + (sdkCleanupDecision?.lines ?? []) + (finalDEXStructure?.lines ?? []) + (telemetryMethods?.lines ?? []) + (privacy?.lines ?? [])
     }
 }
 
@@ -437,15 +438,18 @@ enum UniversalAds {
             }
         }
         let memberAudit = members.finish(expected:total,archive:archive)
+        let cleanupDecision = UniversalSDKCleanupCoordinator.evaluate(dependencies:dependencyAudit,dex:dexAudit,
+            members:memberAudit,resources:resourceAudit,archiveEligible:UniversalSDKMarkerPruning.eligibleArchive(archive),
+            markerOwners:Set(markerFiles.keys),overflow:markerOverflow)
         var markerPlan = UniversalSDKMarkerPruning.Plan()
-        if reviewMarkers && !markerOverflow && !markerFiles.isEmpty {
+        if reviewMarkers && !cleanupDecision.allowedOwners.isEmpty {
             markerPlan = try UniversalSDKMarkerPruning.plan(root:root,manifest:manifest,files:flowFiles.map(\.url),
-                markers:markerFiles,expected:owners.count,dexAudit:dexAudit)
-        } else if markerOverflow {
-            markerPlan.audit.blocker = "Превышен лимит кандидатов."
-        } else if !UniversalSDKMarkerPruning.eligibleArchive(archive) {
-            markerPlan.audit.blocker = "APK содержит дополнительные файлы, ресурсы или native."
+                markers:markerFiles.filter { cleanupDecision.allowedOwners.contains($0.key) },expected:owners.count,dexAudit:dexAudit)
+        } else {
+            markerPlan.audit.blocker = cleanupDecision.reasons.first ?? "Нет целых групп, допущенных к повторной проверке."
         }
+        markerPlan.audit.candidates = markerFiles.count
+        markerPlan.audit.protected = markerFiles.count-markerPlan.audit.available
         var declarationDelta = UniversalDEXDeclarationDelta()
         var invokePlanner = UniversalSDKInvokeReconciliation.Planner()
         var bodyPlanner = UniversalDEXBodyReview.Planner()
@@ -494,6 +498,6 @@ enum UniversalAds {
                          let count = available[category] ?? 0
                          return .init(category:category,available:count,selected:apply && categories.contains(category),
                                       changed:apply && categories.contains(category) ? count : 0)
-                     },removedTelemetrySetup:removedTelemetrySetup,telemetryMethods:methodAudit,startup:startupPlan.audit,sdkDependencies:dependencyAudit,sdkResources:resourceAudit,markerPruning:markerPlan.audit,sdkDEX:dexAudit,sdkMembers:memberAudit,declarationDelta:apply ? declarationDelta : nil,invokePlan:apply ? invokePlanner.finish() : nil,bodyPlan:apply ? bodyPlanner.finish() : nil)
+                     },removedTelemetrySetup:removedTelemetrySetup,telemetryMethods:methodAudit,startup:startupPlan.audit,sdkDependencies:dependencyAudit,sdkResources:resourceAudit,markerPruning:markerPlan.audit,sdkDEX:dexAudit,sdkMembers:memberAudit,sdkCleanupDecision:cleanupDecision,declarationDelta:apply ? declarationDelta : nil,invokePlan:apply ? invokePlanner.finish() : nil,bodyPlan:apply ? bodyPlanner.finish() : nil)
     }
 }

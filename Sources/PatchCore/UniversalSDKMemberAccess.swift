@@ -22,6 +22,7 @@ public struct UniversalSDKMemberAccessAudit: Codable, Sendable {
     public var unresolvedSuperSites = 0
     public var protectedFields = 0
     public var protectedMethods = 0
+    public var referencedWatchedOwners: [String]? = nil
     public var limited = false
     public var complete = false
     public var examples:[Edge] = []
@@ -50,6 +51,8 @@ enum UniversalSDKMemberAccess {
         private var supers:[SuperKey:Int] = [:]
         private var bytes = 0
         private var audit = UniversalSDKMemberAccessAudit()
+        private var watched = Set<String>(), referencedWatched = Set<String>()
+        mutating func watch(_ owners:Set<String>) { watched = owners }
         private mutating func account(_ n:Int) -> Bool {
             guard n <= maxBytes-bytes else { audit.limited = true; return false }
             bytes += n; return true
@@ -76,6 +79,7 @@ enum UniversalSDKMemberAccess {
             guard audit.fieldReads+audit.fieldWrites < maxSites else { audit.limited = true; return }
             if write { audit.fieldWrites += 1 } else { audit.fieldReads += 1 }
             if isStatic { audit.staticSites += 1 } else { audit.instanceSites += 1 }
+            if let owner = UniversalSDKDEXReview.owner(target),watched.contains(owner) { referencedWatched.insert(owner) }
             let k = FieldKey(target:target,isStatic:isStatic,write:write)
             if references[k] == nil {
                 guard references.count+supers.count < maxKeys,account(target.utf8.count) else { audit.limited = true; return }
@@ -170,6 +174,7 @@ enum UniversalSDKMemberAccess {
                 }
             }
             out.protectedFields = protectedFields.count; out.protectedMethods = protectedMethods.count
+            out.referencedWatchedOwners = referencedWatched.union(Set(protectedFields.union(protectedMethods).compactMap(UniversalSDKDEXReview.owner)).intersection(watched)).sorted()
             out.complete = complete && !out.limited
             return out
         }

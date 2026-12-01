@@ -76,45 +76,57 @@ enum UniversalSDKDEXReview {
         audit.missingClasses = expected.subtracting(actual).count
         audit.unexpectedClasses = actual.subtracting(expected).count
         guard actual == expected else { audit.error = "Инвентарь DEX не совпадает с исходным Smali."; return audit }
-        // Index only the listed diagnostic batches. Do not treat omitted
-        // batches as included, or an ID table as a caller ownership graph.
-        for members in batches.prefix(UniversalSDKCleanup.maxExamples) {
-            let set = Set(members)
-            guard members.count == set.count,members.count <= UniversalSDKCleanup.maxBatchClasses,
-                  set.isSubset(of:actual) else {
-                audit.error = "Некорректный состав диагностической группы."; audit.groups = []; return audit
+        // One traversal of the ID inventory, rather than one per batch.
+        // Overlapping groups are rejected: each class has one batch.
+        let listed = batches.prefix(UniversalSDKCleanup.maxExamples).map { $0.sorted() }
+        var groupByClass:[String:Int] = [:]
+        for (i,members) in listed.enumerated() {
+            guard !members.isEmpty,members.count <= UniversalSDKCleanup.maxBatchClasses else {
+                audit.error = "Некорректный состав диагностической группы."; return audit
             }
+            for cls in members {
+                guard actual.contains(cls),groupByClass.updateValue(i,forKey:cls) == nil else {
+                    audit.error = "Неизвестный класс или пересечение диагностических групп."; return audit
+                }
+            }
+        }
+        struct Counts {
             var types = 0,methods = 0,fields = 0,crossT = 0,crossM = 0,crossF = 0
             var examples:[String] = []
-            for name in files.keys.sorted() {
-                guard let f = files[name] else { continue }
-                for type in f.types.intersection(set).sorted() {
-                    types += 1
-                    if definitions[type] != name {
-                        crossT += 1
-                        if examples.count < 16 { examples.append(name+" · тип "+type) }
-                    }
-                }
-                for key in f.methods.sorted() {
-                    guard let cls = owner(key),set.contains(cls) else { continue }
-                    methods += 1
-                    if definitions[cls] != name {
-                        crossM += 1
-                        if examples.count < 16 { examples.append(name+" · метод "+key) }
-                    }
-                }
-                for key in f.fields.sorted() {
-                    guard let cls = owner(key),set.contains(cls) else { continue }
-                    fields += 1
-                    if definitions[cls] != name {
-                        crossF += 1
-                        if examples.count < 16 { examples.append(name+" · поле "+key) }
-                    }
+        }
+        var counts = Array(repeating:Counts(),count:listed.count)
+        for name in files.keys.sorted() {
+            guard let f = files[name] else { continue }
+            for type in f.types.sorted() {
+                guard let i = groupByClass[type] else { continue }
+                counts[i].types += 1
+                if definitions[type] != name {
+                    counts[i].crossT += 1
+                    if counts[i].examples.count < 16 { counts[i].examples.append(name+" · тип "+type) }
                 }
             }
-            audit.groups.append(.init(members:members.sorted(),definitions:set.count,typeIDs:types,
-                methodIDs:methods,fieldIDs:fields,crossDEXTypes:crossT,crossDEXMethods:crossM,
-                crossDEXFields:crossF,examples:examples))
+            for key in f.methods.sorted() {
+                guard let cls = owner(key),let i = groupByClass[cls] else { continue }
+                counts[i].methods += 1
+                if definitions[cls] != name {
+                    counts[i].crossM += 1
+                    if counts[i].examples.count < 16 { counts[i].examples.append(name+" · метод "+key) }
+                }
+            }
+            for key in f.fields.sorted() {
+                guard let cls = owner(key),let i = groupByClass[cls] else { continue }
+                counts[i].fields += 1
+                if definitions[cls] != name {
+                    counts[i].crossF += 1
+                    if counts[i].examples.count < 16 { counts[i].examples.append(name+" · поле "+key) }
+                }
+            }
+        }
+        for (i,members) in listed.enumerated() {
+            let c = counts[i]
+            audit.groups.append(.init(members:members,definitions:members.count,typeIDs:c.types,
+                methodIDs:c.methods,fieldIDs:c.fields,crossDEXTypes:c.crossT,crossDEXMethods:c.crossM,
+                crossDEXFields:c.crossF,examples:c.examples))
         }
         audit.complete = true
         return audit
@@ -132,6 +144,7 @@ enum UniversalSDKDEXReview {
         var inventory:[String:FileInventory] = [:], allClasses = Set<String>()
         var ids = 0, descriptorBytes = 0
         var dispatch = UniversalSDKDispatchReview.Index()
+        dispatch.watch(targets)
         do {
             for name in names {
                 guard let entry = archive.entries[name],entry.size <= UInt64(GISMusicDEX.maxDexBytes),
