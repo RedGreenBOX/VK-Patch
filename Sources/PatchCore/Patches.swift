@@ -12,8 +12,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .feed: return "Рекламные посты в ленте"
     case .vkRecommendations: return "Рекомендации и рекомендуемые посты"
     case .vkSmartFeed: return "Умная лента"
-    case .vkOldDesign: return "Старый дизайн верхней панели"
-    case .vkNewDesign: return "Новый дизайн верхней панели"
+    case .vkOldDesign: return "Старый дизайн (Milkshake)"
+    case .vkNewDesign: return "Новый дизайн (Lego)"
     case .clips: return "Реклама в клипах"
     case .banners: return "Баннеры и рекламные SDK"
     case .telemetry: return "Телеметрия и диагностика SDK"
@@ -94,8 +94,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .feed: return "Фильтрация рекламных DTO в списке публикаций"
     case .vkRecommendations: return "Фильтрует явно выделенные типы рекомендаций в ответе новостной ленты, не удаляя обычные записи. Требует совпадения структуры APK."
     case .vkSmartFeed: return "Для подтверждённых версий принудительно выбирает порядок recent в локальной настройке и параметрах запросов ленты. Серверное поведение требует проверки."
-    case .vkOldDesign: return "Отключает Compose-версию верхней панели главной ленты и раздела обзора. Только при подтверждённых точках переключения."
-    case .vkNewDesign: return "Включает Compose-версию верхней панели главной ленты и раздела обзора. Только при подтверждённых точках переключения."
+    case .vkOldDesign: return "Принудительно выбирает глобальное старое оформление Milkshake и отключает конфигурацию Lego. Не удаляет общие ресурсы."
+    case .vkNewDesign: return "Принудительно включает глобальный редизайн Lego для всех поддерживаемых экранов. Не удаляет общие ресурсы."
     case .clips: return "Фильтрация рекламных DTO в рекомендованных клипах"
     case .banners: return "Известные загрузчики SDK, включая myTarget, и рекламные View"
     case .telemetry: return "Известные точки отчётности AppMetrica и Crashlytics"
@@ -491,7 +491,7 @@ public enum Engine {
                 continue
             }
             if let design = VKDesignProfile.mode(selected),
-               let replacement = VKDesignProfile.transform(cls: cls, signature: sig, body: Array(body), patch: design) {
+               let replacement = VKDesignProfile.transform(cls: cls, signature: sig, modifiers: words, body: Array(body), patch: design) {
                 out += [lines[i]] + replacement + [lines[end]]
                 hits.append(Hit(patch: design, file: file, target: cls + "->" + sig, ruleID: VKDesignProfile.id(design, cls + "->" + sig)))
                 i = end + 1
@@ -701,7 +701,10 @@ public enum Engine {
             guard build == YandexBrowser1928364978Profile.versionCode, strict else { throw PatchError("Профиль Яндекс Браузера проверен только для сборки 1928364978 в строгом режиме. Для других сборок доступен анализ.") }
         }
         let selected = autoSelect ? profile.allCompatibleSelection : requested
-        guard !VKDesignProfile.conflicts(selected) else { throw PatchError("Выберите только один вариант дизайна верхней панели.") }
+        guard !VKDesignProfile.conflicts(selected) else { throw PatchError("Выберите только один вариант дизайна приложения.") }
+        if !analysisOnly, !strict, VKDesignProfile.mode(selected) != nil {
+            throw PatchError("Переключение глобального дизайна требует строгой проверки всех точек патча.")
+        }
         guard selected.isSubset(of: Set(profile.patches)) else { throw PatchError("Выбранные модификации не относятся к \(profile.title).") }
         let scanManifest = FeatureManifest.canChangeManifest(Array(selected))
         let manifestData = scanManifest ? rawManifest : nil

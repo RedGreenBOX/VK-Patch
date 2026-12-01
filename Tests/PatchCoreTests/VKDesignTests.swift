@@ -2,27 +2,53 @@ import XCTest
 @testable import PatchCore
 
 final class VKDesignTests: XCTestCase {
-    func testModesAndConflict() {
-        let cls = "Lcom/vk/home/HomeFragment2;"
-        let input = [".class public " + cls, ".super Ljava/lang/Object;",
-                     ".method public " + VKDesignProfile.signature, "    .locals 12",
-                     "    sget-object v11, " + VKDesignProfile.flag,
-                     "    invoke-virtual {v11}, Ljava/lang/Object;->getClass()Ljava/lang/Class;",
-                     "    sget-object v0, " + VKDesignProfile.manager,
-                     "    invoke-virtual {v0, v11}, " + VKDesignProfile.check,
-                     "    move-result v11", "    return-object v0", ".end method", ""].joined(separator: "\n")
+    private func constructor(_ owner: String, signature: String, types: [String]) -> String {
+        ([".class public final " + owner, ".super Ljava/lang/Object;",
+          ".method public constructor " + signature, "    .locals 0"] +
+         VKDesignProfile.constructorInstructions(owner: owner, types: types).map { "    " + $0 } +
+         [".end method", ""]).joined(separator: "\n")
+    }
+
+    func testGlobalConfigModes() {
+        let input = constructor(VKDesignProfile.config, signature: VKDesignProfile.configSignature, types: VKDesignProfile.configTypes)
         for (patch, value) in [(Patch.vkOldDesign, "0x0"), (.vkNewDesign, "0x1")] {
             let (output, hits) = Engine.transformSmali(input, selected: [patch], file: "x", structuralOnly: true)
-            XCTAssertTrue(output.contains("move-result v11\n    const/16 v11, " + value))
             XCTAssertEqual(hits.count, 1)
+            XCTAssertTrue(output.contains("const/4 p2, " + value))
+            XCTAssertTrue(output.contains("const/4 p6, 0x0"))
+            XCTAssertTrue(output.contains("const/4 p10, " + value))
+            XCTAssertTrue(output.contains("const/4 p11, 0x0"))
+            XCTAssertEqual(output.contains("->ALL:"), patch == .vkNewDesign)
+            XCTAssertEqual(output.contains("Collections;->emptyList"), patch == .vkOldDesign)
             XCTAssertEqual(Engine.transformSmali(output, selected: [patch], file: "x", structuralOnly: true).1, [])
         }
         XCTAssertEqual(Engine.transformSmali(input, selected: [.vkOldDesign, .vkNewDesign], file: "x", structuralOnly: true).0, input)
         XCTAssertFalse(ApplicationProfile.vk.allCompatibleSelection.contains(.vkOldDesign))
         XCTAssertFalse(ApplicationProfile.vk.allCompatibleSelection.contains(.vkNewDesign))
         XCTAssertFalse(ApplicationProfile.video.patches.contains(.vkOldDesign))
-        let unrelated = input.replacingOccurrences(of: VKDesignProfile.flag, with: "Lfoo;->OTHER:Lfoo;")
-        XCTAssertEqual(Engine.transformSmali(unrelated, selected: [.vkOldDesign], file: "x", structuralOnly: true).0, unrelated)
+        let incompatible = input.replacingOccurrences(of: "->j:Z", with: "->different:Z")
+        XCTAssertEqual(Engine.transformSmali(incompatible, selected: [.vkNewDesign], file: "x", structuralOnly: true).0, incompatible)
+    }
+
+    func testGlobalThemeStateModes() {
+        let input = constructor(VKDesignProfile.state, signature: VKDesignProfile.stateSignature, types: VKDesignProfile.stateTypes)
+        for (patch, value) in [(Patch.vkOldDesign, "0x0"), (.vkNewDesign, "0x1")] {
+            let (output, hits) = Engine.transformSmali(input, selected: [patch], file: "x", structuralOnly: true)
+            XCTAssertEqual(hits.count, 1)
+            for register in ["p1", "p2", "p3"] { XCTAssertTrue(output.contains("const/4 " + register + ", " + value)) }
+            XCTAssertTrue(output.contains("const/4 p8, 0x0"))
+            XCTAssertEqual(output.contains("Collections;->emptySet"), patch == .vkOldDesign)
+            XCTAssertEqual(Engine.transformSmali(output, selected: [patch], file: "x", structuralOnly: true).1, [])
+        }
+    }
+
+    func testStrictDesignRequiresAllGlobalSites() {
+        for patch in [Patch.vkOldDesign, .vkNewDesign] {
+            let hits = VKDesignProfile.sites.map { Hit(patch: patch, file: "x", target: $0, ruleID: VKDesignProfile.id(patch, $0)) }
+            XCTAssertEqual(hits.count, 4)
+            XCTAssertTrue(CompatibilityCatalog.assess(selected: [patch], hits: hits, candidates: [], profile: .vk)[0].ready)
+            XCTAssertFalse(CompatibilityCatalog.assess(selected: [patch], hits: Array(hits.dropLast()), candidates: [], profile: .vk)[0].ready)
+        }
     }
     func testContactAliasesKeepExactEventMarkers() {
         let source = [".class public final Lxsna/lpn;", ".super Ljava/lang/Object;",
