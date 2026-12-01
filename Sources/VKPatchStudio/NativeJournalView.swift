@@ -189,8 +189,9 @@ struct NativeJournalView: NSViewRepresentable {
                 if !append { clearHighlight() }
                 let start = append ? count : 0
                 let additions = NSMutableAttributedString(string: "")
+                let formatting = LineStyle(size: parent.fontSize)
                 for line in parent.lines.dropFirst(start) {
-                    additions.append(format(line, size: parent.fontSize, timestamps: parent.timestamps))
+                    additions.append(format(line, style: formatting, timestamps: parent.timestamps))
                 }
                 let offset = append ? storage.length : 0
                 storage.beginEditing()
@@ -229,15 +230,28 @@ struct NativeJournalView: NSViewRepresentable {
             if !parent.active || !parent.animate { clearHighlight() }
         }
 
-        private func format(_ line: JournalLine, size: CGFloat, timestamps: Bool) -> NSAttributedString {
-            let font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
-            let strong = NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.minimumLineHeight = ceil(max(font.ascender - font.descender + font.leading,
-                                                     strong.ascender - strong.descender + strong.leading))
-            paragraph.lineSpacing = 3
-            paragraph.paragraphSpacing = 4
-            paragraph.lineBreakMode = .byCharWrapping
+        private struct LineStyle {
+            let font: NSFont
+            let strong: NSFont
+            let paragraph: NSParagraphStyle
+
+            init(size: CGFloat) {
+                let font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+                let strong = NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.minimumLineHeight = ceil(max(font.ascender - font.descender + font.leading,
+                                                         strong.ascender - strong.descender + strong.leading))
+                paragraph.lineSpacing = 3
+                paragraph.paragraphSpacing = 4
+                paragraph.lineBreakMode = .byCharWrapping
+                self.font = font
+                self.strong = strong
+                self.paragraph = paragraph.copy() as! NSParagraphStyle
+            }
+        }
+
+        private func format(_ line: JournalLine, style: LineStyle, timestamps: Bool) -> NSAttributedString {
+            let font = style.font, strong = style.strong, paragraph = style.paragraph
             let color: NSColor
             let prefix: String
             switch line.level {

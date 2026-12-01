@@ -800,7 +800,8 @@ extension PatchCoreTests {
 
 extension PatchCoreTests {
     func testApplicationProfilesKeepVKAndVideoIndependent() {
-        XCTAssertEqual(ApplicationProfile.vk.patches.count, 29)
+        XCTAssertEqual(ApplicationProfile.vk.patches.count, 33)
+        XCTAssertTrue(Set([Patch.vkRecommendations, .vkSmartFeed, .vkOldDesign, .vkNewDesign]).isSubset(of: Set(ApplicationProfile.vk.patches)))
         XCTAssertEqual(ApplicationProfile.video.patches.count, 18)
         XCTAssertTrue(ApplicationProfile.video.patches.contains(.videoBannerRequests))
         XCTAssertFalse(ApplicationProfile.vk.patches.contains(.videoBannerRequests))

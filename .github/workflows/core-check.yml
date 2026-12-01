@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# Obsolete push runs must not compete with the newest commit for runners.
+# Manual benchmarks stay independent.
+concurrency:
+  group: vk-patch-core-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   core:
     runs-on: ubuntu-24.04
