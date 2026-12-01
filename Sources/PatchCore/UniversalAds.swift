@@ -29,6 +29,8 @@ public struct UniversalAdReport: Codable, Sendable {
     public var sdkResources: UniversalSDKResourceAudit? = nil
     public var markerPruning: UniversalSDKMarkerAudit? = nil
     public var sdkDEX: UniversalSDKDEXAudit? = nil
+    public var declarationDelta: UniversalDEXDeclarationDelta? = nil
+    public var finalDEXStructure: UniversalDEXStructureAudit? = nil
     public var manifestChanged: Bool { (startup?.changed ?? 0) > 0 }
     public var canApply: Bool { scannedFiles == expectedFiles && expectedFiles > 0 && (patchableCalls > 0 || (startup?.available ?? 0) > 0 || (markerPruning?.available ?? 0) > 0) }
     public var lines: [String] {
@@ -36,7 +38,7 @@ public struct UniversalAdReport: Codable, Sendable {
          "Проверено классов: \(scannedFiles)/\(expectedFiles). Точных вызовов: \(patchableCalls). Для проверки: \(reviewCalls).",
          "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles). Удалено инструкций подготовки телеметрии: \(removedTelemetrySetup ?? 0).",
          "До 300 примеров. Изменяются только выбранные точные вызовы. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. Отдельная экспериментальная категория ограничена пустыми интерфейсами SDK; ресурсы не удаляются.",
-         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (sdkResources?.lines ?? []) + (markerPruning?.lines ?? []) + (sdkDEX?.lines ?? []) + (telemetryMethods?.lines ?? []) + (privacy?.lines ?? [])
+         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (sdkResources?.lines ?? []) + (markerPruning?.lines ?? []) + (sdkDEX?.lines ?? []) + (finalDEXStructure?.lines ?? []) + (telemetryMethods?.lines ?? []) + (privacy?.lines ?? [])
     }
 }
 
@@ -438,6 +440,17 @@ enum UniversalAds {
         } else if !UniversalSDKMarkerPruning.eligibleArchive(archive) {
             markerPlan.audit.blocker = "APK содержит дополнительные файлы, ресурсы или native."
         }
+        var declarationDelta = UniversalDEXDeclarationDelta()
+        if apply {
+            for change in changes {
+                let delta = try UniversalDEXStructure.delta(before:change.before,after:change.after)
+                declarationDelta.added += delta.added
+                declarationDelta.removed += delta.removed
+            }
+            guard declarationDelta.removed.count == methodAudit.removed,
+                  declarationDelta.added.count+declarationDelta.removed.count <= UniversalDEXStructure.maxDelta else { throw invalid }
+            declarationDelta.added.sort(); declarationDelta.removed.sort()
+        }
         available[.sdkEmptyMarkers] = markerPlan.audit.available
         available[.sdkStartupCollection] = startupPlan.audit.available
         if apply {
@@ -464,6 +477,6 @@ enum UniversalAds {
                          let count = available[category] ?? 0
                          return .init(category:category,available:count,selected:apply && categories.contains(category),
                                       changed:apply && categories.contains(category) ? count : 0)
-                     },removedTelemetrySetup:removedTelemetrySetup,telemetryMethods:methodAudit,startup:startupPlan.audit,sdkDependencies:dependencyAudit,sdkResources:resourceAudit,markerPruning:markerPlan.audit,sdkDEX:dexAudit)
+                     },removedTelemetrySetup:removedTelemetrySetup,telemetryMethods:methodAudit,startup:startupPlan.audit,sdkDependencies:dependencyAudit,sdkResources:resourceAudit,markerPruning:markerPlan.audit,sdkDEX:dexAudit,declarationDelta:apply ? declarationDelta : nil)
     }
 }

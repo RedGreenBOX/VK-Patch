@@ -152,7 +152,7 @@ enum UniversalSDKDEXReview {
                     guard let cls = owner(key),targets.contains(cls) else { return }
                     try account(key)
                     if method { file.methods.insert(key) } else { file.fields.insert(key) }
-                })
+                },memberIDOwnerFilter:targets.contains)
                 guard !duplicate else { throw invalid }
                 inventory[name] = file
                 audit.scannedDEX += 1; progress(audit.scannedDEX,names.count)

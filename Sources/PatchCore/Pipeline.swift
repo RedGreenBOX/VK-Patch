@@ -427,6 +427,7 @@ public enum Pipeline {
             }
         }
         let markerRemoved = Set(report.universalAds?.markerPruning?.removed ?? [])
+        let universalOriginal = universalAds ? try UniversalDEXStructure.snapshot(apk:input,archive:inventory) : nil
         let markerOriginal = markerRemoved.isEmpty ? nil : try GISMusicPruning.snapshot(apk:input,archive:inventory)
         let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
         let rawCommand = tools.bundledJavaCheck() != nil ? "--raw-build" : "b"
@@ -510,6 +511,15 @@ public enum Pipeline {
                 try GISMusicCompaction.verify(original: original.methods, actual: rebuilt.methods, changed: compact.methods, groups: result.groups ?? [])
             }
             activity("2ГИС: подтверждены классы, поля, методы, флаги, наследование и отсутствие удалённых типов в DEX.")
+        }
+        if let original = universalOriginal {
+            activity("Универсальный режим: проверка объявлений подписанного DEX…")
+            guard let delta = report.universalAds?.declarationDelta else {
+                throw PatchError("Универсальный режим: отсутствует план изменений объявлений.")
+            }
+            let rebuilt = try UniversalDEXStructure.snapshot(apk:signed,archive:APKArchive.read(signed,requireCaseInsensitivePaths:false))
+            report.universalAds?.finalDEXStructure = try UniversalDEXStructure.verify(original:original,rebuilt:rebuilt,
+                removedClasses:markerRemoved,delta:delta)
         }
         if let maxOriginal {
             activity("MAX: проверка всех объявлений классов, полей, методов и выбранных тел в подписанном DEX…")

@@ -1,3 +1,8 @@
+# 0.109.0
+
+- Fix SDK member ID filter for universal DEX inventory, keeping the previous preset default.
+- Compare original and signed universal APK declarations against the exact planned method delta and existing marker removals; preserve fields, class shapes and flags. Reject unexpected structural changes. Add regression fixtures; CI deferred.
+
 # 0.108.0
 
 - Add opt-in experimental removal of empty SDK marker interfaces, limited to whole DEX-reviewed groups in APKs without extra payloads, original Smali/manifest checks and dynamic API blockers.

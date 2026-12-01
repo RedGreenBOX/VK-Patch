@@ -1,0 +1,145 @@
+import Foundation
+
+/// Exact declaration changes planned in the workspace, not a permission to
+/// modify additional methods. The final DEX must match this delta.
+public struct UniversalDEXDeclarationDelta: Codable, Sendable {
+    public var added: [String] = []
+    public var removed: [String] = []
+}
+
+public struct UniversalDEXStructureAudit: Codable, Sendable {
+    public let classes: Int
+    public let fields: Int
+    public let methods: Int
+    public let addedMethods: Int
+    public let removedMethods: Int
+    public let removedClasses: Int
+    public var lines: [String] {
+        ["Итоговый DEX: проверено \(classes) классов, \(fields) полей, \(methods) методов.",
+         "Подтверждён только запланированный состав объявлений: добавлено методов \(addedMethods), удалено методов \(removedMethods), удалено классов \(removedClasses). Флаги сохранённых методов, поля и наследование сверены.",
+         "Структурная проверка не доказывает эквивалентность тел методов, исполнение на Android или работоспособность авторизации."]
+    }
+}
+
+enum UniversalDEXStructure {
+    static let maxClasses = 200_000
+    static let maxMembers = 1_000_000
+    static let maxDescriptorBytes = 128*1024*1024
+    static let maxTotal: UInt64 = 384*1024*1024
+    static let maxDelta = 10_000
+    private static let invalid = PatchError("Универсальный режим: не подтверждён состав объявлений итогового DEX. APK не опубликован.")
+
+    struct Method: Equatable {
+        let flags: Int
+        let hasCode: Bool
+    }
+    struct Snapshot {
+        var classes = Set<String>()
+        var types = Set<String>()
+        var fields:[String:GISMusicMembers.Field] = [:]
+        var shapes:[String:GISMusicMembers.Shape] = [:]
+        var methods:[String:Method] = [:]
+    }
+    static func owner(_ key:String) -> String? {
+        UniversalSDKDEXReview.owner(key)
+    }
+
+    /// The inputs are original and final Smali of already validated edits.
+    /// Full declaration keys, including signatures, avoid overload confusion.
+    static func declarations(_ source:String) throws -> Set<String> {
+        var cls:String?, keys = Set<String>()
+        for raw in source.split(whereSeparator:\.isNewline) {
+            let text = raw.trimmingCharacters(in:.whitespacesAndNewlines)
+            let words = text.split(whereSeparator:\.isWhitespace)
+            guard let first = words.first else { continue }
+            if first == ".class" {
+                guard cls == nil,let last = words.last,last.hasPrefix("L"),last.hasSuffix(";") else { throw invalid }
+                cls = String(last)
+            } else if first == ".method" {
+                guard let cls,let signature = words.last,signature.contains("("),signature.contains(")"),
+                      keys.insert(cls+"->"+signature).inserted else { throw invalid }
+            }
+        }
+        guard cls != nil else { throw invalid }
+        return keys
+    }
+    static func delta(before:String,after:String) throws -> UniversalDEXDeclarationDelta {
+        let old = try declarations(before),new = try declarations(after)
+        return .init(added:new.subtracting(old).sorted(),removed:old.subtracting(new).sorted())
+    }
+
+    static func snapshot(apk:URL,archive:APKArchive) throws -> Snapshot {
+        var result = Snapshot()
+        let names = archive.dex.sorted()
+        guard !names.isEmpty,names.count <= UniversalSDKDEXReview.maxDEX else { throw invalid }
+        var bytes:UInt64 = 0, descriptorBytes = 0
+        func account(_ key:String) throws {
+            guard key.utf8.count <= maxDescriptorBytes-descriptorBytes else { throw invalid }
+            descriptorBytes += key.utf8.count
+        }
+        for name in names {
+            guard let entry = archive.entries[name],entry.size <= UInt64(GISMusicDEX.maxDexBytes),
+                  entry.size <= maxTotal-bytes else { throw invalid }
+            let data = try APKInspector.readEntry(apk,name:name,maxBytes:GISMusicDEX.maxDexBytes)
+            guard UInt64(data.count) == entry.size else { throw invalid }
+            bytes += entry.size
+            var duplicate = false, overflow = false
+            _ = try GISMusicDEX.inspect(data,name:name,visitClass:{
+                if result.classes.count >= maxClasses || !result.classes.insert($0).inserted { duplicate = true }
+            },visitType:{
+                let type = String($0.drop(while:{ $0 == "[" }))
+                if result.types.count >= maxMembers { overflow = true }
+                else if !result.types.contains(type) {
+                    if type.utf8.count > maxDescriptorBytes-descriptorBytes { overflow = true }
+                    else { descriptorBytes += type.utf8.count; result.types.insert(type) }
+                }
+            },visitMethod:{ key,value in
+                guard result.methods.count+result.fields.count < maxMembers,result.methods[key] == nil else { throw invalid }
+                try account(key)
+                result.methods[key] = .init(flags:value.flags,hasCode:value.codeUnits > 0)
+            },visitField:{ key,value in
+                guard result.methods.count+result.fields.count < maxMembers,result.fields[key] == nil else { throw invalid }
+                try account(key); result.fields[key] = value
+            },visitShape:{ key,value in
+                guard result.shapes.count < maxClasses,result.shapes[key] == nil else { throw invalid }
+                try account(key)
+                if let superclass = value.superclass { try account(superclass) }
+                for name in value.interfaces { try account(name) }
+                result.shapes[key] = value
+            },visitAllShapes:true,memberOwnerFilter:{ _ in true })
+            guard !duplicate,!overflow else { throw invalid }
+        }
+        guard !result.classes.isEmpty,Set(result.shapes.keys) == result.classes else { throw invalid }
+        return result
+    }
+
+    static func verify(original:Snapshot,rebuilt:Snapshot,removedClasses:Set<String>,
+                       delta:UniversalDEXDeclarationDelta) throws -> UniversalDEXStructureAudit {
+        let added = Set(delta.added),removed = Set(delta.removed)
+        guard delta.added.count == added.count,delta.removed.count == removed.count,
+              added.count+removed.count <= maxDelta,added.isDisjoint(with:removed),
+              removedClasses.isSubset(of:original.classes),
+              rebuilt.classes == original.classes.subtracting(removedClasses),
+              rebuilt.types.isDisjoint(with:removedClasses),
+              rebuilt.shapes == original.shapes.filter({ !removedClasses.contains($0.key) }),
+              rebuilt.fields == original.fields,
+              removed.isSubset(of:Set(original.methods.keys)),added.isDisjoint(with:Set(original.methods.keys)),
+              Set(rebuilt.methods.keys) == Set(original.methods.keys).subtracting(removed).union(added) else { throw invalid }
+        // Empty marker classes must actually be empty in the original DEX.
+        guard original.methods.keys.allSatisfy({ owner($0).map{ !removedClasses.contains($0) } ?? false }),
+              original.fields.keys.allSatisfy({ owner($0).map{ !removedClasses.contains($0) } ?? false }) else { throw invalid }
+        for (key,value) in original.methods {
+            if removed.contains(key) {
+                guard value.flags == 10,value.hasCode,key.hasSuffix(")V") else { throw invalid }
+            } else {
+                guard rebuilt.methods[key] == value else { throw invalid }
+            }
+        }
+        for key in added {
+            guard let split = key.range(of:"->"),key[split.upperBound...].hasPrefix(UniversalModificationRules.helperPrefix),
+                  rebuilt.methods[key] == Method(flags:10,hasCode:true),key.hasSuffix(")V") else { throw invalid }
+        }
+        return .init(classes:rebuilt.classes.count,fields:rebuilt.fields.count,methods:rebuilt.methods.count,
+                     addedMethods:added.count,removedMethods:removed.count,removedClasses:removedClasses.count)
+    }
+}

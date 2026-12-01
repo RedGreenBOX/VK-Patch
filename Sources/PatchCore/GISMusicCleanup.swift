@@ -138,7 +138,8 @@ enum GISMusicDEX {
                         visitMAXPartial: ((String, MAXPartialDEX.Body) throws -> Void)? = nil,
                         visitMAXShortBody: ((String, MAXShortBody.Body) throws -> Void)? = nil,
                         visitAllShapes: Bool = false,
-                        memberOwnerFilter: ((String) -> Bool)? = nil) throws -> GISMusicInventory.Dex {
+                        memberOwnerFilter: ((String) -> Bool)? = nil,
+                        memberIDOwnerFilter: ((String) -> Bool)? = nil) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
             func u32(_ i: Int) -> Int { Int(UInt32(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt32.self))) }
@@ -267,13 +268,13 @@ enum GISMusicDEX {
             if let visitMemberID {
                 for i in 0..<fieldCount {
                     let p = fieldOffset + 8*i, owner = u16(p)
-                    if GISMusicGroupPruning.allowed(types[owner]) {
+                    if memberIDOwnerFilter?(types[owner]) ?? GISMusicGroupPruning.allowed(types[owner]) {
                         try visitMemberID(types[owner] + "->" + memberName(u32(p+4)), false)
                     }
                 }
                 for i in 0..<methodCount {
                     let p = methodOffset + 8*i, owner = u16(p)
-                    if GISMusicGroupPruning.allowed(types[owner]) {
+                    if memberIDOwnerFilter?(types[owner]) ?? GISMusicGroupPruning.allowed(types[owner]) {
                         try visitMemberID(types[owner] + "->" + memberName(u32(p+4)), true)
                     }
                 }
