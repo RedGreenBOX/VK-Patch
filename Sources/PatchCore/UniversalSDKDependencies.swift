@@ -41,6 +41,7 @@ public struct UniversalSDKDependencyAudit: Codable, Sendable {
     public var binary: UniversalSDKBinaryAudit? = nil
     public var reviewSmaliBytes: UInt64? = nil
     public var groups: UniversalSDKGroupAudit? = nil
+    public var rootPaths: UniversalSDKRootPathAudit? = nil
     public var cleanup: UniversalSDKCleanupAudit? = nil
     public var lines: [String] {
         var result = [
@@ -52,6 +53,7 @@ public struct UniversalSDKDependencyAudit: Codable, Sendable {
         if let bytes = reviewSmaliBytes { result.append("Объём Smali кандидатов: \(bytes) байт; это не оценка экономии APK.") }
         result.append(contentsOf:binary?.lines ?? [])
         result.append(contentsOf:groups?.lines ?? [])
+        result.append(contentsOf:rootPaths?.lines ?? [])
         result.append(contentsOf:cleanup?.lines ?? [])
         if limited { result.append("Бюджет графа исчерпан или инвентарь неполный. Кандидаты не публикуются.") }
         if let n = unscannedNativeFiles,let r = unscannedResourceFiles {
@@ -232,6 +234,9 @@ enum UniversalSDKDependencies {
                 roots:["приложение":direct,"манифест":declared,"native":native,"динамические API":dynamic,
                        "файлы APK":binaryRoots],reachable:seen,externalDynamic:externalDynamic,
                 binaryComplete:binary?.audit.complete == true,graphComplete:!failed)
+            let rootPaths = UniversalSDKRootPaths.analyze(graph:graph,
+                roots:["приложение":direct,"манифест":declared,"native":native,"динамические API":dynamic,
+                       "файлы APK":binaryRoots],expected:seen,graphComplete:!failed)
             let cleanup = UniversalSDKCleanup.analyze(graph:graph,families:familyByOwner,sizes:sourceSizes,
                 protected:seen,external:direct.union(declared).union(native).union(dynamic).union(binaryRoots),
                 graphComplete:!failed,binaryComplete:binary?.audit.complete == true,externalDynamic:externalDynamic)
@@ -243,7 +248,7 @@ enum UniversalSDKDependencies {
                 candidateExamples:Array(candidates.sorted().prefix(maxExamples)),
                 unscannedNativeFiles:binary.map { $0.audit.nativeExpected - $0.audit.nativeScanned } ?? archive.map { $0.entries.keys.filter { $0.hasPrefix("lib/") && $0.hasSuffix(".so") }.count },
                 unscannedResourceFiles:binary.map { $0.audit.resourceExpected - $0.audit.resourceScanned } ?? archive.map { $0.entries.keys.filter { $0 == "resources.arsc" || $0.hasPrefix("res/") || $0.hasPrefix("assets/") }.count },
-                limited:failed,binary:binary?.audit,reviewSmaliBytes:reviewBytes,groups:groupAudit,cleanup:cleanup)
+                limited:failed,binary:binary?.audit,reviewSmaliBytes:reviewBytes,groups:groupAudit,rootPaths:rootPaths,cleanup:cleanup)
         }
     }
 }

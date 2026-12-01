@@ -11,6 +11,7 @@ public struct UniversalSDKCleanupAudit: Codable, Sendable {
         public let smaliBytes: UInt64
         public let internalEdges: Int
         public let outgoingToRetained: Int
+        public var retainedExamples: [Reference]? = nil
     }
     public struct Reference: Codable, Sendable, Equatable {
         public let from: String
@@ -48,6 +49,7 @@ public struct UniversalSDKCleanupAudit: Codable, Sendable {
         for batch in batches.prefix(16) {
             result.append("  \(batch.members.count) классов · \(batch.smaliBytes) байт · \(batch.families.joined(separator:", ")) · исходящих к сохранённым \(batch.outgoingToRetained).")
             result.append("    "+batch.members.prefix(4).joined(separator:", "))
+            for ref in (batch.retainedExamples ?? []).prefix(4) { result.append("    Сохранённая зависимость: "+ref.from+" → "+ref.to) }
         }
         for batch in (blockedExamples ?? []).prefix(16) {
             result.append("  Заблокировано: \(batch.classes) классов · " + batch.reasons.joined(separator:", "))
@@ -173,16 +175,23 @@ enum UniversalSDKCleanup {
             let names = members.map { candidates[$0] }
             let set = Set(names)
             var inside = 0,outgoing = 0
+            var retainedExamples:[UniversalSDKCleanupAudit.Reference] = []
             for name in names {
-                for ref in graph[name] ?? [] {
-                    if set.contains(ref) { inside += 1 } else { outgoing += 1 }
+                for ref in (graph[name] ?? []).sorted() {
+                    if set.contains(ref) { inside += 1 }
+                    else {
+                        outgoing += 1
+                        if retainedExamples.count < maxReferenceExamples {
+                            retainedExamples.append(.init(from:name,to:ref))
+                        }
+                    }
                 }
             }
             report.eligibleGroups += 1; report.eligibleClasses += names.count
             report.eligibleSmaliBytes += bytes
             let batch = UniversalSDKCleanupAudit.Batch(members:names,
                 families:Set(names.compactMap{families[$0]}).sorted(),smaliBytes:bytes,
-                internalEdges:inside,outgoingToRetained:outgoing)
+                internalEdges:inside,outgoingToRetained:outgoing,retainedExamples:retainedExamples)
             if report.batches.count < maxExamples { report.batches.append(batch) }
             else if let last = report.batches.last,preferred(batch,last) {
                 report.batches[report.batches.count-1] = batch

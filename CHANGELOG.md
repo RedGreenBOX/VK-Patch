@@ -1,3 +1,8 @@
+# 0.106.0
+
+- Explain retained SDK definitions with deterministic bounded shortest root paths and independent reachability consistency checks.
+- Include concrete outgoing retained-dependency examples in the existing diagnostic cleanup batches. Add regression fixtures; CI deferred, no new deletion rules.
+
 # 0.105.0
 
 - Extend SDK cleanup review with bounded, deterministic blocker witnesses for retained-class references and unresolved definitions.
