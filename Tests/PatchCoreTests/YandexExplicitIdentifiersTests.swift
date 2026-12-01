@@ -44,6 +44,54 @@ final class YandexExplicitIdentifiersTests: XCTestCase {
         XCTAssertEqual(Engine.transformSmali(source, selected: [.yandexTouchPrivacy], file: "fixture", structuralOnly: true).0, source)
     }
 
+    func testCompleteEmailBodyAndNullBranch() throws {
+        let p = YandexExplicitIdentifiersProfile.self
+        let sig = "setUserEmail(Ljava/lang/String;)V"
+        let body = """
+        if-nez p1, :body
+        sget-object p0, Lcom/appsflyer/AFLogger;->INSTANCE:Lcom/appsflyer/AFLogger;
+        sget-object p1, Lcom/appsflyer/sdk_base/logger/LogTag;->GENERAL:Lcom/appsflyer/sdk_base/logger/LogTag;
+        const-string v0, "setUserEmail called with null email"
+        invoke-virtual {p0, p1, v0}, Lcom/appsflyer/sdk_base/logger/AFLoggerBase;->d(Lcom/appsflyer/sdk_base/logger/LogTag;Ljava/lang/String;)V
+        return-void
+        :body
+        iget-object v0, p0, Lcom/appsflyer/internal/AFa1tSDK;->d:Lcom/appsflyer/internal/AFd1ySDK;
+        invoke-interface {v0}, Lcom/appsflyer/internal/AFd1xSDK;->AFLoggerLogLevel()Lcom/appsflyer/internal/AFd1sSDK;
+        move-result-object v0
+        const/4 v1, 0x0
+        new-array v1, v1, [Ljava/lang/String;
+        const-string v2, "setUserEmail"
+        invoke-interface {v0, v2, v1}, Lcom/appsflyer/internal/AFd1sSDK;->AFKeystoreWrapper(Ljava/lang/String;[Ljava/lang/String;)V
+        sget-object v0, Lcom/appsflyer/AFLogger;->INSTANCE:Lcom/appsflyer/AFLogger;
+        sget-object v1, Lcom/appsflyer/sdk_base/logger/LogTag;->GENERAL:Lcom/appsflyer/sdk_base/logger/LogTag;
+        invoke-virtual {v0, v1, v2}, Lcom/appsflyer/sdk_base/logger/AFLoggerBase;->i(Lcom/appsflyer/sdk_base/logger/LogTag;Ljava/lang/String;)V
+        iget-object p0, p0, Lcom/appsflyer/internal/AFa1tSDK;->d:Lcom/appsflyer/internal/AFd1ySDK;
+        invoke-interface {p0}, Lcom/appsflyer/internal/AFd1xSDK;->setAndroidIdData()Lcom/appsflyer/internal/AFc1gSDK;
+        move-result-object p0
+        invoke-static {p1}, Lcom/appsflyer/internal/AFk1wSDK;->AFKeystoreWrapper(Ljava/lang/String;)Ljava/lang/String;
+        move-result-object v0
+        invoke-static {v0}, Lcom/appsflyer/internal/AFj1cSDK;->unregisterClient(Ljava/lang/String;)Ljava/lang/String;
+        move-result-object v0
+        iput-object v0, p0, Lcom/appsflyer/internal/AFc1gSDK;->unregisterClient:Ljava/lang/String;
+        invoke-static {p1}, Lcom/appsflyer/internal/AFk1wSDK;->AFKeystoreWrapper(Ljava/lang/String;)Ljava/lang/String;
+        move-result-object p1
+        invoke-static {p1}, Lcom/appsflyer/internal/AFk1wSDK;->registerClient(Ljava/lang/String;)Ljava/lang/String;
+        move-result-object p1
+        invoke-static {p1}, Lcom/appsflyer/internal/AFj1cSDK;->unregisterClient(Ljava/lang/String;)Ljava/lang/String;
+        move-result-object p1
+        iput-object p1, p0, Lcom/appsflyer/internal/AFc1gSDK;->registerClient:Ljava/lang/String;
+        return-void
+        """
+        let code = body.components(separatedBy: "\n")
+        let patched = try XCTUnwrap(p.transform(signature: sig, registers: ".locals 3", code: code))
+        XCTAssertEqual(patched.filter { $0.contains("iput-object v1, v0,") }.count, 2)
+        XCTAssertNil(p.transform(signature: sig, registers: ".locals 3", code: patched))
+        let wrongBranch = body.replacingOccurrences(of: "if-nez p1, :body", with: "if-nez p1, :other")
+        XCTAssertNil(p.transform(signature: sig, registers: ".locals 3", code: wrongBranch.components(separatedBy: "\n")))
+        let wrongSize = body.replacingOccurrences(of: "const/4 v1, 0x0", with: "const/4 v1, 0x1")
+        XCTAssertNil(p.transform(signature: sig, registers: ".locals 3", code: wrongSize.components(separatedBy: "\n")))
+    }
+
     func testPhysicalRegistersAndIncorrectDataFlow() {
         let p = YandexExplicitIdentifiersProfile.self
         let sig = "setAndroidIdData(Ljava/lang/String;)V"

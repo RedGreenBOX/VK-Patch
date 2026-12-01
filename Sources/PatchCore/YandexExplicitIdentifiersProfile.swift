@@ -79,7 +79,7 @@ enum YandexExplicitIdentifiersProfile {
         "setImeiData": "0,3|0|0|1|4|2|0,1,2|3,3|3|3|4,3|",
         "setOaidData": "2,2|2|2|0|3|1|2,0,1|3|",
         "setCustomerUserId": "0,4|0|0|1|5|2|0,1,2|0|1|2|5|3|2,3|2|0,1,2|4,4|4|4|5,4|",
-        "setUserEmail": "4|3|4|0|3,4,0||0,3|0|0|1|1,1|2|0,2,1|0|1|0,1,2|3,3|3|3|4|0|0|0|0,3|4|4|4|4|4|4,3|"
+        "setUserEmail": "4|3|4|0|3,4,0||0,3|0|0|1|1,1|2|0,2,1|0|1|0,1,2|3,3|3|3|4|0|0|0|0,3|4|4|4|4|4|4|4,3|"
     ]
     private static let registerToken = try! NSRegularExpression(pattern: #"(?:^|[ {,])([pv])([0-9]+)(?=[ ,}]|$)"#)
 
@@ -110,7 +110,7 @@ enum YandexExplicitIdentifiersProfile {
         guard vectors.count == instructions.count, vectors.joined(separator: "|") == expected else { return false }
         let labels = lines.indices.filter { lines[$0].hasPrefix(":") }
         if name == "setUserEmail" {
-            guard instructions.count == 31, labels.count == 1, let label = labels.first,
+            guard instructions.count == 32, labels.count == 1, let label = labels.first,
                   label > indices[5], label < indices[6],
                   instructions[0].hasSuffix(", " + lines[label]),
                   instructions[9] == "const/4 v1, 0x0" else { return false }
