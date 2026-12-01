@@ -22,7 +22,7 @@ final class MAXShortBodyTests: XCTestCase {
         XCTAssertNil(try decode([0x0100]))
         XCTAssertNil(try decode([0x000e],tries:1))
         XCTAssertNil(try decode([0x000e],registers:0,incoming:1))
-        XCTAssertNil(try decode(Array(repeating:0,count:129)))
+        XCTAssertNil(try decode(Array(repeating:0,count:513)))
         XCTAssertNil(try MAXShortBody.decode(registers:1,incoming:0,tries:0,words:[0x001c,1,0x0011]) { _,_ in "Ltest/非;" })
     }
 
@@ -62,7 +62,8 @@ final class MAXShortBodyTests: XCTestCase {
             try MAXShortBody.decode(registers:4,incoming:0,tries:0,words:words) { _,_ in value }
         }
         XCTAssertNotNil(try body(Array(repeating:0,count:127) + [0x000e]))
-        XCTAssertNil(try body(Array(repeating:0,count:128) + [0x000e]))
+        XCTAssertNotNil(try body(Array(repeating:0,count:511) + [0x000e]))
+        XCTAssertNil(try body(Array(repeating:0,count:512) + [0x000e]))
         XCTAssertNotNil(try body([0x1021,0x000f]))
         XCTAssertNil(try body([0x5021,0x000f]))
         let normal = try XCTUnwrap(body([0x2024,1,0x0021,0x000c,0x0011]))
@@ -72,6 +73,45 @@ final class MAXShortBodyTests: XCTestCase {
         XCTAssertNil(try body([0x2024,1,0x0021,0x000c,0x0011],value:"Ltest/A;"))
         XCTAssertNil(try MAXPartialDEX.decode(registers:4,incoming:1,tries:0,
             words:[0x1021,0x000f]) { _,_ in "" })
+    }
+
+    func testExpandedRegisterBoundsAndArithmeticEncodings() throws {
+        func body(_ words: [UInt16], registers: Int = 8) throws -> MAXShortBody.Body? {
+            try MAXShortBody.decode(registers:registers,incoming:0,tries:0,words:words) { _,_ in "" }
+        }
+        XCTAssertNotNil(try body([0xff13,1,0x000e],registers:256))
+        XCTAssertNil(try body([0xff13,1,0x000e],registers:255))
+        XCTAssertNil(try body([0x000e],registers:257))
+        XCTAssertEqual(try body([0x2190,0x0301,0x000e],registers:64)?.ops.first?.words,[0x90,0x21,1,3])
+        XCTAssertEqual(try body([0x0190,0x0201,0x000e]),try body([0x21b0,0x000e]))
+        XCTAssertNotEqual(try body([0x0191,0x0102,0x000e]),try body([0x21b1,0x000e]))
+        XCTAssertEqual(try body([0x019b,0x0301,0x000e]),try body([0x31bb,0x000e]))
+        XCTAssertNil(try body([0x71bb,0x000e]))
+        XCTAssertNotNil(try body([0x71c3,0x000e])) // long shift uses a narrow right operand
+    }
+
+    func testCompactEncodingDistinguishesAllOptionalAndStructuredValues() {
+        typealias Body = MAXShortBody.Body
+        typealias Op = MAXPartialDEX.Op
+        let plain = Op(words:[0x1a])
+        func make(_ op: Op, registers: Int = 1, incoming: Int = 0,
+                  regions: [MAXExceptionDEX.Region] = []) -> Body {
+            .init(registers:registers,incoming:incoming,ops:[op],exceptionRegions:regions)
+        }
+        let base = make(plain)
+        XCTAssertEqual(MAXShortBody.encode(base),MAXShortBody.encode(base))
+        let variants = [
+            make(.init(words:[0x1a],reference:"")),
+            make(.init(words:[0x1a],branch:0)),
+            make(.init(words:[0x1a],payload:[0,-1])),
+            make(.init(words:[0x1a,0])),
+            make(plain,registers:2),
+            make(plain,incoming:1),
+            make(plain,regions:[.init(start:0,end:1,handlers:[.init(type:nil,target:0)])]),
+            make(plain,regions:[.init(start:0,end:1,handlers:[.init(type:"Ljava/lang/Exception;",target:0)])])
+        ]
+        let encodings = variants.map(MAXShortBody.encode)
+        XCTAssertEqual(Set(encodings + [MAXShortBody.encode(base)]).count,variants.count+1)
     }
 
     func testCoverageAndDifferencesAreReportedSeparately() throws {
@@ -88,6 +128,8 @@ final class MAXShortBodyTests: XCTestCase {
         XCTAssertEqual(result.unavailable,1)
         XCTAssertEqual(result.candidateOnly,1)
         XCTAssertFalse(result.budgetLimited)
+        XCTAssertGreaterThan(result.originalEncodedBytes ?? 0,0)
+        XCTAssertEqual(result.originalEncodedBytes,source.encodedBytes)
         XCTAssertThrowsError(try source.add("same",b))
     }
 }

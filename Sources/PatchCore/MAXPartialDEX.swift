@@ -49,7 +49,7 @@ enum MAXPartialDEX {
                        resolve: (Ref, Int) throws -> String) throws -> Body? {
         if shortBody {
             guard !words.isEmpty, words.count <= MAXShortBody.maxUnits,
-                  (0...32).contains(registers), (0...registers).contains(incoming), (0...8).contains(tries) else { return nil }
+                  (0...MAXShortBody.maxRegisters).contains(registers), (0...registers).contains(incoming), (0...8).contains(tries) else { return nil }
         } else {
             guard !words.isEmpty, words.count <= 1024, registers > 0, registers <= 32,
                   incoming == 1, (0...8).contains(tries) else { return nil }

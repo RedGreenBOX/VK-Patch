@@ -1,3 +1,9 @@
+# 0.118.0
+
+- Expand diagnostic MAX non-target bodies to 512 code units and 256 registers; normalize equivalent arithmetic /2addr encodings with wide operand guards.
+- Store exact length-delimited binary records instead of retained instruction object graphs, separately cap retained record/key bytes and expose record size in diagnostics. Preserve existing reference and payload limits, strict target checks and all modification rules.
+- Add regression fixtures and independently count preliminary source coverage. No rebuilt APK or runtime verification.
+
 # 0.117.0
 
 - Verify exact generated SDK privacy setter helper bodies, register layout, catalogued boolean argument, target and return; reject malformed new helpers before publication.

@@ -10,18 +10,22 @@ public struct MAXShortBodyAudit: Codable, Sendable {
     public let candidateOnly: Int
     public let budgetLimited: Bool
     public let examples: [String]
+    public var originalEncodedBytes: Int? = nil
+    public var candidateEncodedBytes: Int? = nil
     public var lines: [String] {
         ["MAX: короткие нецелевые тела — совпало \(equal)/\(compared), отличаются \(different), нет сопоставления \(unavailable).",
          "Инвентарь исходника: \(originalCaptured)/\(originalCodeMethods) тел; только в инвентаре результата: \(candidateOnly).",
          budgetLimited ? "Достигнут лимит диагностики." : "Лимит диагностики не достигнут.",
-         "Диагностика, не блокирующая сборку: различия форм инструкций возможны при ассемблировании; остальные тела и Android не проверены."] + examples
+         "Диагностика, не блокирующая сборку: различия форм инструкций возможны при ассемблировании; остальные тела и Android не проверены."] + (originalEncodedBytes.map { ["MAX: объём компактных записей исходника \($0) байт; результата \(candidateEncodedBytes ?? 0) байт."] } ?? []) + examples
     }
 }
 
 enum MAXShortBody {
-    static let maxUnits = 128
-    static let maxBodies = 100_000
-    static let maxOps = 1_500_000
+    static let maxUnits = 512
+    static let maxRegisters = 256
+    static let maxBodies = 120_000
+    static let maxOps = 2_500_000
+    static let maxEncodedBytes = 160 * 1024 * 1024
     static let maxPayloadItems = 1_000_000
     static let maxReferenceBytes = 64 * 1024 * 1024
     struct Body: Equatable {
@@ -30,12 +34,56 @@ enum MAXShortBody {
         let ops: [MAXPartialDEX.Op]
         let exceptionRegions: [MAXExceptionDEX.Region]
     }
+    // Exact, self-delimiting binary representation of normalized bodies.
+    // No digest collisions; no persistence or export of instruction/string data.
+    static func encode(_ body: Body) -> Data {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(16 + body.ops.count * 12)
+        func integer(_ value: Int) {
+            var n = UInt64(bitPattern: Int64(value)).littleEndian
+            withUnsafeBytes(of: &n) { bytes.append(contentsOf: $0) }
+        }
+        func word(_ value: UInt16) {
+            bytes.append(UInt8(truncatingIfNeeded: value))
+            bytes.append(UInt8(truncatingIfNeeded: value >> 8))
+        }
+        func optionalString(_ value: String?) {
+            guard let value else { integer(-1); return }
+            integer(value.utf8.count)
+            bytes.append(contentsOf: value.utf8)
+        }
+        integer(body.registers)
+        integer(body.incoming)
+        integer(body.ops.count)
+        for op in body.ops {
+            integer(op.words.count)
+            for w in op.words { word(w) }
+            optionalString(op.reference)
+            integer(op.branch ?? -1)
+            integer(op.payload.count)
+            for item in op.payload { integer(item) }
+        }
+        integer(body.exceptionRegions.count)
+        for region in body.exceptionRegions {
+            integer(region.start)
+            integer(region.end)
+            integer(region.handlers.count)
+            for handler in region.handlers {
+                optionalString(handler.type)
+                integer(handler.target)
+            }
+        }
+        return Data(bytes)
+    }
+
     struct Inventory {
-        private(set) var bodies: [String: Body] = [:]
+        private(set) var bodies: [String: Data] = [:]
         private(set) var budgetLimited = false
         private var ops = 0
         private var bytes = 0
         private var payloadItems = 0
+        private(set) var encodedBytes = 0
+        private var retainedBytes = 0
 
         mutating func add(_ id: String, _ body: Body) throws {
             guard bodies[id] == nil else { throw PatchError("MAX: повторное объявление короткого метода.") }
@@ -53,7 +101,15 @@ enum MAXShortBody {
                 budgetLimited = true
                 return
             }
-            bodies[id] = body
+            let encoded = MAXShortBody.encode(body)
+            let storageCost = encoded.count + id.utf8.count
+            guard storageCost <= MAXShortBody.maxEncodedBytes - retainedBytes else {
+                budgetLimited = true
+                return
+            }
+            bodies[id] = encoded
+            encodedBytes += encoded.count
+            retainedBytes += storageCost
             ops += body.ops.count
             bytes += cost
             payloadItems += extra
@@ -163,6 +219,20 @@ enum MAXShortBody {
             if wide {
                 result.words += [UInt16(truncatingIfNeeded: value >> 32), UInt16(truncatingIfNeeded: value >> 48)]
             }
+        case 0x90...0xaf, 0xb0...0xcf:
+            // Three-register and /2addr forms encode the same ordered
+            // operation. Preserve operand order (not all ops commute).
+            let two = opcode >= 0xb0
+            let canonical = two ? opcode - 0x20 : opcode
+            guard w.count == (two ? 1 : 2) else { return nil }
+            let destination = two ? (first >> 8) & 15 : first >> 8
+            let left = two ? destination : w[1] & 255
+            let right = two ? first >> 12 : w[1] >> 8
+            let wide = (0x9b...0xa5).contains(canonical) || (0xab...0xaf).contains(canonical)
+            let shift = (0xa3...0xa5).contains(canonical)
+            guard valid(destination, wide: wide), valid(left, wide: wide),
+                  valid(right, wide: wide && !shift) else { return nil }
+            result.words = [UInt16(canonical), destination, left, right]
         case 0x21:
             guard w.count == 1, valid((first >> 8) & 15), valid(first >> 12) else { return nil }
         case 0x24, 0x25, 0x6e...0x72, 0x74...0x78:
@@ -211,6 +281,7 @@ enum MAXShortBody {
         return .init(originalCodeMethods: originalCodeMethods, originalCaptured: original.bodies.count,
             compared: equal + different, equal: equal, different: different, unavailable: unavailable,
             candidateOnly: candidateOnly, budgetLimited: original.budgetLimited || rebuilt.budgetLimited,
-            examples: examples)
+            examples: examples, originalEncodedBytes: original.encodedBytes,
+            candidateEncodedBytes: rebuilt.encodedBytes)
     }
 }
