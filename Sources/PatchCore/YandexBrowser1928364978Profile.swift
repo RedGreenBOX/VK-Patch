@@ -242,7 +242,7 @@ enum YandexBrowser1928364978Profile {
                 "Lcom/appsflyer/internal/AFg1wSDK;->d(Lcom/appsflyer/internal/AFh1eSDK;)V"]))
     ]
 
-    static let rules = metricaRules + contextRules + webViewRules + configRules + defaultsRules + pushRules + additionalPushRules + wakeupRules + quarkSpotterRules + silentPushRules + appsFlyerRules + YandexSDKPrivacyProfile.rules + YandexTabletBannerProfile.rules + YandexAliceAdsProfile.rules + YandexFeedBulkAdsProfile.rules + YandexTouchPrivacyProfile.rules
+    static let rules = metricaRules + contextRules + webViewRules + configRules + defaultsRules + pushRules + additionalPushRules + wakeupRules + quarkSpotterRules + silentPushRules + appsFlyerRules + YandexSDKPrivacyProfile.rules + YandexTabletBannerProfile.rules + YandexAliceAdsProfile.rules + YandexFeedBulkAdsProfile.rules + YandexTouchPrivacyProfile.rules + YandexExplicitIdentifiersProfile.rules
 
     static func optOutBody(registers: String, code: [String], locals: Int, target: String) -> [String]? {
         let reg = registers.trimmingCharacters(in: .whitespacesAndNewlines)
