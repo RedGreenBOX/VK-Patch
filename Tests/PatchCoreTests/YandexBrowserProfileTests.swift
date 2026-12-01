@@ -64,12 +64,35 @@ final class YandexBrowserProfileTests: XCTestCase {
         .class public Ljb1;
         .super Ljava/lang/Object;
         .method public a(Ljava/lang/String;Ljava/lang/String;)V
-            .locals 1
-            invoke-static {p2}, Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
-            move-result-object v0
-            invoke-virtual {v0, p1}, Landroid/net/Uri;->getQueryParameter(Ljava/lang/String;)Ljava/lang/String;
-            move-result-object p2
-            invoke-static {v0, p2}, Lf9f0;->s(Landroid/content/Context;Ljava/lang/String;)V
+            .locals 2
+            iget-object v2, v2, Ljb1;->a:Landroid/app/Application;
+            const-string v3, "received silent push with data="
+            const-string v0, "AliceRemindersRefresher"
+            invoke-static {v3, v4, v0}, Lb56;->z(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+            if-nez v4, :L000c
+            goto :L0025
+            :L000c
+            invoke-static {v4}, Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
+            move-result-object v3
+            invoke-virtual {v3}, Landroid/net/Uri;->getScheme()Ljava/lang/String;
+            move-result-object v4
+            const-string v1, "dialog"
+            invoke-static {v4, v1}, Lkotlin/jvm/internal/Intrinsics;->e(Ljava/lang/Object;Ljava/lang/Object;)Z
+            move-result v4
+            if-nez v4, :L001d
+            goto :L0025
+            :L001d
+            const-string v4, "directives"
+            invoke-virtual {v3, v4}, Landroid/net/Uri;->getQueryParameter(Ljava/lang/String;)Ljava/lang/String;
+            move-result-object v3
+            if-nez v3, :L0026
+            :L0025
+            return-void
+            :L0026
+            const-string v4, "Starting scheduling alice reminders synchronization"
+            invoke-static {v0, v4}, Lcom/yandex/android/common/logger/Log;->a(Ljava/lang/String;Ljava/lang/String;)V
+            sget-object v4, Lf9f0;->f:Lf9f0;
+            invoke-virtual {v4, v2, v3}, Lf9f0;->s(Landroid/content/Context;Ljava/lang/String;)V
             return-void
         .end method
         """
@@ -219,15 +242,86 @@ final class YandexBrowserProfileTests: XCTestCase {
     }
 
     func testWebViewRuleRequiresBothAnalyticsBridges() {
-        let owner = YandexBrowser1928364978Profile.owner
-        let js = "Lio/appmetrica/analytics/internal/js/AppMetricaJsInterface;"
-        let initializer = "Lio/appmetrica/analytics/internal/js/AppMetricaInitializerJsInterface;"
-        let input = ".class public " + owner + "\n.super Ljava/lang/Object;\n.method public a(Landroid/webkit/WebView;)V\n    .locals 3\n    invoke-virtual {v0}, Landroid/webkit/WebSettings;->getJavaScriptEnabled()Z\n    move-result v0\n    new-instance v1, " + js + "\n    invoke-direct {v1, p0}, " + js + "-><init>(" + owner + ")V\n    const-string v2, \"AppMetrica\"\n    invoke-virtual {p1, v1, v2}, Landroid/webkit/WebView;->addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V\n    new-instance v1, " + initializer + "\n    invoke-direct {v1, p0}, " + initializer + "-><init>(" + owner + ")V\n    const-string v2, \"AppMetricaInitializer\"\n    invoke-virtual {p1, v1, v2}, Landroid/webkit/WebView;->addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V\n    return-void\n.end method\n"
+        let input = """
+        .class public Lio/appmetrica/analytics/impl/W0;
+        .super Ljava/lang/Object;
+        .method public a(Landroid/webkit/WebView;)V
+            .locals 3
+            iget-object v0, v3, Lio/appmetrica/analytics/impl/W0;->f:Lio/appmetrica/analytics/impl/B2;
+            iget-object v1, v0, Lio/appmetrica/analytics/impl/B2;->a:Lio/appmetrica/analytics/impl/i;
+            const/4 v2, 0x0
+            invoke-virtual {v1, v2}, Lio/appmetrica/analytics/impl/nq;->validate(Ljava/lang/Object;)Lio/appmetrica/analytics/coreutils/internal/validation/ValidationResult;
+            iget-object v0, v0, Lio/appmetrica/analytics/impl/B2;->l:Lio/appmetrica/analytics/impl/nq;
+            invoke-virtual {v0, v4}, Lio/appmetrica/analytics/impl/nq;->validate(Ljava/lang/Object;)Lio/appmetrica/analytics/coreutils/internal/validation/ValidationResult;
+            iget-object v0, v3, Lio/appmetrica/analytics/impl/W0;->h:Lio/appmetrica/analytics/impl/Mp;
+            iget-object v0, v0, Lio/appmetrica/analytics/impl/Mp;->b:Lio/appmetrica/analytics/impl/vr;
+            invoke-virtual {v0}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+            :L0014
+            invoke-virtual {v4}, Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;
+            move-result-object v1
+            invoke-virtual {v1}, Landroid/webkit/WebSettings;->getJavaScriptEnabled()Z
+            move-result v1
+            if-eqz v1, :L004d
+            new-instance v1, Lio/appmetrica/analytics/internal/js/AppMetricaJsInterface;
+            invoke-direct {v1, v3}, Lio/appmetrica/analytics/internal/js/AppMetricaJsInterface;-><init>(Lio/appmetrica/analytics/impl/W0;)V
+            const-string v2, "AppMetrica"
+            invoke-virtual {v4, v1, v2}, Landroid/webkit/WebView;->addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V
+            new-instance v1, Lio/appmetrica/analytics/internal/js/AppMetricaInitializerJsInterface;
+            invoke-direct {v1, v3}, Lio/appmetrica/analytics/internal/js/AppMetricaInitializerJsInterface;-><init>(Lio/appmetrica/analytics/impl/W0;)V
+            const-string v2, "AppMetricaInitializer"
+            invoke-virtual {v4, v1, v2}, Landroid/webkit/WebView;->addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V
+            new-instance v4, Lio/appmetrica/analytics/impl/sr;
+            invoke-direct {v4}, Lio/appmetrica/analytics/impl/sr;-><init>()V
+            monitor-enter v0
+            :L0038
+            iget-object v1, v0, Lio/appmetrica/analytics/impl/vr;->b:Lio/appmetrica/analytics/logger/appmetrica/internal/PublicLogger;
+            if-nez v1, :L0044
+            iget-object v1, v0, Lio/appmetrica/analytics/impl/vr;->a:Ljava/util/ArrayList;
+            invoke-virtual {v1, v4}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+            goto :L0047
+            :L0042
+            move-exception v4
+            goto :L004b
+            :L0044
+            invoke-virtual {v4, v1}, Lio/appmetrica/analytics/impl/sr;->consume(Ljava/lang/Object;)V
+            :L0047
+            monitor-exit v0
+            goto :L005e
+            :L0049
+            move-exception v4
+            goto :L0056
+            :L004b
+            monitor-exit v0
+            throw v4
+            :L004d
+            new-instance v4, Lio/appmetrica/analytics/impl/tr;
+            invoke-direct {v4}, Lio/appmetrica/analytics/impl/tr;-><init>()V
+            invoke-virtual {v0, v4}, Lio/appmetrica/analytics/impl/vr;->a(Lio/appmetrica/analytics/coreapi/internal/backport/Consumer;)V
+            :L0055
+            goto :L005e
+            :L0056
+            new-instance v1, Lio/appmetrica/analytics/impl/ur;
+            invoke-direct {v1, v4}, Lio/appmetrica/analytics/impl/ur;-><init>(Ljava/lang/Throwable;)V
+            invoke-virtual {v0, v1}, Lio/appmetrica/analytics/impl/vr;->a(Lio/appmetrica/analytics/coreapi/internal/backport/Consumer;)V
+            :L005e
+            new-instance v4, Lkda0;
+            const/4 v0, 0x1
+            invoke-direct {v4, v3, v0}, Lkda0;-><init>(Lio/appmetrica/analytics/impl/W0;B)V
+            iget-object v3, v3, Lio/appmetrica/analytics/impl/D2;->e:Lio/appmetrica/analytics/coreapi/internal/executors/IHandlerExecutor;
+            invoke-static {v4, v3}, Lio/appmetrica/analytics/impl/M0;->a(Ljava/lang/Runnable;Lio/appmetrica/analytics/coreapi/internal/executors/IHandlerExecutor;)V
+            return-void
+            .catchall {:L0014 .. :L0038} :L0049
+            .catchall {:L0038 .. :L0047} :L0042
+            .catchall {:L0047 .. :L0055} :L0049
+        .end method
+        """
         let (output, hits) = Engine.transformSmali(input, selected: [.yandexMetricaWebView], file: "fixture", structuralOnly: true)
         XCTAssertEqual(hits.count, 1)
         XCTAssertFalse(output.contains("addJavascriptInterface"))
-        let changed = input.replacingOccurrences(of: initializer, with: "Lother/Initializer;")
+        let changed = input.replacingOccurrences(of: "Lio/appmetrica/analytics/internal/js/AppMetricaInitializerJsInterface;", with: "Lother/Initializer;")
         XCTAssertEqual(Engine.transformSmali(changed, selected: [.yandexMetricaWebView], file: "fixture", structuralOnly: true).0, changed)
+        let wrongCatch = input.replacingOccurrences(of: ".catchall {:L0038 .. :L0047} :L0042", with: ".catchall {:L0038 .. :L0047} :L0049")
+        XCTAssertEqual(Engine.transformSmali(wrongCatch, selected: [.yandexMetricaWebView], file: "fixture", structuralOnly: true).0, wrongCatch)
         XCTAssertEqual(Engine.transformSmali(input, selected: [.yandexMetricaContext], file: "fixture", structuralOnly: true).0, input)
     }
 

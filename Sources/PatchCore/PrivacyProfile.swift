@@ -268,6 +268,9 @@ enum PrivacyProfile {
             guard signature.hasSuffix(")V"), !signature.hasPrefix("<"), isStatic == (cls == metrica), !instructions.isEmpty else { return nil }
             replacement = ["    .locals 0"] + parsed.metadata + ["    return-void"]
         case let .guardedNoReport(expectedStatic, markers):
+            if let method = YandexCollectionStructure.remainingMethod(owner: cls, signature: signature, patch: rule.patch) {
+                guard YandexCollectionStructure.matches(parsed.code, method: method, registers: parsed.registers) else { return nil }
+            }
             if rule.patch == .yandexPushAnalytics && cls == "Lio/appmetrica/analytics/push/AppMetricaPushTracker;" {
                 guard YandexCollectionStructure.matchesPushTracker(signature: signature, registers: parsed.registers,
                                                                    code: parsed.code) else { return nil }

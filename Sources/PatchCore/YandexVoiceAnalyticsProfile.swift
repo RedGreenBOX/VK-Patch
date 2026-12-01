@@ -11,6 +11,7 @@ enum YandexVoiceAnalyticsProfile {
     static func transform(signature: String, registers: String, code: [String]) -> [String]? {
         guard ["a()V", "b()V"].contains(signature),
               [".locals 2", ".registers 2"].contains(registers.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        guard YandexCollectionStructure.matches(code, method: signature == "a()V" ? .voiceReady : .voiceNotReady, registers: registers) else { return nil }
         let lines = code.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard !lines.contains(where: {
             $0.hasPrefix(":") || $0.hasPrefix(".catch") || $0.hasPrefix("monitor-") ||

@@ -9,6 +9,7 @@ enum YandexCollectionStructure {
         case tabletBind, tabletSchedule, tabletStats, tabletImpression, adsConsent, adsLocation
         case afAnonymize, afAndroidID, afAdvertisingID, afNetwork, quarkEnable, quarkStart, crashComplete, crashCallback, pushNonFatal
         case pushAdditionalAction, pushDismiss, pushExpired, pushIgnored, pushOpen, pushProcess, pushReceive, pushRemoved, pushShown
+        case vkPushSend, metricaWebView, pushReportEvent, afLogEvent, afLogSession, aliceSilent, voiceReady, voiceNotReady, spotterEnable, spotterStart
         var spec: (locals: Int, parameters: Int, count: Int, digest: UInt64) {
             switch self {
             case .gaid: return (23, 1, 190, 0x0415fdde7d4f9381)
@@ -43,6 +44,16 @@ enum YandexCollectionStructure {
             case .pushReceive: return (2, 3, 15, 0x39d604354575f704)
             case .pushRemoved: return (6, 5, 24, 0x5fcf09e84b4f3829)
             case .pushShown: return (2, 3, 15, 0x880caa3e78602a94)
+            case .vkPushSend: return (2, 2, 7, 0xeed86abdcd8a8b43)
+            case .metricaWebView: return (3, 2, 52, 0xa6eaf45f82e08e0c)
+            case .pushReportEvent: return (8, 2, 159, 0xb990a68178e5560b)
+            case .afLogEvent: return (1, 4, 3, 0x9bab3d5bf200f883)
+            case .afLogSession: return (3, 2, 33, 0xf70380bee8217e9d)
+            case .aliceSilent: return (2, 3, 25, 0xada4a19cd30cdc25)
+            case .voiceReady: return (2, 0, 9, 0x999682ca0cba6fea)
+            case .voiceNotReady: return (2, 0, 9, 0xb71c6360e017121b)
+            case .spotterEnable: return (0, 1, 2, 0x43573c81ec9a604a)
+            case .spotterStart: return (0, 1, 2, 0x9d1c873899f7745d)
             }
         }
         var exceptionRegions: [String] {
@@ -52,6 +63,7 @@ enum YandexCollectionStructure {
             case .adsLocation: return ["4:9:10", "19:20:22"]
             case .pushAdditionalAction, .pushIgnored, .pushRemoved: return ["0:1:11", "6:7:8"]
             case .pushDismiss, .pushExpired, .pushOpen, .pushProcess, .pushReceive, .pushShown: return ["0:3:4"]
+            case .metricaWebView: return ["9:25:35", "25:33:30", "33:42:35"]
             default: return []
             }
         }
@@ -70,6 +82,27 @@ enum YandexCollectionStructure {
         case "reportShown(Ljava/lang/String;Ljava/lang/String;)V": method = .pushShown
         default: return false
         }
+        let spec = method.spec
+        guard [".locals \(spec.locals)", ".registers \(spec.locals + spec.parameters)"].contains(registers.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+        return matches(code, method: method)
+    }
+
+    /// Only catalog-listed remaining methods are eligible for this additional guard.
+    static func remainingMethod(owner: String, signature: String, patch: Patch) -> Method? {
+        switch (owner, signature, patch) {
+        case ("Lcom/vk/push/core/analytics/BaseAnalyticsSender;", "send(Lcom/vk/push/common/analytics/BaseAnalyticsEvent;)V", .yandexPushAnalytics): return .vkPushSend
+        case ("Lio/appmetrica/analytics/impl/W0;", "a(Landroid/webkit/WebView;)V", .yandexMetricaWebView): return .metricaWebView
+        case ("Lio/appmetrica/analytics/push/AppMetricaPush;", "reportPushEvent(Landroid/content/Context;Lio/appmetrica/analytics/push/event/PushEvent;)V", .yandexPushAnalytics): return .pushReportEvent
+        case ("Lcom/appsflyer/internal/AFa1tSDK;", "logEvent(Landroid/content/Context;Ljava/lang/String;Ljava/util/Map;)V", .yandexAppsFlyerEvents): return .afLogEvent
+        case ("Lcom/appsflyer/internal/AFa1tSDK;", "logSession(Landroid/content/Context;)V", .yandexAppsFlyerEvents): return .afLogSession
+        case ("Ljb1;", "a(Ljava/lang/String;Ljava/lang/String;)V", .yandexAliceSilentPush): return .aliceSilent
+        case ("Lcom/yandex/io/JniSpotterCapability;", "enable()V", .yandexAliceWakeup): return .spotterEnable
+        case ("Lcom/yandex/io/JniSpotterCapability;", "start()V", .yandexAliceWakeup): return .spotterStart
+        default: return nil
+        }
+    }
+
+    static func matches(_ code: [String], method: Method, registers: String) -> Bool {
         let spec = method.spec
         guard [".locals \(spec.locals)", ".registers \(spec.locals + spec.parameters)"].contains(registers.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
         return matches(code, method: method)
