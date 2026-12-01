@@ -8,6 +8,7 @@ enum YandexCollectionStructure {
         case gaid, network, battery, build, touch, feed, pinned, dialog
         case tabletBind, tabletSchedule, tabletStats, tabletImpression, adsConsent, adsLocation
         case afAnonymize, afAndroidID, afAdvertisingID, afNetwork, quarkEnable, quarkStart, crashComplete, crashCallback, pushNonFatal
+        case pushAdditionalAction, pushDismiss, pushExpired, pushIgnored, pushOpen, pushProcess, pushReceive, pushRemoved, pushShown
         var spec: (locals: Int, parameters: Int, count: Int, digest: UInt64) {
             switch self {
             case .gaid: return (23, 1, 190, 0x0415fdde7d4f9381)
@@ -33,6 +34,15 @@ enum YandexCollectionStructure {
             case .crashComplete: return (2, 1, 10, 0x2180bde393858818)
             case .crashCallback: return (1, 2, 6, 0x84a93f19aeb7772e)
             case .pushNonFatal: return (6, 3, 11, 0x984bce5f61194630)
+            case .pushAdditionalAction: return (6, 4, 24, 0xa85689ee4a39331d)
+            case .pushDismiss: return (2, 3, 15, 0x44af53313891602a)
+            case .pushExpired: return (1, 4, 15, 0x9eb2f12b6f5a0988)
+            case .pushIgnored: return (6, 5, 24, 0xcf1b9a550e8ebcdc)
+            case .pushOpen: return (2, 3, 15, 0xbdb97b625350a67d)
+            case .pushProcess: return (2, 3, 15, 0x75f1c60ac8bf721d)
+            case .pushReceive: return (2, 3, 15, 0x39d604354575f704)
+            case .pushRemoved: return (6, 5, 24, 0x5fcf09e84b4f3829)
+            case .pushShown: return (2, 3, 15, 0x880caa3e78602a94)
             }
         }
         var exceptionRegions: [String] {
@@ -40,10 +50,31 @@ enum YandexCollectionStructure {
             case .quarkEnable, .quarkStart: return ["3:6:8"]
             case .adsConsent: return ["4:7:9"]
             case .adsLocation: return ["4:9:10", "19:20:22"]
+            case .pushAdditionalAction, .pushIgnored, .pushRemoved: return ["0:1:11", "6:7:8"]
+            case .pushDismiss, .pushExpired, .pushOpen, .pushProcess, .pushReceive, .pushShown: return ["0:3:4"]
             default: return []
             }
         }
     }
+    static func matchesPushTracker(signature: String, registers: String, code: [String]) -> Bool {
+        let method: Method
+        switch signature {
+        case "reportAdditionalAction(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V": method = .pushAdditionalAction
+        case "reportDismiss(Ljava/lang/String;Ljava/lang/String;)V": method = .pushDismiss
+        case "reportExpired(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V": method = .pushExpired
+        case "reportIgnored(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V": method = .pushIgnored
+        case "reportOpen(Ljava/lang/String;Ljava/lang/String;)V": method = .pushOpen
+        case "reportProcess(Ljava/lang/String;Ljava/lang/String;)V": method = .pushProcess
+        case "reportReceive(Ljava/lang/String;Ljava/lang/String;)V": method = .pushReceive
+        case "reportRemoved(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V": method = .pushRemoved
+        case "reportShown(Ljava/lang/String;Ljava/lang/String;)V": method = .pushShown
+        default: return false
+        }
+        let spec = method.spec
+        guard [".locals \(spec.locals)", ".registers \(spec.locals + spec.parameters)"].contains(registers.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+        return matches(code, method: method)
+    }
+
     private static let registers = try! NSRegularExpression(pattern: #"(?<=[ {,])([pv])([0-9]+)(?=[ ,}]|$)"#)
 
     static func matches(_ code: [String], method: Method) -> Bool {
