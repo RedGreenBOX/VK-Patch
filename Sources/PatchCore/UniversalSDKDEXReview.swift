@@ -24,6 +24,7 @@ public struct UniversalSDKDEXAudit: Codable, Sendable {
     public var complete = false
     public var error: String? = nil
     public var groups: [Group] = []
+    public var dispatch: UniversalSDKDispatchAudit? = nil
     public var lines: [String] {
         var result = ["Сверка исходного DEX: \(scannedDEX)/\(expectedDEX) файлов, \(scannedClasses)/\(expectedClasses) классов, \(bytesScanned) байт.",
                       "Расхождения со Smali: отсутствующих \(missingClasses), дополнительных \(unexpectedClasses)."]
@@ -34,6 +35,7 @@ public struct UniversalSDKDEXAudit: Codable, Sendable {
             result += g.examples.prefix(4).map { "    "+$0 }
         }
         result.append("Типы и имена членов учитываются отдельно для каждого DEX, без подсчёта перегрузок. Ссылки между DEX — записи в файлах без определения соответствующего класса. Это не доказательство вызова или отсутствия зависимости. Удаление не разрешается.")
+        result += dispatch?.lines ?? []
         return result
     }
 }
@@ -129,6 +131,7 @@ enum UniversalSDKDEXReview {
         let targets = Set(batches.prefix(UniversalSDKCleanup.maxExamples).flatMap { $0 })
         var inventory:[String:FileInventory] = [:], allClasses = Set<String>()
         var ids = 0, descriptorBytes = 0
+        var dispatch = UniversalSDKDispatchReview.Index()
         do {
             for name in names {
                 guard let entry = archive.entries[name],entry.size <= UInt64(GISMusicDEX.maxDexBytes),
@@ -148,21 +151,30 @@ enum UniversalSDKDEXReview {
                 },visitType:{
                     let cls = String($0.drop(while:{ $0 == "[" }))
                     if targets.contains(cls) { file.types.insert(cls) }
+                },visitMethod:{ key,value in
+                    dispatch.method(key,flags:value.flags)
+                },visitShape:{ key,value in
+                    dispatch.shape(key,value)
                 },visitMemberID:{ key,method in
                     guard let cls = owner(key),targets.contains(cls) else { return }
                     try account(key)
                     if method { file.methods.insert(key) } else { file.fields.insert(key) }
-                },memberIDOwnerFilter:targets.contains)
+                },visitAllShapes:true,memberOwnerFilter:{ _ in true },memberIDOwnerFilter:targets.contains,
+                   visitSDKCode:{ _,words,count,resolve in
+                    try dispatch.body(words,methodCount:count,resolve:resolve)
+                },resolveAllCodeTargets:true)
                 guard !duplicate else { throw invalid }
                 inventory[name] = file
                 audit.scannedDEX += 1; progress(audit.scannedDEX,names.count)
             }
             var result = summarize(inventory,expected:expected,batches:batches)
             result.bytesScanned = audit.bytesScanned
+            result.dispatch = dispatch.finish(expected:expected.count,inventoryComplete:result.complete)
             return result
         } catch {
             audit.scannedClasses = allClasses.count
             audit.error = "Не удалось полностью разобрать исходные таблицы DEX."
+            audit.dispatch = dispatch.finish(expected:expected.count,inventoryComplete:false)
             return audit
         }
     }

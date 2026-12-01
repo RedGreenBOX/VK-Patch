@@ -1,3 +1,8 @@
+# 0.115.0
+
+- Add bounded DEX class-hierarchy dispatch review with exact method descriptors, interface receivers, possible inherited/overridden SDK declarations and abstract/nonabstract distinction. Resolve symbolic invoke targets outside the optional SDK catalog in this diagnostic path only.
+- Report coverage and unresolved runtime limitations; no deletion authorization. Add regression fixtures; CI deferred.
+
 # 0.114.0
 
 - Reconcile planned optional SDK call deltas against bounded exact original/signed DEX inventories; normalize range encoding, retain mismatch examples, report incomplete coverage explicitly.

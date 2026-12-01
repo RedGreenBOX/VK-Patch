@@ -140,7 +140,8 @@ enum GISMusicDEX {
                         visitAllShapes: Bool = false,
                         memberOwnerFilter: ((String) -> Bool)? = nil,
                         memberIDOwnerFilter: ((String) -> Bool)? = nil,
-                        visitSDKCode: ((String, [UInt16]?, Int, (Int) throws -> String?) throws -> Void)? = nil) throws -> GISMusicInventory.Dex {
+                        visitSDKCode: ((String, [UInt16]?, Int, (Int) throws -> String?) throws -> Void)? = nil,
+                        resolveAllCodeTargets: Bool = false) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
             func u32(_ i: Int) -> Int { Int(UInt32(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt32.self))) }
@@ -296,17 +297,20 @@ enum GISMusicDEX {
             let optionalOwners: Set<String> = visitSDKCode == nil ? [] : Set((Array(UniversalModificationRules.additional.keys)+Array(UniversalAds.bannerCalls.keys)).compactMap(UniversalSDKDEXReview.owner))
             var sdkCallTargets: [Int:String] = [:]
             var otherCallTargets = Set<Int>()
+            var codeTargetBytes = 0
             func optionalSDKTarget(_ index:Int) throws -> String? {
                 guard index >= 0,index < methodCount else { throw invalid }
                 if let known = sdkCallTargets[index] { return known }
                 if otherCallTargets.contains(index) { return nil }
                 let m = methodOffset+8*index
                 let cls = types[u16(m)]
-                guard optionalOwners.contains(cls) else {
+                guard resolveAllCodeTargets || optionalOwners.contains(cls) else {
                     otherCallTargets.insert(index); return nil
                 }
                 let target = try methodReference(index)
-                guard UniversalModificationRules.rule(target) != nil else { otherCallTargets.insert(index); return nil }
+                guard resolveAllCodeTargets || UniversalModificationRules.rule(target) != nil else { otherCallTargets.insert(index); return nil }
+                guard target.utf8.count <= 4096,target.utf8.count <= 32*1024*1024-codeTargetBytes else { throw invalid }
+                codeTargetBytes += target.utf8.count
                 sdkCallTargets[index] = target
                 return target
             }
