@@ -72,6 +72,54 @@ enum YandexExplicitIdentifiersProfile {
         return op
     }
 
+    // Register vectors decoded directly from classes3.dex. Validate both the
+    // reference sequence and actual data flow, not only the opcodes.
+    private static let operands: [String: String] = [
+        "setAndroidIdData": "0,3|0|0|1|4|2|0,1,2|3,3|3|3|4,3|",
+        "setImeiData": "0,3|0|0|1|4|2|0,1,2|3,3|3|3|4,3|",
+        "setOaidData": "2,2|2|2|0|3|1|2,0,1|3|",
+        "setCustomerUserId": "0,4|0|0|1|5|2|0,1,2|0|1|2|5|3|2,3|2|0,1,2|4,4|4|4|5,4|",
+        "setUserEmail": "4|3|4|0|3,4,0||0,3|0|0|1|1,1|2|0,2,1|0|1|0,1,2|3,3|3|3|4|0|0|0|0,3|4|4|4|4|4|4,3|"
+    ]
+    private static let registerToken = try! NSRegularExpression(pattern: #"(?:^|[ {,])([pv])([0-9]+)(?=[ ,}]|$)"#)
+
+    static func registerVector(_ instruction: String, locals: Int) -> String? {
+        // Only operands, never the quoted value, descriptor or branch label.
+        let boundaries = [", L", ", [", ", \"", ", :"].compactMap { instruction.range(of: $0)?.lowerBound }
+        let prefix = String(instruction[..<(boundaries.min() ?? instruction.endIndex)])
+        let ns = prefix as NSString
+        let matches = registerToken.matches(in: prefix, range: NSRange(location: 0, length: ns.length))
+        var result: [String] = []
+        for match in matches {
+            guard let index = Int(ns.substring(with: match.range(at: 2))) else { return nil }
+            let parameter = ns.substring(with: match.range(at: 1)) == "p"
+            guard parameter ? index < 2 : index < locals + 2 else { return nil }
+            result.append(String(parameter ? locals + index : index))
+        }
+        return result.joined(separator: ",")
+    }
+
+    private static func matchesOperands(_ name: String, locals: Int, lines: [String]) -> Bool {
+        guard let expected = operands[name] else { return false }
+        let indices = lines.indices.filter {
+            !lines[$0].isEmpty && !lines[$0].hasPrefix("#") &&
+                !lines[$0].hasPrefix(".") && !lines[$0].hasPrefix(":")
+        }
+        let instructions = indices.map { lines[$0] }
+        let vectors = instructions.compactMap { registerVector($0, locals: locals) }
+        guard vectors.count == instructions.count, vectors.joined(separator: "|") == expected else { return false }
+        let labels = lines.indices.filter { lines[$0].hasPrefix(":") }
+        if name == "setUserEmail" {
+            guard instructions.count == 31, labels.count == 1, let label = labels.first,
+                  label > indices[5], label < indices[6],
+                  instructions[0].hasSuffix(", " + lines[label]),
+                  instructions[9] == "const/4 v1, 0x0" else { return false }
+        } else {
+            guard labels.isEmpty else { return false }
+        }
+        return true
+    }
+
     static func transform(signature: String, registers: String, code: [String]) -> [String]? {
         guard let spec = specs.first(where: { signature == $0.name + "(Ljava/lang/String;)V" }),
               [".locals \(spec.locals)", ".registers \(spec.locals + 2)"].contains(registers.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
@@ -81,7 +129,8 @@ enum YandexExplicitIdentifiersProfile {
             $0.hasPrefix(".sparse-switch") || $0.hasPrefix(".array-data")
         }) else { return nil }
         let instructions = lines.filter { !$0.isEmpty && !$0.hasPrefix("#") && !$0.hasPrefix(".") && !$0.hasPrefix(":") }
-        guard instructions.map(fingerprint) == spec.fingerprint else { return nil }
+        guard instructions.map(fingerprint) == spec.fingerprint,
+              matchesOperands(spec.name, locals: spec.locals, lines: lines) else { return nil }
         if spec.fields == [staticField] {
             return ["    const/4 v0, 0x0", "    sput-object v0, " + staticField, "    return-void"]
         }

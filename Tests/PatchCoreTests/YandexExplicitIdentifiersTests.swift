@@ -44,15 +44,41 @@ final class YandexExplicitIdentifiersTests: XCTestCase {
         XCTAssertEqual(Engine.transformSmali(source, selected: [.yandexTouchPrivacy], file: "fixture", structuralOnly: true).0, source)
     }
 
+    func testPhysicalRegistersAndIncorrectDataFlow() {
+        let p = YandexExplicitIdentifiersProfile.self
+        let sig = "setAndroidIdData(Ljava/lang/String;)V"
+        let physical = fixture.replacingOccurrences(of: #"\bp0\b"#, with: "v3", options: .regularExpression)
+            .replacingOccurrences(of: #"\bp1\b"#, with: "v4", options: .regularExpression)
+            .components(separatedBy: "\n")
+        XCTAssertNotNil(p.transform(signature: sig, registers: ".registers 5", code: physical))
+        var wrong = physical
+        wrong[10] = wrong[10].replacingOccurrences(of: "v4, v3", with: "v0, v3")
+        XCTAssertNil(p.transform(signature: sig, registers: ".registers 5", code: wrong))
+        wrong = physical
+        wrong[0] = wrong[0].replacingOccurrences(of: "v0, v3", with: "v0, v5")
+        XCTAssertNil(p.transform(signature: sig, registers: ".registers 5", code: wrong))
+        XCTAssertEqual(p.registerVector("const-string p1, \"v0, p0\"", locals: 3), "4")
+        XCTAssertEqual(p.registerVector("iget-object v0, p0, Ltest/v2;->v1:Ljava/lang/String;", locals: 3), "0,3")
+    }
+
     func testIMEIAndOAIDHaveSeparateFields() throws {
         let p = YandexExplicitIdentifiersProfile.self
         let imei = fixture.replacingOccurrences(of: "\"setAndroidIdData\"", with: "\"setImeiData\"").replacingOccurrences(of: "afDebugLog:", with: "afErrorLog:")
         let out = try XCTUnwrap(p.transform(signature: "setImeiData(Ljava/lang/String;)V", registers: ".locals 3", code: imei.components(separatedBy: "\n")))
         XCTAssertTrue(out.contains("    iput-object v1, v0, Lcom/appsflyer/internal/AFc1gSDK;->afErrorLog:Ljava/lang/String;"))
-        let prefix = fixture.components(separatedBy: "\n").prefix(7).map { $0.replacingOccurrences(of: "\"setAndroidIdData\"", with: "\"setOaidData\"") }
-        let oaid = prefix + ["sput-object p1, " + p.staticField, "return-void"]
+        let oaid = [
+            "iget-object p0, p0, Lcom/appsflyer/internal/AFa1tSDK;->d:Lcom/appsflyer/internal/AFd1ySDK;",
+            "invoke-interface {p0}, Lcom/appsflyer/internal/AFd1xSDK;->AFLoggerLogLevel()Lcom/appsflyer/internal/AFd1sSDK;",
+            "move-result-object p0", "const-string v0, \"setOaidData\"",
+            "filled-new-array {p1}, [Ljava/lang/String;", "move-result-object v1",
+            "invoke-interface {p0, v0, v1}, Lcom/appsflyer/internal/AFd1sSDK;->AFKeystoreWrapper(Ljava/lang/String;[Ljava/lang/String;)V",
+            "sput-object p1, " + p.staticField, "return-void"
+        ]
         XCTAssertEqual(p.transform(signature: "setOaidData(Ljava/lang/String;)V", registers: ".locals 2", code: oaid),
                        ["    const/4 v0, 0x0", "    sput-object v0, " + p.staticField, "    return-void"])
+        var wrong = oaid
+        wrong[7] = "sput-object v0, " + p.staticField
+        XCTAssertNil(p.transform(signature: "setOaidData(Ljava/lang/String;)V", registers: ".locals 2", code: wrong))
         XCTAssertEqual(p.rules.count, 5)
     }
 }
