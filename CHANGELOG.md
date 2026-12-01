@@ -1,3 +1,8 @@
+# 0.107.0
+
+- Independently compare original DEX definitions against the Smali inventory and report type/member-name IDs, including cross-DEX records for listed SDK review batches.
+- Keep analysis diagnostic, bound inventory size, add regression fixtures. No new deletion rules; CI deferred.
+
 # 0.106.0
 
 - Explain retained SDK definitions with deterministic bounded shortest root paths and independent reachability consistency checks.
