@@ -67,7 +67,7 @@ struct LiveOutputBuffer {
 public enum Pipeline {
     public static func totalStages(analysis: Bool) -> Int { analysis ? 3 : 8 }
     public static func cleanupStaleWorkspaces() -> CleanupResult { Workspace.sweep() }
-    static func command(_ path: String, _ args: [String], log: URL, temporaryDirectory: URL? = nil, onOutput: (String) -> Void = { _ in }) throws -> String {
+    static func command(_ path: String, _ args: [String], log: URL, temporaryDirectory: URL? = nil, captureOutput: Bool = true, onOutput: (String) -> Void = { _ in }) throws -> String {
         let fm = FileManager.default
         guard !path.isEmpty, path.hasPrefix("/"), fm.isExecutableFile(atPath: path) else { throw PatchError("Не найден исполняемый инструмент: \(path.isEmpty ? "пустой путь" : path)") }
         _ = fm.createFile(atPath: log.path, contents: nil)
@@ -99,8 +99,11 @@ public enum Pipeline {
         try handle.synchronize()
         while drain() {}
         if let text = buffer.receive(Data(), final: true), !text.isEmpty { onOutput(text) }
-        let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
-        guard process.terminationStatus == 0, process.terminationReason == .exit else {
+        // Most build steps stream their output and ignore the returned string.
+        // Only reread the log when a caller parses it or diagnostics need it.
+        let succeeded = process.terminationStatus == 0 && process.terminationReason == .exit
+        let text = captureOutput || !succeeded ? ((try? String(contentsOf: log, encoding: .utf8)) ?? "") : ""
+        guard succeeded else {
             let name = URL(fileURLWithPath: path).lastPathComponent
             let reason = process.terminationReason == .uncaughtSignal ? "сигнал" : "код"
             let hint = ToolDiagnostics.hint(text).map { "\n" + $0 } ?? ""
@@ -257,11 +260,11 @@ public enum Pipeline {
         for dir in [framework, temp] {
             try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         }
-        func run(_ path: String, _ args: [String], _ step: Int) throws -> String {
+        func run(_ path: String, _ args: [String], _ step: Int, captureOutput: Bool = false) throws -> String {
             let tool = URL(fileURLWithPath: path).lastPathComponent
             activity("Запуск: \(tool)")
             let start = ProcessInfo.processInfo.systemUptime
-            let result = try command(path, args, log: root.appendingPathComponent("step-\(step).log"), temporaryDirectory: temp) { text in
+            let result = try command(path, args, log: root.appendingPathComponent("step-\(step).log"), temporaryDirectory: temp, captureOutput: captureOutput) { text in
                 progress(Event(step: completed, total: total, message: text, kind: .output))
             }
             activity("Завершён: \(tool) · \(Int(ProcessInfo.processInfo.systemUptime - start)) с")
@@ -488,7 +491,7 @@ public enum Pipeline {
         event(5, "Подпись APK…")
         _ = try run(tools.apksigner, ["sign", "--ks", key.path, "--ks-key-alias", "vkpatch", "--ks-pass", "pass:android", "--key-pass", "pass:android", "--out", signed.path, aligned.path], 6)
         event(6, "Проверка подписи и выравнивания…")
-        let signingOutput = try run(tools.apksigner, ["verify", "--verbose", "--print-certs", signed.path], 7)
+        let signingOutput = try run(tools.apksigner, ["verify", "--verbose", "--print-certs", signed.path], 7, captureOutput: true)
         if profile == .maxMessenger && !allowSplitBase {
             // Verification is still mandatory. A changed output format should
             // not be mistaken for an identified signer.

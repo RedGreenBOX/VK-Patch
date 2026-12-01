@@ -458,12 +458,14 @@ public enum Engine {
         guard !popupRules.isEmpty || plan.includesClass(cls) || scanChannelClips else { return (source, []) }
         let lines = source.components(separatedBy: "\n")
         var out: [String] = [], hits: [Hit] = [], i = 0
+        out.reserveCapacity(lines.count)
         while i < lines.count {
             let header = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
             guard header.hasPrefix(".method "), let end = lines[(i+1)...].firstIndex(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == ".end method" }) else { out.append(lines[i]); i += 1; continue }
             let words = header.split(whereSeparator: { $0.isWhitespace }).map(String.init)
             let sig = words.last ?? ""
-            guard plan.includesMethod(cls: cls, signature: sig) || !popupRules.isEmpty || scanChannelClips else {
+            let includesMethod = plan.includesMethod(cls: cls, signature: sig)
+            guard includesMethod || !popupRules.isEmpty || scanChannelClips else {
                 out += lines[i...end]
                 i = end + 1
                 continue
@@ -482,7 +484,7 @@ public enum Engine {
                 i = end + 1
                 continue
             }
-            guard plan.includesMethod(cls: cls, signature: sig) else {
+            guard includesMethod else {
                 out += lines[i...end]
                 i = end + 1
                 continue
@@ -734,8 +736,13 @@ public enum Engine {
         }
         func classSource(_ owner: String) -> String? {
             let path = String(owner.dropFirst().dropLast()) + ".smali"
-            let sources = directories.compactMap { try? String(contentsOf: $0.appendingPathComponent(path), encoding: .utf8) }
-            return sources.count == 1 ? sources.first : nil
+            var source: String?
+            for directory in directories {
+                guard let candidate = try? String(contentsOf: directory.appendingPathComponent(path), encoding: .utf8) else { continue }
+                guard source == nil else { return nil }
+                source = candidate
+            }
+            return source
         }
         let tabbarAccessor: String?
         if profile == .vk, selected.contains(.vkClips),
@@ -825,6 +832,8 @@ public enum Engine {
         var batch: [URL] = []
         batch.reserveCapacity(512)
         for case let url as URL in enumerator {
+            let ext = url.pathExtension
+            guard ext == "smali" || (!preserveResources && ext == "xml") else { continue }
             batch.append(url)
             if batch.count == 512 { flush(batch); batch.removeAll(keepingCapacity: true) }
         }

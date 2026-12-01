@@ -788,6 +788,21 @@ extension PatchCoreTests {
         XCTAssertEqual(received, "error")
     }
 
+    func testCommandStreamingOnlyPreservesLogAndFailureHint() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: log) }
+        var received = ""
+        let result = try Pipeline.command("/bin/sh", ["-c", "printf 'first\\nlast'"], log: log, captureOutput: false) { received += $0 }
+        XCTAssertEqual(result, "")
+        XCTAssertEqual(received, "first\nlast")
+        XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), received)
+        received = ""
+        XCTAssertThrowsError(try Pipeline.command("/bin/sh", ["-c", "printf 'No space left on device' >&2; exit 7"], log: log, captureOutput: false) { received += $0 }) { error in
+            XCTAssertTrue(error.localizedDescription.contains("Не хватает места"))
+        }
+        XCTAssertEqual(received, "No space left on device")
+    }
+
     func testCommandStreamsAndReturnsFinalOutput() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: log) }
