@@ -20,8 +20,12 @@ final class UniversalDEXStructureTests:XCTestCase {
         rebuilt.methods.removeValue(forKey:owner+"->event(I)V")
         let helper = owner+"->vkpatch$privacy$1(Z)V"
         rebuilt.methods[helper] = .init(flags:10,hasCode:true)
+        rebuilt.verifiedHelpers.insert(helper)
         let delta = UniversalDEXDeclarationDelta(added:[helper],removed:[owner+"->event(I)V"])
         XCTAssertEqual(try UniversalDEXStructure.verify(original:original,rebuilt:rebuilt,removedClasses:[],delta:delta).methods,2)
+        rebuilt.verifiedHelpers.remove(helper)
+        XCTAssertThrowsError(try UniversalDEXStructure.verify(original:original,rebuilt:rebuilt,removedClasses:[],delta:delta))
+        rebuilt.verifiedHelpers.insert(helper)
         rebuilt.methods[owner+"->run()V"] = .init(flags:2,hasCode:true)
         XCTAssertThrowsError(try UniversalDEXStructure.verify(original:original,rebuilt:rebuilt,removedClasses:[],delta:delta))
         rebuilt = original

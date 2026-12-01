@@ -17,13 +17,15 @@ public struct UniversalDEXStructureAudit: Codable, Sendable {
     public var originalInvokes: UniversalSDKInvokeAudit? = nil
     public var rebuiltInvokes: UniversalSDKInvokeAudit? = nil
     public var invokeComparison: UniversalSDKInvokeComparison? = nil
+    public var verifiedPrivacyHelpers: Int? = nil
     public var lines: [String] {
         ["Итоговый DEX: проверено \(classes) классов, \(fields) полей, \(methods) методов.",
          "Подтверждён только запланированный состав объявлений: добавлено методов \(addedMethods), удалено методов \(removedMethods), удалено классов \(removedClasses). Флаги сохранённых методов, поля и наследование сверены.",
          "Структурная проверка не доказывает эквивалентность тел методов, исполнение на Android или работоспособность авторизации."] +
         (originalInvokes.map { ["Исходный APK · вызовы SDK"] + $0.lines } ?? []) +
         (rebuiltInvokes.map { ["Подписанный APK · вызовы SDK"] + $0.lines } ?? []) +
-        (invokeComparison?.lines ?? [])
+        (invokeComparison?.lines ?? []) +
+        (verifiedPrivacyHelpers.map { ["Проверено точных тел переключателей SDK: \($0)."] } ?? [])
     }
 }
 
@@ -47,6 +49,7 @@ enum UniversalDEXStructure {
         var methods:[String:Method] = [:]
         var invokes: UniversalSDKInvokeAudit? = nil
         var invokeCounts: [UniversalSDKInvokeDelta.Key:Int]? = nil
+        var verifiedHelpers = Set<String>()
     }
     static func owner(_ key:String) -> String? {
         UniversalSDKDEXReview.owner(key)
@@ -117,6 +120,10 @@ enum UniversalDEXStructure {
                 result.shapes[key] = value
             },visitAllShapes:true,memberOwnerFilter:{ _ in true },visitSDKCode:{ caller,words,count,resolve in
                 try invokeIndex.add(caller:caller,words:words,methodCount:count,resolve:resolve)
+            },visitPrivacyHelper:{ key,verified in
+                if verified {
+                    guard result.verifiedHelpers.count < maxDelta,result.verifiedHelpers.insert(key).inserted else { throw invalid }
+                }
             })
             guard !duplicate,!overflow else { throw invalid }
         }
@@ -150,12 +157,21 @@ enum UniversalDEXStructure {
         }
         for key in added {
             guard let split = key.range(of:"->"),key[split.upperBound...].hasPrefix(UniversalModificationRules.helperPrefix),
-                  rebuilt.methods[key] == Method(flags:10,hasCode:true),key.hasSuffix(")V") else { throw invalid }
+                  rebuilt.methods[key] == Method(flags:10,hasCode:true),key.hasSuffix(")V"),
+                  rebuilt.verifiedHelpers.contains(key) else {
+                throw PatchError("Универсальный режим: не подтверждено тело нового переключателя SDK. APK не опубликован.")
+            }
+        }
+        let comparison = UniversalSDKInvokeReconciliation.compare(original:original.invokeCounts,rebuilt:rebuilt.invokeCounts,
+            plan:invokePlan,originalComplete:original.invokes?.complete == true,rebuiltComplete:rebuilt.invokes?.complete == true)
+        // Reject proven discrepancies. Incomplete diagnostics do not imply
+        // a discrepancy and retain their explicitly unconfirmed status.
+        if comparison.limitation == nil, comparison.differences > 0 {
+            throw PatchError("Универсальный режим: обнаружены незапланированные изменения вызовов SDK. APK не опубликован.")
         }
         return .init(classes:rebuilt.classes.count,fields:rebuilt.fields.count,methods:rebuilt.methods.count,
                      addedMethods:added.count,removedMethods:removed.count,removedClasses:removedClasses.count,
                      originalInvokes:original.invokes,rebuiltInvokes:rebuilt.invokes,
-                     invokeComparison:UniversalSDKInvokeReconciliation.compare(original:original.invokeCounts,rebuilt:rebuilt.invokeCounts,
-                         plan:invokePlan,originalComplete:original.invokes?.complete == true,rebuiltComplete:rebuilt.invokes?.complete == true))
+                     invokeComparison:comparison,verifiedPrivacyHelpers:added.count)
     }
 }

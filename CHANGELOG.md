@@ -1,3 +1,8 @@
+# 0.117.0
+
+- Verify exact generated SDK privacy setter helper bodies, register layout, catalogued boolean argument, target and return; reject malformed new helpers before publication.
+- Reject confirmed SDK invoke-count discrepancies while retaining explicit incomplete-coverage diagnostics. No new modification rules. Regression fixtures added; CI deferred.
+
 # 0.116.0
 
 - Extend non-target MAX diagnostics with bounded packed/sparse switch payloads, array data and up to eight exception regions; compare normalized keys/targets and handler types, reject malformed or ambiguous tables.
