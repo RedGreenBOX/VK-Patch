@@ -129,7 +129,8 @@ enum UniversalDEXStructure {
                 if verified {
                     guard result.verifiedHelpers.count < maxDelta,result.verifiedHelpers.insert(key).inserted else { throw invalid }
                 }
-            },shortBodyFilter:{ _ in true })
+            },shortBodyFilter:{ _ in true },shortBodyMaxUnits:UniversalDEXBodyReview.maxUnits,
+                shortBodyBudget:{ units in result.shortBodies.reserve(units) })
             guard !duplicate,!overflow else { throw invalid }
         }
         guard !result.classes.isEmpty,Set(result.shapes.keys) == result.classes else { throw invalid }

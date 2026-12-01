@@ -14,10 +14,15 @@ public struct UniversalDEXBodyAudit: Codable, Sendable {
     public var excluded = 0
     public var limited = false
     public var examples: [String] = []
+    public var originalStoredBytes: Int? = nil
+    public var rebuiltStoredBytes: Int? = nil
+    public var originalAttemptedWords: Int? = nil
+    public var rebuiltAttemptedWords: Int? = nil
     public var lines: [String] {
         ["Неизменённые тела DEX: совпало \(equal)/\(compared), отличаются \(different), нет сопоставления \(unavailable); исключено по плану \(excluded).",
          "Покрытие: \(compared)/\(unchangedMethods) методов с кодом; " + (limited ? "лимит или неполный план" : "лимит хранения не достигнут") + ".",
-         "Диагностика коротких поддерживаемых тел. Различия могут возникать при ассемблировании; аргументы в изменённых методах и исполнение на Android не проверены. Публикацию этот отчёт не блокирует."] +
+         "Диагностика поддерживаемых тел до 2048 кодовых слов. Различия могут возникать при ассемблировании; аргументы в изменённых методах и исполнение на Android не проверены. Публикацию этот отчёт не блокирует."] +
+        (originalStoredBytes.map { ["Компактные записи: исходник \($0) байт, результат \(rebuiltStoredBytes ?? 0) байт; обработано кодовых слов \(originalAttemptedWords ?? 0)/\(rebuiltAttemptedWords ?? 0)."] } ?? []) +
         examples.prefix(24).map { "  Отличается: " + $0 }
     }
 }
@@ -25,7 +30,10 @@ public struct UniversalDEXBodyAudit: Codable, Sendable {
 enum UniversalDEXBodyReview {
     static let maxSourceBytes = 64*1024*1024
     static let maxChanged = 100_000
-    static let maxBodies = 80_000
+    static let maxBodies = 120_000
+    static let maxUnits = 2048
+    static let maxAttemptedWords = 12_000_000
+    static let maxRecordBytes = 2*1024*1024
     static let maxBytes = 32*1024*1024
     static let maxExamples = 64
 
@@ -83,13 +91,68 @@ enum UniversalDEXBodyReview {
         }
     }
 
+    /// Self-delimiting, lossless encoding of the normalized body.
+    /// Unsigned varints and explicit optional tags avoid hash collisions
+    /// and do not require platform-specific crypto libraries.
+    static func compact(_ body:MAXShortBody.Body) -> Data? {
+        var bytes = Data()
+        var overflow = false
+        func put(_ n:UInt64) {
+            guard !overflow else { return }
+            var value = n
+            repeat {
+                if bytes.count >= maxRecordBytes { overflow = true; return }
+                let low = UInt8(value & 127)
+                value >>= 7
+                bytes.append(low | (value == 0 ? 0 : 128))
+            } while value != 0
+        }
+        func integer(_ n:Int) {
+            let value = Int64(n)
+            put(UInt64(bitPattern:(value << 1) ^ (value >> 63)))
+        }
+        func string(_ value:String?) {
+            guard let value else { put(0); return }
+            let count = value.utf8.count
+            put(UInt64(count)+1)
+            guard !overflow,count <= maxRecordBytes-bytes.count else { overflow = true; return }
+            bytes.append(contentsOf:value.utf8)
+        }
+        integer(body.registers); integer(body.incoming); put(UInt64(body.ops.count))
+        for op in body.ops {
+            put(UInt64(op.words.count))
+            for word in op.words { put(UInt64(word)) }
+            string(op.reference)
+            if let branch = op.branch { put(1); integer(branch) } else { put(0) }
+            put(UInt64(op.payload.count))
+            for item in op.payload { integer(item) }
+            if overflow { return nil }
+        }
+        put(UInt64(body.exceptionRegions.count))
+        for region in body.exceptionRegions {
+            integer(region.start); integer(region.end); put(UInt64(region.handlers.count))
+            for handler in region.handlers {
+                string(handler.type); integer(handler.target)
+            }
+            if overflow { return nil }
+        }
+        return overflow ? nil : bytes
+    }
+
     struct Inventory {
         private(set) var bodies:[String:Data] = [:]
         private(set) var limited = false
-        private var bytes = 0
+        private(set) var bytes = 0
+        private(set) var attemptedWords = 0
+        mutating func reserve(_ units:Int) -> Bool {
+            guard !limited,units > 0,units <= maxUnits,
+                  units <= maxAttemptedWords-attemptedWords else { limited = true; return false }
+            attemptedWords += units
+            return true
+        }
         mutating func add(_ key:String,_ body:MAXShortBody.Body) {
             guard !limited else { return }
-            let encoded = MAXShortBody.encode(body)
+            guard let encoded = compact(body) else { limited = true; return }
             let cost = key.utf8.count+encoded.count
             guard bodies[key] == nil,bodies.count < maxBodies,cost <= maxBytes-bytes else {
                 limited = true; return
@@ -113,6 +176,8 @@ enum UniversalDEXBodyReview {
         result.excluded = excluded.count
         result.unchangedMethods = candidates.count
         result.limited = original.limited || rebuilt.limited
+        result.originalStoredBytes = original.bytes; result.rebuiltStoredBytes = rebuilt.bytes
+        result.originalAttemptedWords = original.attemptedWords; result.rebuiltAttemptedWords = rebuilt.attemptedWords
         for key in candidates.sorted() {
             guard let a = original.bodies[key],let b = rebuilt.bodies[key] else {
                 result.unavailable += 1; continue

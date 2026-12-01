@@ -1,3 +1,8 @@
+# 0.122.0
+
+- Extend universal normalized DEX body review to 2048 words per body without changing the existing MAX default.
+- Store lossless varint-encoded records with bounded per-body storage, total storage and attempted-word budget; report coverage and record bytes. Regression fixtures added; CI deferred.
+
 # 0.121.0
 
 - Unify existing SDK cleanup evidence in a fail-closed preliminary gate, using exact watched batch owners and symbolic/resolved DEX references rather than samples. Preserve the narrow cleanup policy and independent final checks.

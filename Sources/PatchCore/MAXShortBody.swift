@@ -118,10 +118,11 @@ enum MAXShortBody {
 
     static func decode(registers: Int, incoming: Int, tries: Int, words: [UInt16],
                        readExceptions: ((MAXPartialDEX.Body) throws -> [MAXExceptionDEX.Region])? = nil,
+                       maxUnits: Int = MAXShortBody.maxUnits,
                        resolve: (MAXPartialDEX.Ref, Int) throws -> String) throws -> Body? {
         var supported = true
         guard let decoded = try MAXPartialDEX.decode(registers: registers, incoming: incoming,
-            tries: tries, words: words, shortBody: true, resolve: { kind, index in
+            tries: tries, words: words, shortBody: true, shortBodyMaxUnits:maxUnits, resolve: { kind, index in
                 let symbol = try resolve(kind, index)
                 if case .string = kind {
                     // The DEX reader supplies a lossless ASCII token of the
