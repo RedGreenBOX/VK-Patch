@@ -3,8 +3,8 @@ import XCTest
 @testable import PatchCore
 
 final class BinaryManifestPrivacyTests: XCTestCase {
-    private func fixture(utf8: Bool) -> Data {
-        let strings = ["name","value","manifest","package","com.vkontakte.android","http://schemas.android.com/apk/res/android","android","application","uses-permission","com.google.android.gms.permission.AD_ID","android.permission.INTERNET","meta-data","firebase_crashlytics_collection_enabled","unrelated_metadata","kept","android.permission.QUERY_ALL_PACKAGES","android.permission.ACCESS_ADSERVICES_AD_ID","activity",".activities.AssistantSendMsgActivity","intent-filter","com.vk.clips.edit.editor.ClipsChoosePreviewActivity"]
+    private func fixture(utf8: Bool, yandex: Bool = false) -> Data {
+        let strings = ["name","value","manifest","package",yandex ? "com.yandex.browser" : "com.vkontakte.android","http://schemas.android.com/apk/res/android","android","application","uses-permission","com.google.android.gms.permission.AD_ID","android.permission.INTERNET","meta-data","firebase_crashlytics_collection_enabled","unrelated_metadata","kept","android.permission.QUERY_ALL_PACKAGES","android.permission.ACCESS_ADSERVICES_AD_ID","activity",".activities.AssistantSendMsgActivity","intent-filter","com.vk.clips.edit.editor.ClipsChoosePreviewActivity","service","com.yandex.browser.speech.alice.wakeup.AliceRealmeWakeupService","com.yandex.browser.standalonecloud.enter.StandaloneCloudInteractionService","com.yandex.browser.standalonecloud.StandaloneCloudInteractionSessionService","com.yandex.browser.UnrelatedService"]
         let none = 0xffffffff
         func h(_ n: Int) -> [UInt8] { [UInt8(truncatingIfNeeded: n),UInt8(truncatingIfNeeded: n >> 8)] }
         func w(_ n: Int) -> [UInt8] { h(n)+h(n >> 16) }
@@ -44,6 +44,12 @@ final class BinaryManifestPrivacyTests: XCTestCase {
         result += start(11,[attr(5,0,3,13),attr(5,1,3,14)])+end(11)
         result += start(17,[attr(5,0,3,18)])+start(19,[])+end(19)+end(17)
         result += start(17,[attr(5,0,3,20)])+end(17)
+        if yandex {
+            for i in 22...24 {
+                result += start(21,[attr(5,0,3,i)])+start(19,[])+end(19)+end(21)
+            }
+            result += start(21,[attr(5,0,3,25)])+end(21)
+        }
         result += end(7)+end(2)+chunk(0x101,16,head+w(6)+w(5))
         return Data(chunk(3,8,result))
     }
@@ -94,6 +100,28 @@ final class BinaryManifestPrivacyTests: XCTestCase {
         XCTAssertEqual(try APKInspector.parse(input), try APKInspector.parse(withoutClips))
         XCTAssertNil(try BinaryManifestPrivacy.plan(withoutClips, selected: [.vkMarusia, .vkClips]).updated)
         XCTAssertNotNil(try BinaryManifestPrivacy.plan(withoutClips).updated)
+    }
+
+    func testYandexSystemAssistantOnlyRemovesDedicatedServices() throws {
+        for utf8 in [true, false] {
+            let input = fixture(utf8: utf8, yandex: true)
+            let plan = try BinaryManifestPrivacy.plan(input, selected: [.yandexAliceSystemAssistant])
+            let updated = try XCTUnwrap(plan.updated)
+            let expected = FeatureManifest.rules.filter { $0.patch == .yandexAliceSystemAssistant }
+            XCTAssertEqual(Set(plan.hits.compactMap(\.ruleID)), Set(expected.map(\.id)))
+            XCTAssertEqual(try APKInspector.parse(input), try APKInspector.parse(updated))
+            var names: [String] = []
+            _ = try APKInspector.parse(updated) { node in
+                if let name = node.androidStrings["name"] { names.append(name) }
+            }
+            XCTAssertTrue(expected.allSatisfy { !names.contains($0.component) })
+            XCTAssertTrue(names.contains("com.yandex.browser.UnrelatedService"))
+            XCTAssertTrue(names.contains("android.permission.INTERNET"))
+            XCTAssertTrue(names.contains("com.google.android.gms.permission.AD_ID"))
+            XCTAssertTrue(names.contains("unrelated_metadata"))
+            XCTAssertNil(try BinaryManifestPrivacy.plan(updated, selected: [.yandexAliceSystemAssistant]).updated)
+            XCTAssertNil(try BinaryManifestPrivacy.plan(input, selected: [.yandexAliceWakeup]).updated)
+        }
     }
 
     func testRawEngineAppliesBinaryManifestWithoutResourceChanges() throws {

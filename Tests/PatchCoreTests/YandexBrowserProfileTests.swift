@@ -5,7 +5,7 @@ final class YandexBrowserProfileTests: XCTestCase {
     func testIsolationAndCatalog() throws {
         let profile = ApplicationProfile.yandexBrowser
         XCTAssertEqual(profile.rawValue, "com.yandex.browser")
-        XCTAssertEqual(Set(profile.patches), [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .yandexAliceSilentPush, .yandexAppsFlyerEvents, .yandexMetricaContext, .yandexMetricaWebView, .yandexAppsFlyerPrivacy, .yandexAdsConsent, .yandexTabletBanner, .yandexAdsLocation, .yandexTabletAdStats, .yandexAliceAds, .yandexFeedBulkAds, .yandexTouchPrivacy, .yandexExplicitIdentifiers, .manifestPrivacy])
+        XCTAssertEqual(Set(profile.patches), [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .yandexAliceSilentPush, .yandexAppsFlyerEvents, .yandexMetricaContext, .yandexMetricaWebView, .yandexAppsFlyerPrivacy, .yandexAdsConsent, .yandexTabletBanner, .yandexAdsLocation, .yandexTabletAdStats, .yandexAliceAds, .yandexFeedBulkAds, .yandexTouchPrivacy, .yandexExplicitIdentifiers, .yandexAliceSystemAssistant, .manifestPrivacy])
         XCTAssertFalse(profile.recommended.contains(.yandexAliceWakeup))
         for other in ApplicationProfile.allCases where other != profile {
             XCTAssertFalse(other.patches.contains(.yandexMetrica))
@@ -24,6 +24,12 @@ final class YandexBrowserProfileTests: XCTestCase {
         XCTAssertFalse(profile.recommended.contains(.yandexFeedBulkAds))
         XCTAssertFalse(profile.recommended.contains(.yandexTouchPrivacy))
         XCTAssertFalse(profile.recommended.contains(.yandexExplicitIdentifiers))
+        XCTAssertFalse(profile.recommended.contains(.yandexAliceSystemAssistant))
+        XCTAssertFalse(profile.allCompatibleSelection.contains(.yandexAliceSystemAssistant))
+        for other in ApplicationProfile.allCases where other != profile {
+            XCTAssertFalse(other.patches.contains(.yandexAliceSystemAssistant))
+        }
+        XCTAssertEqual(FeatureManifest.rules.filter { $0.patch == .yandexAliceSystemAssistant }.count, 3)
         XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 75)
         try RuleCatalog.validate()
     }
