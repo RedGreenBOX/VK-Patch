@@ -88,6 +88,41 @@ final class VKNewsfeedTests: XCTestCase {
         XCTAssertTrue(VKNewsfeedProfile.audit(source, selected: [.feed], file: "x").isEmpty)
     }
 
+    private var markedPost: String {
+        [".class public final " + VKNewsfeedProfile.postOwner,
+         ".super Ljava/lang/Object;",
+         ".field private final isRecommended:Z",
+         ".method public a()Z",
+         "    .locals 1",
+         "    iget-boolean v0, p0, " + VKNewsfeedProfile.postOwner + "->isRecommended:Z",
+         "    return v0", ".end method", ""].joined(separator: "\n")
+    }
+
+    func testMarkedOrdinaryPostFilterUsesVerifiedAccessor() {
+        let accessor = VKNewsfeedProfile.postAccessor(markedPost)
+        XCTAssertEqual(accessor, "a()Z")
+        let selected: Set<Patch> = [.vkRecommendations, .feed]
+        let plan = Engine.ScanPlan(selected: selected, structuralOnly: true, newsPostAccessor: accessor)
+        let (output, hits) = Engine.transformSmali(input, selected: selected, file: "x", availableClasses: [ad], structuralOnly: true, plan: plan)
+        XCTAssertEqual(Set(hits.map(\.patch)), selected)
+        XCTAssertTrue(output.contains("instance-of v3, v4, " + VKNewsfeedProfile.postOwner))
+        XCTAssertTrue(output.contains("invoke-virtual {v4}, " + VKNewsfeedProfile.postOwner + "->a()Z"))
+        XCTAssertTrue(output.contains("move-result v3\n    if-nez v3, :vkpatch_loop"))
+        XCTAssertTrue(output.contains(":vkpatch_keep_post\n    invoke-virtual {v1, v4}, Ljava/util/ArrayList;->add"))
+        XCTAssertTrue(output.contains(ad))
+        XCTAssertEqual(Engine.transformSmali(output, selected: selected, file: "x", availableClasses: [ad], structuralOnly: true, plan: plan).1, [])
+    }
+
+    func testMarkedPostRejectsAmbiguousAndUnsafeGetter() {
+        XCTAssertNil(VKNewsfeedProfile.postAccessor(markedPost.replacingOccurrences(of: ".class public final", with: ".class public")))
+        XCTAssertNil(VKNewsfeedProfile.postAccessor(markedPost.replacingOccurrences(of: ".method public", with: ".method private")))
+        XCTAssertNil(VKNewsfeedProfile.postAccessor(markedPost.replacingOccurrences(of: "isRecommended", with: "isSponsored")))
+        XCTAssertNil(VKNewsfeedProfile.postAccessor(markedPost.replacingOccurrences(of: "    return v0", with: "    xor-int/lit8 v0, v0, 0x1\n    return v0")))
+        XCTAssertNil(VKNewsfeedProfile.postAccessor(markedPost.replacingOccurrences(of: ".method public a()Z", with: ".field private isRecommendation:Z\n.method public a()Z")))
+        let secondMethod = markedPost.components(separatedBy: ".method ").last!
+        XCTAssertNil(VKNewsfeedProfile.postAccessor(markedPost + ".method " + secondMethod.replacingOccurrences(of: "a()Z", with: "b()Z")))
+    }
+
     func testOptionsOnlyForVK() {
         XCTAssertTrue(ApplicationProfile.vk.patches.contains(.vkRecommendations))
         XCTAssertTrue(ApplicationProfile.vk.patches.contains(.vkSmartFeed))

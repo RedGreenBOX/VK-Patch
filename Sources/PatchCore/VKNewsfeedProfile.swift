@@ -7,6 +7,7 @@ enum VKNewsfeedProfile {
     static let owner = ListFilterProfile.news + "NewsfeedGenericResponseDto;"
     static let recommendationID = owner + "->items:recommendations"
     static let smartID = "vk-newsfeed:smart-feed-local-flag"
+    static let postOwner = ListFilterProfile.news + "NewsfeedNewsfeedItemDto$NewsfeedItemPostDto;"
 
     // Candidate names, not an assertion that any particular VK build contains them.
     static let recommendationTypes = [
@@ -17,11 +18,60 @@ enum VKNewsfeedProfile {
         "RecommendedPostBlock", "RecommendationBlock"
     ].map { ListFilterProfile.news + "NewsfeedNewsfeedItemDto$NewsfeedItem" + $0 + "Dto;" }
 
+    // Only use a public, final post DTO with one verified public boolean getter.
+    // Obfuscated method names are supported if the field is explicit.
+    static func postAccessor(_ source: String) -> String? {
+        let lines = source.components(separatedBy: "\n")
+        let declarations = lines.map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let declaration = declarations.first(where: { $0.hasPrefix(".class ") }) else { return nil }
+        let words = declaration.split(whereSeparator: \.isWhitespace)
+        guard words.last.map(String.init) == postOwner, words.contains("public"),
+              words.contains("final"), !words.contains("interface"), !words.contains("abstract") else { return nil }
+        let fields: Set<String> = ["isRecommended", "isRecommendation", "is_recommended", "is_recommendation"]
+        let declaredFields = declarations.compactMap { line -> String? in
+            guard line.hasPrefix(".field "), !line.contains(" = "), let last = line.split(whereSeparator: \.isWhitespace).last,
+                  !line.split(whereSeparator: \.isWhitespace).contains("static"), last.hasSuffix(":Z") else { return nil }
+            let name = String(last.dropLast(2))
+            return fields.contains(name) ? name : nil
+        }
+        guard declaredFields.count == 1, let field = declaredFields.first else { return nil }
+        var matches: [String] = []
+        for method in source.components(separatedBy: ".method ").dropFirst() {
+            guard let end = method.range(of: ".end method") else { return nil }
+            let parts = String(method[..<end.lowerBound]).components(separatedBy: "\n")
+            guard let header = parts.first else { continue }
+            let mods = header.split(whereSeparator: \.isWhitespace)
+            guard mods.contains("public"), !mods.contains("static"), !mods.contains("native"),
+                  !mods.contains("abstract"), !mods.contains("synchronized"), !mods.contains("declared-synchronized"),
+                  let signature = mods.last.map(String.init), signature.hasSuffix("()Z") else { continue }
+            let (code, _) = Engine.splitAnnotations(Array(parts.dropFirst()))
+            guard let code else { continue }
+            let instructions = VK62209Profile.instructions(code)
+            guard instructions.count == 2,
+                  code.contains(where: { let line = $0.trimmingCharacters(in: .whitespaces); return line.hasPrefix(".locals ") || line.hasPrefix(".registers ") }) else { continue }
+            let operands = instructions[0].replacingOccurrences(of: ",", with: " ").split(whereSeparator: \.isWhitespace).map(String.init)
+            guard operands.count == 4, operands[0] == "iget-boolean", operands[2] == "p0",
+                  operands[3] == postOwner + "->" + field + ":Z", instructions[1] == "return " + operands[1] else { continue }
+            matches.append(signature)
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    static func postCondition(accessor: String) -> [String] {
+        ["    instance-of v3, v4, " + postOwner,
+         "    if-eqz v3, :vkpatch_keep_post",
+         "    check-cast v4, " + postOwner,
+         "    invoke-virtual {v4}, " + postOwner + "->" + accessor,
+         "    move-result v3",
+         "    if-nez v3, :vkpatch_loop",
+         "    :vkpatch_keep_post"]
+    }
+
     static func recommendationRule(cls: String, signature: String, body: [String],
-                                   available: Set<String>?) -> ListFilterProfile.Rule? {
-        guard cls == owner, signature.hasSuffix("()Ljava/util/List;"), let available else { return nil }
-        let excluded = recommendationTypes.filter(available.contains)
-        guard !excluded.isEmpty else { return nil }
+                                   available: Set<String>?, postAccessor: String? = nil) -> ListFilterProfile.Rule? {
+        guard cls == owner, signature.hasSuffix("()Ljava/util/List;") else { return nil }
+        let excluded = recommendationTypes.filter { available?.contains($0) == true }
+        guard !excluded.isEmpty || postAccessor != nil else { return nil }
         let lines = VK62209Profile.instructions(body)
         guard lines.count == 2 else { return nil }
         let parts = lines[0].replacingOccurrences(of: ",", with: " ").split(whereSeparator: \.isWhitespace).map(String.init)

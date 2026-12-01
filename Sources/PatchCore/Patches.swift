@@ -374,7 +374,9 @@ public enum Engine {
         let scanPopups: Bool
         let scanSmartFeed: Bool
         let tabbarAccessor: String?
-        init(selected: Set<Patch>, structuralOnly: Bool, tabbarAccessor: String? = nil) {
+        let newsPostAccessor: String?
+        init(selected: Set<Patch>, structuralOnly: Bool, tabbarAccessor: String? = nil, newsPostAccessor: String? = nil) {
+            self.newsPostAccessor = selected.contains(.vkRecommendations) ? newsPostAccessor : nil
             self.tabbarAccessor = selected.contains(.vkClips) ? tabbarAccessor : nil
             var identities = Set(PrivacyProfile.rules.filter { selected.contains($0.patch) }.map(\.id))
             if selected.contains(.localMusicLimit) {
@@ -420,7 +422,7 @@ public enum Engine {
         return transformSmali(source, selected: selected, file: file, availableClasses: availableClasses, structuralOnly: structuralOnly, plan: plan)
     }
 
-    private static func transformSmali(_ source: String, selected: Set<Patch>, file: String, availableClasses: Set<String>?, structuralOnly: Bool, plan: ScanPlan) -> (String, [Hit]) {
+    static func transformSmali(_ source: String, selected: Set<Patch>, file: String, availableClasses: Set<String>?, structuralOnly: Bool, plan: ScanPlan) -> (String, [Hit]) {
         let (updated, existingHits) = transformCatalogSmali(source, selected: selected, file: file,
             availableClasses: availableClasses, structuralOnly: structuralOnly, plan: plan)
         let (result, privacyHits) = PrivacyCallSites.transform(updated, selected: selected, file: file, structuralOnly: structuralOnly)
@@ -529,14 +531,20 @@ public enum Engine {
             let safeInstance = hasRegisters && !words.contains("static") && !words.contains("abstract") &&
                 !words.contains("native") && !words.contains("synchronized") && !words.contains("declared-synchronized")
             if safeInstance, selected.contains(.vkRecommendations), let codeBody,
-               let recommendation = VKNewsfeedProfile.recommendationRule(cls: cls, signature: sig, body: codeBody, available: availableClasses) {
+               let recommendation = VKNewsfeedProfile.recommendationRule(cls: cls, signature: sig, body: codeBody, available: availableClasses, postAccessor: plan.newsPostAccessor) {
                 var exclusions = recommendation.excluded
                 if selected.contains(.feed),
                    let adRule = ListFilterProfile.match(cls: cls, signature: sig, body: codeBody, available: availableClasses) {
                     exclusions += adRule.excluded
                     hits.append(Hit(patch: .feed, file: file, target: cls + "->" + sig, ruleID: adRule.owner + "->items"))
                 }
-                var replacement = ListFilterProfile.replacement(.init(patch: .vkRecommendations, owner: cls, excluded: exclusions))
+                var condition = exclusions.flatMap {
+                    ["    instance-of v3, v4, " + $0, "    if-nez v3, :vkpatch_loop"]
+                }
+                if let accessor = plan.newsPostAccessor {
+                    condition += VKNewsfeedProfile.postCondition(accessor: accessor)
+                }
+                var replacement = ListFilterProfile.replacement(owner: cls, skipItem: condition)
                 replacement.insert(contentsOf: annotations, at: 1)
                 out += [lines[i]] + replacement + [lines[end]]
                 hits.append(Hit(patch: .vkRecommendations, file: file, target: cls + "->" + sig + " · recommendations", ruleID: VKNewsfeedProfile.recommendationID))
@@ -706,6 +714,8 @@ public enum Engine {
         } else {
             tabbarAccessor = nil
         }
+        let newsPostAccessor = profile == .vk && selected.contains(.vkRecommendations) ?
+            classSource(VKNewsfeedProfile.postOwner).flatMap(VKNewsfeedProfile.postAccessor) : nil
         var hits: [Hit] = binaryPlan?.hits ?? [], candidates: [Hit] = [], scanned = 0, skipped = 0
         var pending: [(url: URL, replacement: String, hits: [Hit])] = []
         if scanManifest, let manifest {
@@ -716,8 +726,8 @@ public enum Engine {
         progress?(0, hits.count, "Сканирование \(content) · \(workers) потоков…")
         let scanStart = ProcessInfo.processInfo.systemUptime
         var lastUpdate = scanStart
-        let scanPlan = ScanPlan(selected: selected, structuralOnly: false, tabbarAccessor: tabbarAccessor)
-        let strictPlan = ScanPlan(selected: selected, structuralOnly: true, tabbarAccessor: tabbarAccessor)
+        let scanPlan = ScanPlan(selected: selected, structuralOnly: false, tabbarAccessor: tabbarAccessor, newsPostAccessor: newsPostAccessor)
+        let strictPlan = ScanPlan(selected: selected, structuralOnly: true, tabbarAccessor: tabbarAccessor, newsPostAccessor: newsPostAccessor)
         let normalizedRoot = scanPath(root.path)
         let prefix = normalizedRoot.hasSuffix("/") ? normalizedRoot : normalizedRoot + "/"
         let publicClasses = availableClasses
@@ -801,7 +811,7 @@ public enum Engine {
                 // source with the approved selection. Never reuse edits for an
                 // excluded category, and verify the resulting exact hit list
                 // before writing any file. No second directory-wide scan.
-                let partialPlan = ScanPlan(selected: approved, structuralOnly: true, tabbarAccessor: tabbarAccessor)
+                let partialPlan = ScanPlan(selected: approved, structuralOnly: true, tabbarAccessor: tabbarAccessor, newsPostAccessor: newsPostAccessor)
                 var writes: [(URL, String)] = []
                 for item in pending {
                     let allowedHits = item.hits.filter { approved.contains($0.patch) }
