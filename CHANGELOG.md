@@ -1,3 +1,9 @@
+# 0.111.0
+
+- Extend non-target MAX diagnostics to 128 code units and 1.25 million retained instructions. Decode bounded DEX MUTF-8 losslessly to exact UTF-16 tokens, including Java NUL and surrogate code units, without exporting strings.
+- Support array-length and normalized filled-new-array/range only in diagnostic bodies. Add regression tests; preserve strict targeted checks and all existing modification rules.
+- Independently count source preliminary coverage; no rebuilt APK or runtime verification. CI deferred.
+
 # 0.110.0
 
 - Extend experimental SDK cleanup to strictly inert final utility classes with primitive constants and trivial private methods, retaining exact original reference and archive gates.

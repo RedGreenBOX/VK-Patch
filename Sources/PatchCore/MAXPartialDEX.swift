@@ -62,6 +62,8 @@ enum MAXPartialDEX {
             case 0x02,0x05,0x08,0x13,0x15,0x16,0x19,0x1a,0x1c,0x1f,0x20,0x22,0x23,
                  0x29,0x2d...0x3d,0x44...0x6d,0x90...0xaf,0xd0...0xe2: width = 2
             case 0x03,0x06,0x09,0x14,0x17,0x1b,0x2a,0x6e...0x72,0x74...0x78: width = 3
+            case 0x21: guard shortBody else { return nil }; width = 1
+            case 0x24,0x25: guard shortBody else { return nil }; width = 3
             case 0x18: width = 5
             case 0x7b...0x8f,0xb0...0xcf: width = 1
             default: return nil
@@ -76,6 +78,9 @@ enum MAXPartialDEX {
             case 0x1c,0x1f,0x20,0x22,0x23:
                 op.reference = try resolve(.type,Int(words[i+1]))
                 op.words = [first]
+            case 0x24,0x25:
+                op.reference = try resolve(.type,Int(words[i+1]))
+                op.words = [first,words[i+2]]
             case 0x52...0x6d:
                 op.reference = try resolve(.field,Int(words[i+1]))
                 op.words = [first]

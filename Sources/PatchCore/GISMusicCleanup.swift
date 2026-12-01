@@ -250,18 +250,17 @@ enum GISMusicDEX {
                 guard pos < limit, allowEmpty || pos > start else { throw invalid }
                 return String(decoding: b[start..<pos], as: UTF8.self)
             }
-            // Exact ASCII subset of DEX MUTF-8; require the declared UTF-16
-            // length to equal the byte length and the immediate NUL terminator.
-            // Non-ASCII/long strings are unsupported, never lossy comparisons.
-            func shortASCIIString(_ index: Int) throws -> String {
+            // Exact MUTF-8 code units, including Java NUL and surrogates.
+            // The token is ASCII; malformed or oversized strings are excluded
+            // from non-target diagnostics, never compared lossily.
+            func shortExactString(_ index: Int) throws -> String {
                 guard index >= 0, index < stringCount else { throw invalid }
                 var pos = u32(stringOffset + 4 * index)
                 guard pos >= 112, pos < data.count else { throw invalid }
                 let length = try leb(&pos)
-                guard length <= 4096, pos < data.count, length < data.count - pos else { return "\u{fffd}" }
-                let end = pos + length
-                guard b[end] == 0, b[pos..<end].allSatisfy({ (1...127).contains($0) }) else { return "\u{fffd}" }
-                return String(decoding: b[pos..<end], as: UTF8.self)
+                guard length <= MAXDEXString.maxUnits, pos < data.count else { return "\u{fffd}" }
+                let end = min(data.count, pos + 3 * length + 1)
+                return MAXDEXString.canonical(Array(b[pos..<end]), utf16Length: length) ?? "\u{fffd}"
             }
             // IDs include both declarations and references in every DEX.
             // Compare owner/name (overloads conservatively protected).
@@ -364,7 +363,7 @@ enum GISMusicDEX {
                             if let body = try MAXShortBody.decode(registers: u16(code), incoming: u16(code+2),
                                 tries: u16(code+6), words: words, resolve: { kind, index in
                                     switch kind {
-                                    case .string: return try shortASCIIString(index)
+                                    case .string: return try shortExactString(index)
                                     case .type:
                                         guard index >= 0, index < types.count else { throw invalid }
                                         return types[index]

@@ -19,9 +19,9 @@ public struct MAXShortBodyAudit: Codable, Sendable {
 }
 
 enum MAXShortBody {
-    static let maxUnits = 64
+    static let maxUnits = 128
     static let maxBodies = 100_000
-    static let maxOps = 750_000
+    static let maxOps = 1_250_000
     static let maxReferenceBytes = 64 * 1024 * 1024
     struct Body: Equatable {
         let registers: Int
@@ -56,9 +56,9 @@ enum MAXShortBody {
             tries: tries, words: words, shortBody: true, resolve: { kind, index in
                 let symbol = try resolve(kind, index)
                 if case .string = kind {
-                    // Only losslessly decoded ASCII strings. Their contents
-                    // are never copied to the report (only method IDs).
-                    if symbol.utf8.count > 4096 || !symbol.utf8.allSatisfy({ (1...127).contains($0) }) {
+                    // The DEX reader supplies a lossless ASCII token of the
+                    // exact UTF-16 units. Values never appear in reports.
+                    if symbol.utf8.count > MAXDEXString.maxTokenBytes || !symbol.utf8.allSatisfy({ (1...127).contains($0) }) {
                         supported = false
                     }
                 } else if symbol.isEmpty || !symbol.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) {
@@ -137,11 +137,15 @@ enum MAXShortBody {
             if wide {
                 result.words += [UInt16(truncatingIfNeeded: value >> 32), UInt16(truncatingIfNeeded: value >> 48)]
             }
-        case 0x6e...0x72, 0x74...0x78:
+        case 0x21:
+            guard w.count == 1, valid((first >> 8) & 15), valid(first >> 12) else { return nil }
+        case 0x24, 0x25, 0x6e...0x72, 0x74...0x78:
             // Decoder has already replaced the DEX method index with a
             // symbolic reference; words now contain opcode and register word.
             guard w.count == 2, op.reference != nil else { return nil }
-            let range = opcode >= 0x74
+            let array = opcode == 0x24 || opcode == 0x25
+            if array { guard op.reference?.hasPrefix("[") == true else { return nil } }
+            let range = opcode == 0x25 || opcode >= 0x74
             let count = range ? Int(first >> 8) : Int(first >> 12)
             let arguments: [UInt16]
             if range {
@@ -154,7 +158,8 @@ enum MAXShortBody {
                                    packed >> 12, (first >> 8) & 15].prefix(count))
             }
             guard arguments.allSatisfy({ valid($0) }) else { return nil }
-            result.words = [UInt16(range ? opcode - 6 : opcode), UInt16(count)] + arguments
+            let canonicalOpcode = array ? 0x24 : (range ? opcode - 6 : opcode)
+            result.words = [UInt16(canonicalOpcode), UInt16(count)] + arguments
         default: break
         }
         return result
