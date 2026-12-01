@@ -44,7 +44,7 @@ enum UniversalSDKResourcePruning {
         // raw and arbitrary asset files can contain code or nested archives.
         return ["anim","animator","color","drawable","font","interpolator","layout","menu","mipmap","navigation","transition","xml"].contains(kind.map(String.init) ?? "")
     }
-    static func isRaster(_ path:String) -> Bool { path.hasSuffix(".png") || path.hasSuffix(".webp") }
+    static func isRaster(_ path:String) -> Bool { path.hasSuffix(".png") || path.hasSuffix(".webp") || path.hasSuffix(".jpg") || path.hasSuffix(".jpeg") }
     static func limit(_ path:String) -> Int {
         path == "resources.arsc" ? maxTable : (isRaster(path) ? maxRaster : maxXML)
     }

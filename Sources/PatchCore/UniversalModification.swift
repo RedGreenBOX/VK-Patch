@@ -33,7 +33,7 @@ public enum UniversalModification: String, Codable, CaseIterable, Sendable {
         case .sdkNetworkData: return "AppsFlyer: штатное отключение сбора имени мобильного и SIM-оператора."
         case .networkTelemetry: return "Отдельные известные события SDK с локально прослеженным сетевым аргументом. Эти вызовы учитываются отдельно от общих категорий аналитики и диагностики. Не меняет сетевые проверки, маршрутизацию или авторизацию."
         case .sdkStartupCollection: return "Штатные флаги Firebase Analytics, Performance и Crashlytics при наличии классов SDK. Провайдеры, разрешения и общая инициализация остаются."
-        case .sdkEmptyMarkers: return "Пустые интерфейсы и простые final-классы с примитивными константами и тривиальными методами. Запускается отдельно от других категорий. Допускаются проверенные бинарные XML, таблица ресурсов и ограниченные PNG/WebP в drawable/mipmap. Assets, raw, native и динамическая загрузка исключаются. Проверяются все сохранённые объявления DEX."
+        case .sdkEmptyMarkers: return "Пустые интерфейсы и простые final-классы с примитивными константами и тривиальными методами. Запускается отдельно от других категорий. Допускаются проверенные бинарные XML, таблица ресурсов и ограниченные PNG/NinePatch, WebP и JPEG в drawable/mipmap. Assets, raw, native и динамическая загрузка исключаются. Проверяются все сохранённые объявления DEX."
         }
     }
     public var privacyCategory: PrivacyCategory {

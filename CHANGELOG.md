@@ -1,3 +1,8 @@
+# 0.127.0
+
+- Extend bounded raster admission to single-scan baseline JPEG, validated Android npTc nine-patch chunks and static extended WebP with constrained alpha/canvas validation. Reject unknown metadata, animation and unsupported variants.
+- Preserve macOS decoding gate, exact payload preservation and native blockers. Add structural regression fixtures; CI deferred.
+
 # 0.126.0
 
 - Extend existing local DEX edit diagnostics to supported conditional/backward branches and exact exception regions, preserving normalized flow metadata in original/signed body comparisons.
