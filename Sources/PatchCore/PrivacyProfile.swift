@@ -37,6 +37,7 @@ enum PrivacyProfile {
         case yandexFeedBulkAds
         case yandexTouchPrivacy
         case yandexExplicitIdentifiers
+        case yandexAutomaticAdvertisingID
     }
     struct Rule {
         let patch: Patch
@@ -203,6 +204,9 @@ enum PrivacyProfile {
         case .sequenceQueue, .sequenceSender:
             guard !isStatic, let instructions = SequenceTelemetryProfile.replacement(rule: rule, code: instructions) else { return nil }
             replacement = Array(instructions.prefix(1)) + parsed.metadata + Array(instructions.dropFirst())
+        case .yandexAutomaticAdvertisingID:
+            guard isStatic, let body = YandexAutomaticAdvertisingIDProfile.transform(signature: signature, registers: parsed.registers, code: parsed.code) else { return nil }
+            replacement = [parsed.registers] + parsed.metadata + body
         case .yandexExplicitIdentifiers:
             guard !isStatic, let body = YandexExplicitIdentifiersProfile.transform(signature: signature, registers: parsed.registers, code: parsed.code) else { return nil }
             replacement = [parsed.registers] + parsed.metadata + body

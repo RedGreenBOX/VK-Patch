@@ -24,7 +24,7 @@ final class YandexBrowserProfileTests: XCTestCase {
         XCTAssertFalse(profile.recommended.contains(.yandexFeedBulkAds))
         XCTAssertFalse(profile.recommended.contains(.yandexTouchPrivacy))
         XCTAssertFalse(profile.recommended.contains(.yandexExplicitIdentifiers))
-        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 67)
+        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 69)
         try RuleCatalog.validate()
     }
 
