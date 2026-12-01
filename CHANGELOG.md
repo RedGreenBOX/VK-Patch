@@ -1,3 +1,8 @@
+# 0.103.0
+
+- Add bounded cleanup-batch review of weakly connected unprotected SDK classes, including singleton and acyclic groups; reject incoming retained edges, unresolved references, incomplete binary coverage and dynamic loading indicators.
+- Report complete bounded batch members, blocked groups, outgoing references and Smali bytes; review only, no deletion. Add regression fixtures; CI deferred.
+
 # 0.102.0
 
 - Group the existing lexical SDK dependency graph using bounded iterative strongly connected components; report reachability, roots, incoming/outgoing/internal edges and unresolved references.
