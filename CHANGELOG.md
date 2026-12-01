@@ -1,3 +1,8 @@
+# 0.126.0
+
+- Extend existing local DEX edit diagnostics to supported conditional/backward branches and exact exception regions, preserving normalized flow metadata in original/signed body comparisons.
+- Exclude unsupported payloads and mismatched source flow, bound metadata, report flow coverage. Regression fixtures added; no new modification rules; CI deferred.
+
 # 0.125.0
 
 - Allow a narrow subset of static PNG and simple WebP drawable/mipmap payloads in isolated SDK class pruning, with bounded container validation and macOS ImageIO decoding checks.
