@@ -18,6 +18,7 @@ public struct UniversalDEXStructureAudit: Codable, Sendable {
     public var rebuiltInvokes: UniversalSDKInvokeAudit? = nil
     public var invokeComparison: UniversalSDKInvokeComparison? = nil
     public var verifiedPrivacyHelpers: Int? = nil
+    public var bodyAudit: UniversalDEXBodyAudit? = nil
     public var lines: [String] {
         ["Итоговый DEX: проверено \(classes) классов, \(fields) полей, \(methods) методов.",
          "Подтверждён только запланированный состав объявлений: добавлено методов \(addedMethods), удалено методов \(removedMethods), удалено классов \(removedClasses). Флаги сохранённых методов, поля и наследование сверены.",
@@ -25,7 +26,8 @@ public struct UniversalDEXStructureAudit: Codable, Sendable {
         (originalInvokes.map { ["Исходный APK · вызовы SDK"] + $0.lines } ?? []) +
         (rebuiltInvokes.map { ["Подписанный APK · вызовы SDK"] + $0.lines } ?? []) +
         (invokeComparison?.lines ?? []) +
-        (verifiedPrivacyHelpers.map { ["Проверено точных тел переключателей SDK: \($0)."] } ?? [])
+        (verifiedPrivacyHelpers.map { ["Проверено точных тел переключателей SDK: \($0)."] } ?? []) +
+        (bodyAudit?.lines ?? [])
     }
 }
 
@@ -50,6 +52,7 @@ enum UniversalDEXStructure {
         var invokes: UniversalSDKInvokeAudit? = nil
         var invokeCounts: [UniversalSDKInvokeDelta.Key:Int]? = nil
         var verifiedHelpers = Set<String>()
+        var shortBodies = UniversalDEXBodyReview.Inventory()
     }
     static func owner(_ key:String) -> String? {
         UniversalSDKDEXReview.owner(key)
@@ -118,13 +121,15 @@ enum UniversalDEXStructure {
                 if let superclass = value.superclass { try account(superclass) }
                 for name in value.interfaces { try account(name) }
                 result.shapes[key] = value
+            },visitMAXShortBody:{ key,body in
+                result.shortBodies.add(key,body)
             },visitAllShapes:true,memberOwnerFilter:{ _ in true },visitSDKCode:{ caller,words,count,resolve in
                 try invokeIndex.add(caller:caller,words:words,methodCount:count,resolve:resolve)
             },visitPrivacyHelper:{ key,verified in
                 if verified {
                     guard result.verifiedHelpers.count < maxDelta,result.verifiedHelpers.insert(key).inserted else { throw invalid }
                 }
-            })
+            },shortBodyFilter:{ _ in true })
             guard !duplicate,!overflow else { throw invalid }
         }
         guard !result.classes.isEmpty,Set(result.shapes.keys) == result.classes else { throw invalid }
@@ -134,7 +139,7 @@ enum UniversalDEXStructure {
     }
 
     static func verify(original:Snapshot,rebuilt:Snapshot,removedClasses:Set<String>,
-                       delta:UniversalDEXDeclarationDelta,invokePlan:UniversalSDKInvokeDelta? = nil) throws -> UniversalDEXStructureAudit {
+                       delta:UniversalDEXDeclarationDelta,invokePlan:UniversalSDKInvokeDelta? = nil,bodyPlan:UniversalDEXBodyPlan? = nil) throws -> UniversalDEXStructureAudit {
         let added = Set(delta.added),removed = Set(delta.removed)
         guard delta.added.count == added.count,delta.removed.count == removed.count,
               added.count+removed.count <= maxDelta,added.isDisjoint(with:removed),
@@ -169,9 +174,14 @@ enum UniversalDEXStructure {
         if comparison.limitation == nil, comparison.differences > 0 {
             throw PatchError("Универсальный режим: обнаружены незапланированные изменения вызовов SDK. APK не опубликован.")
         }
+        let commonCode = Set(original.methods.compactMap { key,value in
+            value.hasCode && rebuilt.methods[key]?.hasCode == true ? key : nil
+        })
+        let bodyAudit = UniversalDEXBodyReview.compare(original:original.shortBodies,rebuilt:rebuilt.shortBodies,
+            commonCode:commonCode,plan:bodyPlan)
         return .init(classes:rebuilt.classes.count,fields:rebuilt.fields.count,methods:rebuilt.methods.count,
                      addedMethods:added.count,removedMethods:removed.count,removedClasses:removedClasses.count,
                      originalInvokes:original.invokes,rebuiltInvokes:rebuilt.invokes,
-                     invokeComparison:comparison,verifiedPrivacyHelpers:added.count)
+                     invokeComparison:comparison,verifiedPrivacyHelpers:added.count,bodyAudit:bodyAudit)
     }
 }

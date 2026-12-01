@@ -143,7 +143,8 @@ enum GISMusicDEX {
                         visitSDKCode: ((String, [UInt16]?, Int, (Int) throws -> String?) throws -> Void)? = nil,
                         resolveAllCodeTargets: Bool = false,
                         visitDependencyCode: ((String, [UInt16]?, Int, Int, (Int) throws -> String?, (Int) throws -> String) throws -> Void)? = nil,
-                        visitPrivacyHelper: ((String, Bool) throws -> Void)? = nil) throws -> GISMusicInventory.Dex {
+                        visitPrivacyHelper: ((String, Bool) throws -> Void)? = nil,
+                        shortBodyFilter: ((String) -> Bool)? = nil) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
             func u32(_ i: Int) -> Int { Int(UInt32(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt32.self))) }
@@ -416,7 +417,7 @@ enum GISMusicDEX {
                             } else { state = .unsupported }
                             try visitMAXSetter(key, state)
                         }
-                        if let visitMAXShortBody, !MAXDEXVerification.targetIDs.contains(key),
+                        if let visitMAXShortBody, (shortBodyFilter?(key) ?? !MAXDEXVerification.targetIDs.contains(key)),
                            code != 0, units <= MAXShortBody.maxUnits, u16(code+6) <= 8 {
                             let words = (0..<units).map { UInt16(u16(code+16+2*$0)) }
                             if let body = try MAXShortBody.decode(registers: u16(code), incoming: u16(code+2),

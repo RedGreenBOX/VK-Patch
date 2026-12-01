@@ -1,3 +1,8 @@
+# 0.120.0
+
+- Reuse the existing normalized short-body decoder for universal APK diagnostics; compare original and signed common code methods outside the exact changed-Smali method plan.
+- Report matches, mismatches and unavailable bodies with bounded storage; no new publication gate or modification rules. Regression fixtures added; CI deferred.
+
 # 0.119.0
 
 - Extend DEX dispatch diagnostics with all standard field read/write opcodes, validated field IDs, inherited field candidates and bounded class-super resolution. Keep interface default and external cases unresolved.

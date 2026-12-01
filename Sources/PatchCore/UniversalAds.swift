@@ -32,6 +32,7 @@ public struct UniversalAdReport: Codable, Sendable {
     public var sdkMembers: UniversalSDKMemberAudit? = nil
     public var declarationDelta: UniversalDEXDeclarationDelta? = nil
     public var invokePlan: UniversalSDKInvokeDelta? = nil
+    public var bodyPlan: UniversalDEXBodyPlan? = nil
     public var finalDEXStructure: UniversalDEXStructureAudit? = nil
     public var manifestChanged: Bool { (startup?.changed ?? 0) > 0 }
     public var canApply: Bool { scannedFiles == expectedFiles && expectedFiles > 0 && (patchableCalls > 0 || (startup?.available ?? 0) > 0 || (markerPruning?.available ?? 0) > 0) }
@@ -447,9 +448,11 @@ enum UniversalAds {
         }
         var declarationDelta = UniversalDEXDeclarationDelta()
         var invokePlanner = UniversalSDKInvokeReconciliation.Planner()
+        var bodyPlanner = UniversalDEXBodyReview.Planner()
         if apply {
             for change in changes {
                 invokePlanner.add(before:change.before,after:change.after)
+                bodyPlanner.add(before:change.before,after:change.after)
                 let delta = try UniversalDEXStructure.delta(before:change.before,after:change.after)
                 declarationDelta.added += delta.added
                 declarationDelta.removed += delta.removed
@@ -491,6 +494,6 @@ enum UniversalAds {
                          let count = available[category] ?? 0
                          return .init(category:category,available:count,selected:apply && categories.contains(category),
                                       changed:apply && categories.contains(category) ? count : 0)
-                     },removedTelemetrySetup:removedTelemetrySetup,telemetryMethods:methodAudit,startup:startupPlan.audit,sdkDependencies:dependencyAudit,sdkResources:resourceAudit,markerPruning:markerPlan.audit,sdkDEX:dexAudit,sdkMembers:memberAudit,declarationDelta:apply ? declarationDelta : nil,invokePlan:apply ? invokePlanner.finish() : nil)
+                     },removedTelemetrySetup:removedTelemetrySetup,telemetryMethods:methodAudit,startup:startupPlan.audit,sdkDependencies:dependencyAudit,sdkResources:resourceAudit,markerPruning:markerPlan.audit,sdkDEX:dexAudit,sdkMembers:memberAudit,declarationDelta:apply ? declarationDelta : nil,invokePlan:apply ? invokePlanner.finish() : nil,bodyPlan:apply ? bodyPlanner.finish() : nil)
     }
 }
