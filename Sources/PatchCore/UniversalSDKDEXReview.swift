@@ -25,9 +25,12 @@ public struct UniversalSDKDEXAudit: Codable, Sendable {
     public var error: String? = nil
     public var groups: [Group] = []
     public var dispatch: UniversalSDKDispatchAudit? = nil
+    public var sharedDEXReads: Int? = nil
+    public var separateDEXReads: Int? = nil
     public var lines: [String] {
         var result = ["Сверка исходного DEX: \(scannedDEX)/\(expectedDEX) файлов, \(scannedClasses)/\(expectedClasses) классов, \(bytesScanned) байт.",
                       "Расхождения со Smali: отсутствующих \(missingClasses), дополнительных \(unexpectedClasses)."]
+        if let sharedDEXReads { result.append("Чтение исходных DEX: совместно с ресурсами \(sharedDEXReads), отдельно \(separateDEXReads ?? 0).") }
         if let error { result.append("DEX-анализ не завершён: "+error) }
         for g in groups.prefix(16) {
             result.append("  \(g.definitions)/\(g.members.count) определений · ID типов \(g.typeIDs), методов \(g.methodIDs), полей \(g.fieldIDs) · в других DEX: \(g.crossDEXTypes)/\(g.crossDEXMethods)/\(g.crossDEXFields).")
@@ -132,67 +135,119 @@ enum UniversalSDKDEXReview {
         return audit
     }
 
-    static func scan(apk:URL,archive:APKArchive,expected:Set<String>,batches:[[String]],
-                     progress:(Int,Int)->Void) -> UniversalSDKDEXAudit {
-        let names = archive.dex.sorted()
-        var audit = UniversalSDKDEXAudit()
-        audit.expectedDEX = names.count; audit.expectedClasses = expected.count
-        guard !names.isEmpty,names.count <= maxDEX,expected.count <= maxClasses else {
-            audit.error = "Превышен лимит DEX или отсутствует инвентарь."; return audit
+    /// One sequential, run-local consumer. Resource analysis may supply
+    /// already extracted bytes; no raw DEX buffer is retained here.
+    /// A failed structural scan never aborts the independent resource scan.
+    final class ScanSession {
+        private let archive:APKArchive
+        private let expected:Set<String>
+        private let batches:[[String]]
+        private let names:[String]
+        private let targets:Set<String>
+        private var audit = UniversalSDKDEXAudit()
+        private var inventory:[String:FileInventory] = [:]
+        private var allClasses = Set<String>()
+        private var ids = 0, descriptorBytes = 0
+        private var dispatch = UniversalSDKDispatchReview.Index()
+
+        init(archive:APKArchive,expected:Set<String>,batches:[[String]]) {
+            self.archive = archive
+            self.expected = expected
+            self.batches = batches
+            names = archive.dex.sorted()
+            targets = Set(batches.prefix(UniversalSDKCleanup.maxExamples).flatMap { $0 })
+            audit.expectedDEX = names.count; audit.expectedClasses = expected.count
+            audit.sharedDEXReads = 0; audit.separateDEXReads = 0
+            dispatch.watch(targets)
+            if names.isEmpty || names.count > maxDEX || expected.count > maxClasses {
+                audit.error = "Превышен лимит DEX или отсутствует инвентарь."
+            }
         }
-        let targets = Set(batches.prefix(UniversalSDKCleanup.maxExamples).flatMap { $0 })
-        var inventory:[String:FileInventory] = [:], allClasses = Set<String>()
-        var ids = 0, descriptorBytes = 0
-        var dispatch = UniversalSDKDispatchReview.Index()
-        dispatch.watch(targets)
-        do {
-            for name in names {
-                guard let entry = archive.entries[name],entry.size <= UInt64(GISMusicDEX.maxDexBytes),
-                      entry.size <= maxTotal-audit.bytesScanned else { throw invalid }
-                let data = try APKInspector.readEntry(apk,name:name,maxBytes:GISMusicDEX.maxDexBytes)
-                guard UInt64(data.count) == entry.size else { throw invalid }
-                audit.bytesScanned += entry.size
-                var file = FileInventory()
-                func account(_ key:String) throws {
-                    guard ids < maxIDs,key.utf8.count <= maxDescriptorBytes-descriptorBytes else { throw invalid }
-                    ids += 1; descriptorBytes += key.utf8.count
-                }
-                var duplicate = false
+
+        private func account(_ key:String) throws {
+            guard ids < maxIDs,key.utf8.count <= maxDescriptorBytes-descriptorBytes else { throw invalid }
+            ids += 1; descriptorBytes += key.utf8.count
+        }
+
+        private func size(_ name:String) throws -> UInt64 {
+            guard let entry = archive.entries[name],entry.size <= UInt64(GISMusicDEX.maxDexBytes),
+                  entry.size <= maxTotal-audit.bytesScanned else { throw invalid }
+            return entry.size
+        }
+
+        private func fail() {
+            audit.scannedClasses = allClasses.count
+            audit.error = "Не удалось полностью разобрать исходные таблицы DEX."
+        }
+
+        func consume(_ name:String,_ data:Data,shared:Bool) {
+            guard audit.error == nil else { return }
+            do {
+                guard audit.scannedDEX < names.count,names[audit.scannedDEX] == name,
+                      UInt64(data.count) == (try size(name)) else { throw invalid }
+                if shared { audit.sharedDEXReads = (audit.sharedDEXReads ?? 0)+1 }
+                else { audit.separateDEXReads = (audit.separateDEXReads ?? 0)+1 }
+                audit.bytesScanned += UInt64(data.count)
+                var file = FileInventory(), duplicate = false
                 _ = try GISMusicDEX.inspect(data,name:name,visitClass:{
-                    if allClasses.count >= maxClasses || !allClasses.insert($0).inserted { duplicate = true }
+                    if self.allClasses.count >= maxClasses || !self.allClasses.insert($0).inserted { duplicate = true }
                     if !duplicate { file.classes.insert($0) }
                 },visitType:{
                     let cls = String($0.drop(while:{ $0 == "[" }))
-                    if targets.contains(cls) { file.types.insert(cls) }
+                    if self.targets.contains(cls) { file.types.insert(cls) }
                 },visitMethod:{ key,value in
-                    dispatch.method(key,flags:value.flags)
+                    self.dispatch.method(key,flags:value.flags)
                 },visitField:{ key,value in
-                    dispatch.field(key,value:value)
+                    self.dispatch.field(key,value:value)
                 },visitShape:{ key,value in
-                    dispatch.shape(key,value)
+                    self.dispatch.shape(key,value)
                 },visitMemberID:{ key,method in
-                    guard let cls = owner(key),targets.contains(cls) else { return }
-                    try account(key)
+                    guard let cls = owner(key),self.targets.contains(cls) else { return }
+                    try self.account(key)
                     if method { file.methods.insert(key) } else { file.fields.insert(key) }
                 },visitAllShapes:true,memberOwnerFilter:{ _ in true },memberIDOwnerFilter:targets.contains,
                    resolveAllCodeTargets:true,visitDependencyCode:{ caller,words,count,fieldCount,resolve,resolveField in
                     try withoutActuallyEscaping(resolveField) { fieldResolver in
-                        try dispatch.body(words,methodCount:count,caller:caller,fieldCount:fieldCount,resolveField:fieldResolver,resolve:resolve)
+                        try self.dispatch.body(words,methodCount:count,caller:caller,fieldCount:fieldCount,resolveField:fieldResolver,resolve:resolve)
                     }
                 })
                 guard !duplicate else { throw invalid }
                 inventory[name] = file
-                audit.scannedDEX += 1; progress(audit.scannedDEX,names.count)
+                audit.scannedDEX += 1
+            } catch { fail() }
+        }
+
+        /// Complete the exact original traversal if the resource consumer
+        /// stopped early (including no named resource candidates).
+        func finish(read:(String,Int)throws->Data,progress:(Int,Int)->Void) -> UniversalSDKDEXAudit {
+            if audit.scannedDEX > 0 { progress(audit.scannedDEX,names.count) }
+            while audit.error == nil,audit.scannedDEX < names.count {
+                let name = names[audit.scannedDEX]
+                do {
+                    _ = try size(name)
+                    let data = try read(name,GISMusicDEX.maxDexBytes)
+                    consume(name,data,shared:false)
+                    if audit.error == nil { progress(audit.scannedDEX,names.count) }
+                } catch { fail() }
             }
-            var result = summarize(inventory,expected:expected,batches:batches)
-            result.bytesScanned = audit.bytesScanned
-            result.dispatch = dispatch.finish(expected:expected.count,inventoryComplete:result.complete)
-            return result
-        } catch {
-            audit.scannedClasses = allClasses.count
-            audit.error = "Не удалось полностью разобрать исходные таблицы DEX."
+            if audit.error == nil {
+                var result = summarize(inventory,expected:expected,batches:batches)
+                result.bytesScanned = audit.bytesScanned
+                result.sharedDEXReads = audit.sharedDEXReads
+                result.separateDEXReads = audit.separateDEXReads
+                result.dispatch = dispatch.finish(expected:expected.count,inventoryComplete:result.complete)
+                return result
+            }
             audit.dispatch = dispatch.finish(expected:expected.count,inventoryComplete:false)
             return audit
         }
+    }
+
+    static func scan(apk:URL,archive:APKArchive,expected:Set<String>,batches:[[String]],
+                     progress:(Int,Int)->Void) -> UniversalSDKDEXAudit {
+        let session = ScanSession(archive:archive,expected:expected,batches:batches)
+        return session.finish(read:{ name,limit in
+            try APKInspector.readEntry(apk,name:name,maxBytes:limit)
+        },progress:progress)
     }
 }

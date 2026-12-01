@@ -438,16 +438,23 @@ enum UniversalAds {
                 }
             }
         }
+        let dexSession = archive.map { inventory in
+            UniversalSDKDEXReview.ScanSession(archive:inventory,expected:owners,
+                batches:dependencyAudit.cleanup?.batches.map(\.members) ?? [])
+        }
         let resourceAudit = archive.flatMap { inventory in
             sourceAPK.map { apk in
                 UniversalSDKResources.scan(apk:apk,archive:inventory,root:root,
-                    manifest:startupPlan.updated ?? manifest,progress:nativeProgress)
+                    manifest:startupPlan.updated ?? manifest,observeDEX:{ name,data in
+                        dexSession?.consume(name,data,shared:true)
+                    },progress:nativeProgress)
             }
         }
-        let dexAudit = archive.flatMap { inventory in
-            sourceAPK.map { apk in
-                UniversalSDKDEXReview.scan(apk:apk,archive:inventory,expected:owners,
-                    batches:dependencyAudit.cleanup?.batches.map(\.members) ?? [],progress:nativeProgress)
+        let dexAudit = sourceAPK.flatMap { apk in
+            dexSession.map { session in
+                session.finish(read:{ name,limit in
+                    try APKInspector.readEntry(apk,name:name,maxBytes:limit)
+                },progress:nativeProgress)
             }
         }
         let memberAudit = members.finish(expected:total,archive:archive)

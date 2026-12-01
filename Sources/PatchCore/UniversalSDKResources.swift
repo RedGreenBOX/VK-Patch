@@ -89,6 +89,7 @@ enum UniversalSDKResources {
     }
 
     static func scan(apk: URL,archive: APKArchive,root: URL,manifest: Data,
+                     observeDEX: ((String,Data)->Void)? = nil,
                      progress: (Int,Int)->Void) -> UniversalSDKResourceAudit {
         var report = UniversalSDKResourceAudit()
         guard archive.entries["resources.arsc"] != nil else {
@@ -132,6 +133,7 @@ enum UniversalSDKResources {
                 let dex = try APKInspector.readEntry(apk,name:path,maxBytes:Int(maxFile))
                 guard UInt64(dex.count) == size,dex.count >= 112,
                       dex.prefix(4).elementsEqual([0x64,0x65,0x78,0x0a]) else { throw invalid }
+                observeDEX?(path,dex)
                 dexRoots.formUnion(try inspect(dex))
                 report.dexScanned += 1
             }

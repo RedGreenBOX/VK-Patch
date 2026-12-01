@@ -1,3 +1,8 @@
+# 0.131.0
+
+- Share sequential source DEX buffers between existing resource and structural SDK audits; complete unread entries through the original bounded fallback.
+- Keep independent failure states and final APK verification, report shared/separate reads. No persistent DEX cache or new modification rules. Regression fixtures added; CI deferred.
+
 # 0.130.0
 
 - Share bounded per-DEX prototype decoding and lazily materialized code words among existing visitors; cache exhaustion falls back to normal decoding.
