@@ -27,12 +27,16 @@ enum CompatibilityCatalog {
         .mapValues { Set($0.map(\.ruleID)) }
 
     static func expected(_ patch: Patch) -> Set<String> { rulesByPatch[patch] ?? [] }
-    static func assess(selected: [Patch], hits: [Hit], candidates: [Hit], profile: ApplicationProfile? = nil) -> [Compatibility] {
+    static func assess(selected: [Patch], hits: [Hit], candidates: [Hit], profile: ApplicationProfile? = nil, versionCode: String? = nil) -> [Compatibility] {
         let rules = Dictionary(grouping: hits, by: \.patch)
         let leads = Dictionary(grouping: candidates, by: \.patch)
         return selected.map { patch in
             let groups = Dictionary(grouping: (rules[patch] ?? []).compactMap(\.ruleID), by: { $0 })
             var expected = expected(patch)
+            if patch == .vkSmartFeed {
+                let exact = Set(VKChronology62293.sites.map(VKChronology62293.id))
+                expected = versionCode == "62293" || !Set(groups.keys).isDisjoint(with: exact) ? exact : [VKNewsfeedProfile.smartID]
+            }
             if profile == .video { expected.remove(VKFeatureRules.clipsTabID) }
             if profile == .maxMessenger && patch == .videoMyTracker { expected = MAX6936Profile.eventIDs }
             if let policy = PrivacyCallSites.policyIDs[patch] {

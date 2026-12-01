@@ -93,7 +93,7 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .video: return "Флаги и списки рекламных пауз видео"
     case .feed: return "Фильтрация рекламных DTO в списке публикаций"
     case .vkRecommendations: return "Фильтрует явно выделенные типы рекомендаций в ответе новостной ленты, не удаляя обычные записи. Требует совпадения структуры APK."
-    case .vkSmartFeed: return "Отключает локальный флаг умной ленты либо включает явный локальный флаг хронологии. Серверная сортировка не гарантируется."
+    case .vkSmartFeed: return "Для подтверждённых версий принудительно выбирает порядок recent в локальной настройке и параметрах запросов ленты. Серверное поведение требует проверки."
     case .vkOldDesign: return "Отключает Compose-версию верхней панели главной ленты и раздела обзора. Только при подтверждённых точках переключения."
     case .vkNewDesign: return "Включает Compose-версию верхней панели главной ленты и раздела обзора. Только при подтверждённых точках переключения."
     case .clips: return "Фильтрация рекламных DTO в рекомендованных клипах"
@@ -393,6 +393,7 @@ public enum Engine {
             }
             scanPopups = selected.contains(.vkPopups)
             scanSmartFeed = selected.contains(.vkSmartFeed)
+            if scanSmartFeed { identities.formUnion(VKChronology62293.sites) }
             if selected.contains(.vkClips) {
                 let rule = VKFeatureRules.clipsRecommendation
                 identities.insert(rule.owner + "->" + rule.constructor)
@@ -478,6 +479,13 @@ public enum Engine {
             }
             guard plan.includesMethod(cls: cls, signature: sig) else {
                 out += lines[i...end]
+                i = end + 1
+                continue
+            }
+            if selected.contains(.vkSmartFeed),
+               let replacement = VKChronology62293.transform(cls: cls, signature: sig, modifiers: words, body: Array(body)) {
+                out += [lines[i]] + replacement + [lines[end]]
+                hits.append(Hit(patch: .vkSmartFeed, file: file, target: cls + "->" + sig, ruleID: VKChronology62293.id(cls + "->" + sig)))
                 i = end + 1
                 continue
             }
@@ -817,7 +825,7 @@ public enum Engine {
         progress?(scanned, hits.count, "Сканирование завершено: \(scanned) файлов за \(String(format: "%.2f", scanDuration)) с · \(workers) потоков.")
         progress?(scanned, hits.count, "Проверка полноты и конфликтов правил…")
         let selection = Patch.allCases.filter { selected.contains($0) }
-        var report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: actualIdentity?.versionName ?? element?.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: actualIdentity?.versionCode ?? element?.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates, profile: profile), strict: strict)
+        var report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: actualIdentity?.versionName ?? element?.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: actualIdentity?.versionCode ?? element?.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates, profile: profile, versionCode: actualIdentity?.versionCode ?? element?.attribute(forLocalName: "versionCode", uri: android)?.stringValue), strict: strict)
         if !analysisOnly {
             let approved = report.canApply ? selected : compatibleOnly && strict ? Set(report.compatiblePatches) : []
             if !approved.isEmpty {

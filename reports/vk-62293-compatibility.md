@@ -39,3 +39,7 @@ classes12.dex: the exact MAIN_FEED_COMPOSE_TOP_BAR boolean is read in HomeFragme
 ## Limits
 
 No full Smali disassembly, Swift end-to-end Engine.inspect, APK rebuild, device launch or runtime smoke test was performed on the supplied 62293 APK during this static audit. The original signed APK is unchanged. Full compatibility is not established.
+
+## Confirmed chronological request selectors
+
+Further instruction inspection found NewsfeedSettingsFragment.onCreate maps Lxsna/m2h0;->j()Z to the values top and recent. The static getter reads feed_newsfeed/newsfeed_is_top through SharedPreferences and AtomicReference. Two legacy constructors (cah0 and dah0) set feed_type or forced_feed_type using the literal values recent and top. Two code-generated request methods (ysh0.f/m) forward existing optional feed_type and forced_feed_type arguments into the parameter builder. The strict 62293 smart-feed profile now expects all five sites. It returns false for the local top preference, replaces top with recent in the legacy requests, and replaces the value forwarded by the code-generated requests with recent when that parameter is already present. No endpoint, section, source_ids, pagination, or absent optional parameter is changed. Device/network verification remains necessary; server can ignore the selected order. The exact matches are guarded and other builds without a complete match are rejected by strict preflight.

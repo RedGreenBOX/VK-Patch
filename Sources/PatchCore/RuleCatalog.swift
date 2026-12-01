@@ -22,6 +22,7 @@ public enum RuleCatalog {
         entries += VKFeatureRules.rules.map { CatalogEntry(patch: .vkPopups, ruleID: $0.id) }
         entries.append(CatalogEntry(patch: .vkRecommendations, ruleID: VKNewsfeedProfile.recommendationID))
         entries.append(CatalogEntry(patch: .vkSmartFeed, ruleID: VKNewsfeedProfile.smartID))
+        entries += VKChronology62293.sites.map { CatalogEntry(patch: .vkSmartFeed, ruleID: VKChronology62293.id($0)) }
         for patch in [Patch.vkOldDesign, .vkNewDesign] {
             entries += VKDesignProfile.sites.map { CatalogEntry(patch: patch, ruleID: VKDesignProfile.id(patch, $0)) }
         }
