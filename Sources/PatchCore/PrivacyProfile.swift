@@ -44,6 +44,7 @@ enum PrivacyProfile {
         case yandexCrashlyticsAutoEnable
         case yandexPushNonFatal
         case yandexVoiceAnalytics
+        case yandexEnterpriseStats
     }
     struct Rule {
         let patch: Patch
@@ -213,6 +214,9 @@ enum PrivacyProfile {
         case .sequenceQueue, .sequenceSender:
             guard !isStatic, let instructions = SequenceTelemetryProfile.replacement(rule: rule, code: instructions) else { return nil }
             replacement = Array(instructions.prefix(1)) + parsed.metadata + Array(instructions.dropFirst())
+        case .yandexEnterpriseStats:
+            guard !isStatic, let body = YandexEnterpriseStatsProfile.transform(registers: parsed.registers, code: parsed.code) else { return nil }
+            replacement = [parsed.registers] + parsed.metadata + body
         case .yandexVoiceAnalytics:
             guard isStatic, let body = YandexVoiceAnalyticsProfile.transform(signature: signature, registers: parsed.registers, code: parsed.code) else { return nil }
             replacement = [parsed.registers] + parsed.metadata + body
