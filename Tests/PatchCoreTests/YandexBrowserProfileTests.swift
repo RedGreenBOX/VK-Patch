@@ -209,7 +209,7 @@ final class YandexBrowserProfileTests: XCTestCase {
         let owner = YandexBrowser1928364978Profile.owner
         let config = "Lio/appmetrica/analytics/impl/F0;->c()Lio/appmetrica/analytics/impl/Bd;"
         let delegate = "Lio/appmetrica/analytics/impl/Bd;->setUserProfileID(Ljava/lang/String;)V"
-        let input = ".class public " + owner + "\n.super Ljava/lang/Object;\n.method public static d(" + owner + "Ljava/lang/String;)V\n    .locals 0\n    invoke-static {}, " + config + "\n    move-result-object p0\n    invoke-interface {p0, p1}, " + delegate + "\n    return-void\n.end method\n"
+        let input = ".class public " + owner + "\n.super Ljava/lang/Object;\n.method public static d(" + owner + "Ljava/lang/String;)V\n    .locals 0\n    iget-object p0, p0, Lio/appmetrica/analytics/impl/D2;->a:Lio/appmetrica/analytics/impl/G0;\n    invoke-virtual {p0}, Ljava/lang/Object;->getClass()Ljava/lang/Class;\n    invoke-static {}, " + config + "\n    move-result-object p0\n    invoke-interface {p0, p1}, " + delegate + "\n    return-void\n.end method\n"
         let (output, hits) = Engine.transformSmali(input, selected: [.yandexMetricaContext], file: "fixture", structuralOnly: true)
         XCTAssertEqual(hits.count, 1)
         XCTAssertFalse(output.contains(delegate))

@@ -268,6 +268,12 @@ enum PrivacyProfile {
             guard signature.hasSuffix(")V"), !signature.hasPrefix("<"), isStatic == (cls == metrica), !instructions.isEmpty else { return nil }
             replacement = ["    .locals 0"] + parsed.metadata + ["    return-void"]
         case let .guardedNoReport(expectedStatic, markers):
+            if cls == YandexBrowser1928364978Profile.owner &&
+                (rule.patch == .yandexMetrica || rule.patch == .yandexMetricaContext) {
+                guard let target = markers.last,
+                      YandexMetricaDispatchStructure.matches(signature: signature, target: target,
+                                                             registers: parsed.registers, code: parsed.code) else { return nil }
+            }
             guard isStatic == expectedStatic, signature.hasSuffix(")V"),
                   markers.allSatisfy({ marker in instructions.contains(where: { line in
                       guard line.hasPrefix("invoke-"), let range = line.range(of: "}, ") else { return false }
