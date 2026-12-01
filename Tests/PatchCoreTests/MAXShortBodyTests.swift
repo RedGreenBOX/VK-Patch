@@ -12,17 +12,49 @@ final class MAXShortBodyTests: XCTestCase {
         XCTAssertNotEqual(x,z)
     }
 
-    func testRejectsStringsPayloadsAndUnsupportedBodies() throws {
+    func testRejectsNonASCIIStringsPayloadsAndUnsupportedBodies() throws {
         func decode(_ words: [UInt16], registers: Int = 1, incoming: Int = 0, tries: Int = 0) throws -> MAXShortBody.Body? {
             try MAXShortBody.decode(registers:registers,incoming:incoming,tries:tries,words:words) { _,_ in "Ltest/A;" }
         }
         XCTAssertNotNil(try decode([0x000e],registers:0))
-        XCTAssertNil(try decode([0x001a,1,0x000e]))
+        XCTAssertNotNil(try decode([0x001a,1,0x000e]))
+        XCTAssertNil(try MAXShortBody.decode(registers:1,incoming:0,tries:0,words:[0x001a,1,0x000e]) { _,_ in "не ASCII" })
         XCTAssertNil(try decode([0x0100]))
         XCTAssertNil(try decode([0x000e],tries:1))
         XCTAssertNil(try decode([0x000e],registers:0,incoming:1))
-        XCTAssertNil(try decode(Array(repeating:0,count:33)))
+        XCTAssertNil(try decode(Array(repeating:0,count:65)))
         XCTAssertNil(try MAXShortBody.decode(registers:1,incoming:0,tries:0,words:[0x001c,1,0x0011]) { _,_ in "Ltest/非;" })
+    }
+
+    func testEquivalentMoveConstAndWideEncodings() throws {
+        func body(_ words: [UInt16], registers: Int = 4) throws -> MAXShortBody.Body {
+            try XCTUnwrap(MAXShortBody.decode(registers:registers,incoming:0,tries:0,words:words) { _,_ in "" })
+        }
+        XCTAssertEqual(try body([0x2101,0x000e]), try body([0x0102,2,0x000e]))
+        XCTAssertEqual(try body([0x2101,0x000e]), try body([0x0003,1,2,0x000e]))
+        XCTAssertEqual(try body([0xf012,0x000f]), try body([0x0013,0xffff,0x000f]))
+        XCTAssertEqual(try body([0x0015,0x8000,0x000f]), try body([0x0014,0,0x8000,0x000f]))
+        XCTAssertEqual(try body([0x0016,0xffff,0x0010]), try body([0x0018,0xffff,0xffff,0xffff,0xffff,0x0010]))
+        XCTAssertEqual(try body([0x0019,0x8000,0x0010]), try body([0x0018,0,0,0,0x8000,0x0010]))
+        XCTAssertNotEqual(try body([0x1012,0x000f]), try body([0x2012,0x000f]))
+        XCTAssertNil(try MAXShortBody.decode(registers:1,incoming:0,tries:0,words:[0x0016,1,0x0010]) { _,_ in "" })
+    }
+
+    func testInvokeRangeAndStringReferences() throws {
+        func body(_ words: [UInt16], value: String) throws -> MAXShortBody.Body {
+            try XCTUnwrap(MAXShortBody.decode(registers:4,incoming:0,tries:0,words:words) { _,_ in value })
+        }
+        let method = "Ltest/A;->f(I)V"
+        XCTAssertEqual(try body([0x206e,1,0x0021,0x000e],value:method),
+                       try body([0x0274,9,1,0x000e],value:method))
+        XCTAssertNotEqual(try body([0x206e,1,0x0021,0x000e],value:method),
+                          try body([0x0274,9,0,0x000e],value:method))
+        XCTAssertEqual(try body([0x001a,1,0x000e],value:"a b"),
+                       try body([0x001b,1,1,0x000e],value:"a b"))
+        XCTAssertNotEqual(try body([0x001a,1,0x000e],value:"a b"),
+                          try body([0x001b,1,1,0x000e],value:"a  b"))
+        XCTAssertNotNil(try body([0x001a,1,0x000e],value:""))
+        XCTAssertNil(try MAXShortBody.decode(registers:2,incoming:0,tries:0,words:[0x0274,1,1,0x000e]) { _,_ in method })
     }
 
     func testCoverageAndDifferencesAreReportedSeparately() throws {

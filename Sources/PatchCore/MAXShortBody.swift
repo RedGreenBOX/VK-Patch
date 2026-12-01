@@ -19,7 +19,7 @@ public struct MAXShortBodyAudit: Codable, Sendable {
 }
 
 enum MAXShortBody {
-    static let maxUnits = 32
+    static let maxUnits = 64
     static let maxBodies = 100_000
     static let maxOps = 750_000
     static let maxReferenceBytes = 64 * 1024 * 1024
@@ -54,14 +54,110 @@ enum MAXShortBody {
         var supported = true
         guard let decoded = try MAXPartialDEX.decode(registers: registers, incoming: incoming,
             tries: tries, words: words, shortBody: true, resolve: { kind, index in
-                if case .string = kind { supported = false; return "" }
                 let symbol = try resolve(kind, index)
-                if symbol.isEmpty || !symbol.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) {
+                if case .string = kind {
+                    // Only losslessly decoded ASCII strings. Their contents
+                    // are never copied to the report (only method IDs).
+                    if symbol.utf8.count > 4096 || !symbol.utf8.allSatisfy({ (1...127).contains($0) }) {
+                        supported = false
+                    }
+                } else if symbol.isEmpty || !symbol.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) {
                     supported = false
                 }
                 return symbol
             }), supported else { return nil }
-        return .init(registers: decoded.registers, incoming: decoded.incoming, ops: decoded.ops)
+        var ops: [MAXPartialDEX.Op] = []
+        ops.reserveCapacity(decoded.ops.count)
+        for op in decoded.ops {
+            guard let normalized = normalize(op, registers: registers) else { return nil }
+            ops.append(normalized)
+        }
+        return .init(registers: decoded.registers, incoming: decoded.incoming, ops: ops)
+    }
+
+    // Normalize only equivalent encoding forms in diagnostic bodies.
+    // The exact target-rule verifier retains the original instruction words.
+    static func normalize(_ op: MAXPartialDEX.Op, registers: Int) -> MAXPartialDEX.Op? {
+        let w = op.words
+        guard let first = w.first else { return nil }
+        let opcode = Int(first & 0xff)
+        var result = op
+        func valid(_ register: UInt16, wide: Bool = false) -> Bool {
+            Int(register) + (wide ? 1 : 0) < registers
+        }
+        switch opcode {
+        case 0x01...0x09:
+            let base = ((opcode - 1) / 3) * 3 + 1
+            let form = opcode - base
+            let destination: UInt16
+            let source: UInt16
+            switch form {
+            case 0:
+                guard w.count == 1 else { return nil }
+                destination = (first >> 8) & 15; source = first >> 12
+            case 1:
+                guard w.count == 2 else { return nil }
+                destination = first >> 8; source = w[1]
+            default:
+                guard w.count == 3, first >> 8 == 0 else { return nil }
+                destination = w[1]; source = w[2]
+            }
+            guard valid(destination, wide: base == 4), valid(source, wide: base == 4) else { return nil }
+            result.words = [UInt16(base), destination, source]
+        case 0x12...0x19:
+            let wide = opcode >= 0x16
+            let destination = opcode == 0x12 ? (first >> 8) & 15 : first >> 8
+            guard valid(destination, wide: wide) else { return nil }
+            let value: UInt64
+            switch opcode {
+            case 0x12:
+                guard w.count == 1 else { return nil }
+                let nibble = Int64(first >> 12)
+                value = UInt64(bitPattern: nibble >= 8 ? nibble - 16 : nibble)
+            case 0x13, 0x16:
+                guard w.count == 2 else { return nil }
+                value = UInt64(bitPattern: Int64(Int16(bitPattern: w[1])))
+            case 0x14, 0x17:
+                guard w.count == 3 else { return nil }
+                let bits = UInt32(w[1]) | (UInt32(w[2]) << 16)
+                value = UInt64(bitPattern: Int64(Int32(bitPattern: bits)))
+            case 0x15:
+                guard w.count == 2 else { return nil }
+                value = UInt64(w[1]) << 16
+            case 0x18:
+                guard w.count == 5 else { return nil }
+                value = UInt64(w[1]) | (UInt64(w[2]) << 16) | (UInt64(w[3]) << 32) | (UInt64(w[4]) << 48)
+            case 0x19:
+                guard w.count == 2 else { return nil }
+                value = UInt64(w[1]) << 48
+            default: return nil
+            }
+            result.words = [wide ? 0x18 : 0x14, destination, UInt16(truncatingIfNeeded: value),
+                            UInt16(truncatingIfNeeded: value >> 16)]
+            if wide {
+                result.words += [UInt16(truncatingIfNeeded: value >> 32), UInt16(truncatingIfNeeded: value >> 48)]
+            }
+        case 0x6e...0x72, 0x74...0x78:
+            // Decoder has already replaced the DEX method index with a
+            // symbolic reference; words now contain opcode and register word.
+            guard w.count == 2, op.reference != nil else { return nil }
+            let range = opcode >= 0x74
+            let count = range ? Int(first >> 8) : Int(first >> 12)
+            let arguments: [UInt16]
+            if range {
+                guard count <= registers, count == 0 || Int(w[1]) <= registers - count else { return nil }
+                arguments = (0..<count).map { w[1] + UInt16($0) }
+            } else {
+                guard count <= 5 else { return nil }
+                let packed = w[1]
+                arguments = Array([packed & 15, (packed >> 4) & 15, (packed >> 8) & 15,
+                                   packed >> 12, (first >> 8) & 15].prefix(count))
+            }
+            guard arguments.allSatisfy({ valid($0) }) else { return nil }
+            result.words = [UInt16(range ? opcode - 6 : opcode), UInt16(count)] + arguments
+        default: break
+        }
+        return result
     }
 
     static func compare(original: Inventory, rebuilt: Inventory, originalCodeMethods: Int) -> MAXShortBodyAudit {

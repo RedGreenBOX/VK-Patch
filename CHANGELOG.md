@@ -1,3 +1,8 @@
+# 0.104.0
+
+- Expand MAX non-target diagnostic body comparison to 64 code units; support exact bounded ASCII DEX strings without exposing values, normalize equivalent move/const/wide/invoke encodings.
+- Preserve strict target verification and existing inventory limits. Add regression tests and independent source coverage estimate (not a rebuild result). No new patches or Android verification.
+
 # 0.103.0
 
 - Add bounded cleanup-batch review of weakly connected unprotected SDK classes, including singleton and acyclic groups; reject incoming retained edges, unresolved references, incomplete binary coverage and dynamic loading indicators.
