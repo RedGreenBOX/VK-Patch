@@ -42,10 +42,10 @@ enum UniversalDEXBodyReview {
 
     /// Capture method text only for the already edited classes. This
     /// conservatively excludes even comment-only changes in a method.
-    static func methods(_ source:String) -> [String:String]? {
+    static func methods(_ source:String) -> [String:Substring]? {
         guard source.utf8.count <= maxSourceBytes else { return nil }
         var owner:String?, current:String?, start:String.Index?
-        var result:[String:String] = [:]
+        var result:[String:Substring] = [:]
         var cursor = source.startIndex
         while cursor < source.endIndex {
             let end = source[cursor...].firstIndex(where:\.isNewline) ?? source.endIndex
@@ -63,7 +63,7 @@ enum UniversalDEXBodyReview {
             } else if line == ".end method" {
                 guard let key = current,let begin = start,result[key] == nil,
                       result.count < maxChanged else { return nil }
-                result[key] = String(source[begin..<end])
+                result[key] = source[begin..<end]
                 current = nil; start = nil
             }
             cursor = end == source.endIndex ? end : source.index(after:end)
@@ -91,7 +91,7 @@ enum UniversalDEXBodyReview {
             for key in Set(a.keys).intersection(b.keys).sorted() where a[key] != b[key] {
                 changed.insert(key)
                 if !localLimited,let old = a[key],let new = b[key],
-                   let edit = UniversalDEXLocalEditReview.plan(method:key,before:old,after:new) {
+                   let edit = UniversalDEXLocalEditReview.plan(method:key,before:String(old),after:String(new)) {
                     let flow = (edit.branches?.count ?? 0)+(edit.regions ?? []).reduce(0) { $0+1+$1.handlers.count }
                     let payload = UniversalDEXPayloadReview.cost(edit.tables ?? []) ?? UniversalDEXLocalEditReview.maxFlowEntries+1
                     if localEdits.count < UniversalDEXLocalEditReview.maxMethods,

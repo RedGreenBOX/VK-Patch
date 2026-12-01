@@ -2,6 +2,15 @@ import Foundation
 import XCTest
 @testable import PatchCore
 final class UniversalDEXBodyReviewTests:XCTestCase {
+    func testMethodSlicesAndCRLF() throws {
+        let source = ".class public Lexample/Main;\r\n.method public a()V\r\n.locals 0\r\nreturn-void\r\n.end method\r\n.method public b()V\r\n.locals 0\r\nreturn-void\r\n.end method\r\n"
+        let methods = try XCTUnwrap(UniversalDEXBodyReview.methods(source))
+        XCTAssertEqual(methods.count,2)
+        XCTAssertEqual(methods["Lexample/Main;->a()V"].map(String.init),".method public a()V\r\n.locals 0\r\nreturn-void\r\n.end method")
+        XCTAssertNil(UniversalDEXBodyReview.methods(source+".method public a()V\n.end method"))
+        XCTAssertNil(UniversalDEXBodyReview.methods(source+".method public c()V"))
+    }
+
     func testPlanDistinguishesMethods() {
         let before = ".class public Lexample/Main;\n.method public a()V\n.locals 0\nreturn-void\n.end method\n.method public b()V\n.locals 0\nreturn-void\n.end method\n"
         let after = before.replacingOccurrences(of:".method public a()V\n.locals 0",with:".method public a()V\n.locals 1")

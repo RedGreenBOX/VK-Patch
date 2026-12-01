@@ -1,3 +1,8 @@
+# 0.134.0
+
+- Use source-backed method slices for body planning; reuse file metadata keys and SDK definition sets.
+- Release completed Smali working indexes before DEX analysis and avoid a temporary sorted file array. Preserve pre-write validation. Regression fixtures added; CI deferred, performance not measured.
+
 # 0.133.0
 
 - Release completed SDK scan working indexes and reuse the final report on repeated finish calls.

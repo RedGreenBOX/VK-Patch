@@ -299,6 +299,7 @@ enum UniversalAds {
         }
         guard actual == identity, !identity.isSplit else { throw invalid }
         let keys: [URLResourceKey] = [.isDirectoryKey,.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]
+        let resourceKeys = Set(keys)
         let dirs = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: keys)
             .filter { $0.lastPathComponent == "smali" || $0.lastPathComponent.hasPrefix("smali_classes") }
         guard Set(dirs.map(\.lastPathComponent)) == Set(expected.keys) else { throw invalid }
@@ -317,14 +318,14 @@ enum UniversalAds {
         let total = expected.values.reduce(0,+)
         for dir in dirs.sorted(by: { $0.path < $1.path }) {
             let prefix = rootPath + "/" + dir.lastPathComponent + "/"
-            let info = try dir.resourceValues(forKeys: Set(keys))
+            let info = try dir.resourceValues(forKeys: resourceKeys)
             guard info.isDirectory == true, info.isSymbolicLink != true,
                   Engine.scanPath(dir.resolvingSymlinksInPath().path) + "/" == prefix else { throw invalid }
             var failed = false, count = 0
             guard let entries = fm.enumerator(at: dir, includingPropertiesForKeys: keys, options: [],
                 errorHandler: { _, _ in failed = true; return false }) else { throw invalid }
             for case let file as URL in entries {
-                let info = try file.resourceValues(forKeys: Set(keys))
+                let info = try file.resourceValues(forKeys: resourceKeys)
                 guard info.isSymbolicLink != true else { throw invalid }
                 if info.isDirectory == true { continue }
                 let path = Engine.scanPath(file.path)
@@ -370,9 +371,12 @@ enum UniversalAds {
         }
         guard scanned == total else { throw invalid }
         progress(scanned, total)
-        let summaries = forwarding.resolve()
-        let methodPlans = changes.map { UniversalTelemetryMethods.candidates(before:$0.before,after:$0.after) }
-        let methodCandidates = methodPlans.flatMap { $0 }
+        var summaries = forwarding.resolve()
+        let wrapperCandidates = forwarding.candidates.count
+        let wrappersTruncated = forwarding.truncated
+        forwarding = .init()
+        var methodPlans = changes.map { UniversalTelemetryMethods.candidates(before:$0.before,after:$0.after) }
+        var methodCandidates = methodPlans.flatMap { $0 }
         var methodIndex = UniversalTelemetryMethods.Index(methodCandidates)
         var methodAudit = UniversalTelemetryMethodAudit()
         methodAudit.candidates = methodCandidates.count
@@ -381,8 +385,9 @@ enum UniversalAds {
         var storageAudit = UniversalStorageAudit()
         cfgAudit.expectedClasses = total
         if !flowFiles.isEmpty {
-            for item in flowFiles.sorted(by: { $0.relative < $1.relative }) {
-                let info = try item.url.resourceValues(forKeys: Set(keys))
+            flowFiles.sort { $0.relative < $1.relative }
+            for item in flowFiles {
+                let info = try item.url.resourceValues(forKeys: resourceKeys)
                 guard info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == item.size,
                       Engine.scanPath(item.url.resolvingSymlinksInPath().path) == rootPath + "/" + item.relative else { throw invalid }
                 let source = try String(contentsOf:item.url,encoding:.utf8)
@@ -399,19 +404,26 @@ enum UniversalAds {
         }
         privacy?.controlFlow = cfgAudit
         privacy?.storageFlow = storageAudit
-        privacy?.interprocedural = .init(wrapperCandidates:forwarding.candidates.count,
-            resolvedWrappers:summaries.count,scannedClasses:flowScanned,expectedClasses:total,truncated:forwarding.truncated)
+        privacy?.interprocedural = .init(wrapperCandidates:wrapperCandidates,
+            resolvedWrappers:summaries.count,scannedClasses:flowScanned,expectedClasses:total,truncated:wrappersTruncated)
+        summaries.removeAll(keepingCapacity:false)
+        if !reviewMarkers || markerFiles.isEmpty || markerOverflow {
+            flowFiles.removeAll(keepingCapacity:false)
+        }
         if let archive { privacy?.inspectArchive(root:root,archive:archive,progress:nativeProgress) }
         let startupPlan = try UniversalStartup.plan(manifest,owners:owners,apply:apply && categories.contains(.sdkStartupCollection))
+        var definitions = dependencies.definitions
         let binaryDependencies = archive.map {
-            UniversalSDKBinaryDependencies.scan(root:root,archive:$0,definitions:dependencies.definitions,progress:nativeProgress)
+            UniversalSDKBinaryDependencies.scan(root:root,archive:$0,definitions:definitions,progress:nativeProgress)
         }
         let nativeEvidence = archive.map {
             UniversalSDKNativeDependencies.evaluate(archive:$0,elf:privacy?.nativeELF,
-                binary:binaryDependencies,definitions:dependencies.definitions,expectedClasses:total)
+                binary:binaryDependencies,definitions:definitions,expectedClasses:total)
         }
         let dependencyAudit = dependencies.finish(expected:total,manifest:startupPlan.updated ?? manifest,
             package:identity.package,archive:archive,projected:apply,binary:binaryDependencies,nativeEvidence:nativeEvidence)
+        definitions.removeAll(keepingCapacity:false)
+        dependencies = .init()
         // The SDK class graph was built before member cleanup; it remains a
         // conservative overapproximation. Original Smali references protect
         // methods even when a caller was itself rewritten.
@@ -442,6 +454,11 @@ enum UniversalAds {
                 }
             }
         }
+        methodIndex = .init([])
+        methodPlans.removeAll(keepingCapacity:false)
+        methodCandidates.removeAll(keepingCapacity:false)
+        let memberAudit = members.finish(expected:total,archive:archive)
+        members = .init()
         let dexSession = archive.map { inventory in
             UniversalSDKDEXReview.ScanSession(archive:inventory,expected:owners,
                 batches:dependencyAudit.cleanup?.batches.map(\.members) ?? [])
@@ -461,7 +478,6 @@ enum UniversalAds {
                 },progress:nativeProgress)
             }
         }
-        let memberAudit = members.finish(expected:total,archive:archive)
         let resourcePruning = archive.flatMap { inventory in
             sourceAPK.flatMap { apk in
                 reviewMarkers && !markerOverflow && !markerFiles.isEmpty &&
@@ -481,6 +497,8 @@ enum UniversalAds {
         }
         markerPlan.audit.candidates = markerFiles.count
         markerPlan.audit.protected = markerFiles.count-markerPlan.audit.available
+        flowFiles.removeAll(keepingCapacity:false)
+        markerFiles.removeAll(keepingCapacity:false)
         var declarationDelta = UniversalDEXDeclarationDelta()
         var invokePlanner = UniversalSDKInvokeReconciliation.Planner()
         var bodyPlanner = UniversalDEXBodyReview.Planner()
