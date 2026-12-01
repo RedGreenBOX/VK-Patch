@@ -5,3 +5,9 @@ Two opt-in patches: `vkRecommendations` and `vkSmartFeed`. The first filters exp
 The candidate class/field names are not verified against build 62209: the original modern VK APK was not available during this change. A successful structural match is not proof of correct behavior. Ordinary post DTOs carrying recommendation metadata, server-only ranking, and feed tabs require further APK inspection. Do not claim a chronological subscriptions feed until the actual request mode and Android behavior have been verified.
 
 Validation: synthetic XCTest coverage for separate and combined filters, absence of classes, ordinary posts, idempotence, local flags and app scope. Run Swift tests and a device smoke test (scroll, refresh, pagination, subscriptions and recommendations) with the original VK APK.
+
+## Follow-up: chronological mode inventory
+
+VK's public schema (https://github.com/VKCOM/api-schema-typescript/blob/master/src/methods/newsfeed.ts) distinguishes newsfeed.get, newsfeed.getRecommended and newsfeed.getSuggestedSources. It does not document a chronological sort value for the internal Android request. Do not invent a value for section or rewrite an endpoint with a different response schema.
+
+The audit records exact public endpoint literals and scoped possible internal sort/recommendation literals in the existing candidate list; it does not modify any method, and cannot authorize a patch. An explicit trivial positive chronological boolean getter is supported alongside the negative smart-feed getter. Multiple matching selectors remain ambiguous under strict compatibility. Real APK evidence and end-to-end pagination testing are still required.

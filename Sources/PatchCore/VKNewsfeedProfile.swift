@@ -37,18 +37,85 @@ enum VKNewsfeedProfile {
         "getSmartNewsfeedEnabled()Z": ["smartNewsfeedEnabled", "isSmartNewsfeedEnabled", "smart_newsfeed_enabled"]
     ]
 
+    // Positive chronological selectors are the inverse of smart-feed flags.
+    static let chronologicalFields: [String: Set<String>] = [
+        "isChronologicalFeedEnabled()Z": ["chronologicalFeedEnabled", "isChronologicalFeedEnabled"],
+        "getChronologicalFeedEnabled()Z": ["chronologicalFeedEnabled", "isChronologicalFeedEnabled"],
+        "isNewsfeedChronological()Z": ["newsfeedChronological", "isNewsfeedChronological"]
+    ]
+
+    static func isSmartSelector(_ signature: String) -> Bool {
+        smartFields[signature] != nil || chronologicalFields[signature] != nil
+    }
+
     static func smartOwner(_ cls: String) -> Bool {
         ["Lcom/vk/newsfeed/", "Lcom/vk/feed/", "Lcom/vkontakte/android/fragments/news/"].contains { cls.hasPrefix($0) }
     }
 
     static func smartReplacement(cls: String, signature: String, body: [String]) -> [String]? {
-        guard smartOwner(cls), let fields = smartFields[signature] else { return nil }
+        guard smartOwner(cls), let fields = smartFields[signature] ?? chronologicalFields[signature] else { return nil }
         let lines = VK62209Profile.instructions(body)
         guard lines.count == 2 else { return nil }
         let parts = lines[0].replacingOccurrences(of: ",", with: " ").split(whereSeparator: \.isWhitespace).map(String.init)
         guard parts.count == 4, parts[0] == "iget-boolean", parts[2] == "p0",
               fields.contains(where: { parts[3] == cls + "->" + $0 + ":Z" }),
               lines[1] == "return " + parts[1] else { return nil }
-        return ["    .locals 1", "    const/4 v0, 0x0", "    return v0"]
+        let value = chronologicalFields[signature] == nil ? "0x0" : "0x1"
+        return ["    .locals 1", "    const/4 v0, " + value, "    return v0"]
+    }
+    // Read-only inventory, separate from applied rules. Public API endpoints
+    // are exact strings; internal keys are leads, never asserted semantics.
+    private static let endpointMarkers: Set<String> = [
+        "newsfeed.get", "newsfeed.getRecommended", "newsfeed.getSuggestedSources"
+    ]
+    private static let sortMarkers: Set<String> = [
+        "smart_feed", "smart_feed_enabled", "smart_newsfeed", "newsfeed_order",
+        "feed_order", "chronological", "chronological_feed", "is_recommended",
+        "is_recommendation", "recommended_post", "recommendation_type",
+        "show_recommendations", "Сначала интересные", "По времени публикации"
+    ]
+    private static let markers = endpointMarkers.union(sortMarkers)
+
+    static func audit(_ source: String, selected: Set<Patch>, file: String) -> [Hit] {
+        let recommendations = selected.contains(.vkRecommendations)
+        let smart = selected.contains(.vkSmartFeed)
+        guard recommendations || smart,
+              markers.contains(where: { source.contains("\"" + $0 + "\"") }) else { return [] }
+        var owner: String?
+        var method: String?
+        var found: Set<String> = []
+        var result: [Hit] = []
+        for raw in source.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix(".class ") {
+                owner = line.split(whereSeparator: \.isWhitespace).last.map(String.init)
+            } else if line.hasPrefix(".method ") {
+                method = line.split(whereSeparator: \.isWhitespace).last.map(String.init)
+                found.removeAll(keepingCapacity: true)
+            } else if line == ".end method" {
+                if let owner, let method {
+                    for marker in found.sorted() {
+                        // Only report ambiguous internal literals in a newsfeed
+                        // owner or in a method that also names an exact endpoint.
+                        guard endpointMarkers.contains(marker) || smartOwner(owner) ||
+                              owner.hasPrefix(ListFilterProfile.news) ||
+                              !found.isDisjoint(with: endpointMarkers) else { continue }
+                        let recommendation = marker == "newsfeed.getRecommended" ||
+                            marker == "newsfeed.getSuggestedSources" || marker.contains("recommend")
+                        let patch: Patch = recommendation ? .vkRecommendations : .vkSmartFeed
+                        guard selected.contains(patch) else { continue }
+                        result.append(Hit(patch: patch, file: file,
+                                          target: owner + "->" + method + " · audit: " + marker))
+                    }
+                }
+                method = nil
+                found.removeAll(keepingCapacity: true)
+            } else if method != nil, line.hasPrefix("const-string ") || line.hasPrefix("const-string/jumbo ") {
+                guard let quote = line.firstIndex(of: "\""), line.hasSuffix("\"") else { continue }
+                let value = String(line[line.index(after: quote)..<line.index(before: line.endIndex)])
+                if markers.contains(value) { found.insert(value) }
+            }
+        }
+        return result
     }
 }

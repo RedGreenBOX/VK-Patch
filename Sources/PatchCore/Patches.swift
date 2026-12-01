@@ -91,7 +91,7 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .video: return "Флаги и списки рекламных пауз видео"
     case .feed: return "Фильтрация рекламных DTO в списке публикаций"
     case .vkRecommendations: return "Фильтрует явно выделенные типы рекомендаций в ответе новостной ленты, не удаляя обычные записи. Требует совпадения структуры APK."
-    case .vkSmartFeed: return "Отключает обнаруженный локальный флаг умной ленты. Серверная хронологическая сортировка не гарантируется."
+    case .vkSmartFeed: return "Отключает локальный флаг умной ленты либо включает явный локальный флаг хронологии. Серверная сортировка не гарантируется."
     case .clips: return "Фильтрация рекламных DTO в рекомендованных клипах"
     case .banners: return "Известные загрузчики SDK, включая myTarget, и рекламные View"
     case .telemetry: return "Известные точки отчётности AppMetrica и Crashlytics"
@@ -408,7 +408,7 @@ public enum Engine {
         }
         func includesMethod(cls: String, signature: String) -> Bool {
             exact.contains(cls + "->" + signature) ||
-                (scanSmartFeed && VKNewsfeedProfile.smartOwner(cls) && VKNewsfeedProfile.smartFields[signature] != nil) ||
+                (scanSmartFeed && VKNewsfeedProfile.smartOwner(cls) && VKNewsfeedProfile.isSmartSelector(signature)) ||
                 (listOwners.contains(cls) && signature.hasSuffix("()Ljava/util/List;")) ||
                 (signature.hasSuffix("()Z") && Engine.vkClass(cls) &&
                     candidateFlags.contains(String(signature.dropLast(3))))
@@ -749,6 +749,7 @@ public enum Engine {
                     result.scanned += 1; result.lastPath = path
                     let (changed, found) = smali ? transformSmali(source, selected: selected, file: path, availableClasses: publicClasses, structuralOnly: false, plan: scanPlan) : transformLayout(source, selected: selected, file: path)
                     result.candidates += found.filter { $0.ruleID == nil }
+                    if smali { result.candidates += VKNewsfeedProfile.audit(source, selected: selected, file: path) }
                     if strict {
                         let structural = found.filter { $0.ruleID != nil }
                         result.hits += structural

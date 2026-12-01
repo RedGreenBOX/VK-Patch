@@ -64,6 +64,30 @@ final class VKNewsfeedTests: XCTestCase {
         XCTAssertEqual(Engine.transformSmali(nontrivial, selected: [.vkSmartFeed], file: "x", structuralOnly: true).0, nontrivial)
     }
 
+    func testChronologicalSelectorIsEnabled() {
+        let cls = "Lcom/vk/newsfeed/settings/FeedSettings;"
+        let input = getter(cls, "isChronologicalFeedEnabled()Z", "iget-boolean v0, p0, " + cls + "->chronologicalFeedEnabled:Z", "return v0")
+        let (output, hits) = Engine.transformSmali(input, selected: [.vkSmartFeed], file: "x", structuralOnly: true)
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertTrue(output.contains("const/4 v0, 0x1"))
+        XCTAssertEqual(Engine.transformSmali(output, selected: [.vkSmartFeed], file: "x", structuralOnly: true).1, [])
+    }
+
+    func testNewsfeedAuditIsReadOnlyAndScoped() {
+        let cls = "Lx/Obfuscated;"
+        let source = getter(cls, "a()V", "const-string v0, \"newsfeed.get\"", "const-string/jumbo v0, \"smart_feed\"\n    return-void")
+        let selected: Set<Patch> = [.vkSmartFeed, .vkRecommendations]
+        let candidates = VKNewsfeedProfile.audit(source, selected: selected, file: "x")
+        XCTAssertEqual(candidates.count, 2)
+        XCTAssertTrue(candidates.allSatisfy { $0.ruleID == nil && $0.patch == .vkSmartFeed })
+        XCTAssertEqual(Engine.transformSmali(source, selected: selected, file: "x", structuralOnly: true).0, source)
+        let unrelated = source.replacingOccurrences(of: "newsfeed.get", with: "video.get")
+        XCTAssertTrue(VKNewsfeedProfile.audit(unrelated, selected: selected, file: "x").isEmpty)
+        let recommended = source.replacingOccurrences(of: "newsfeed.get", with: "newsfeed.getRecommended")
+        XCTAssertEqual(VKNewsfeedProfile.audit(recommended, selected: [.vkRecommendations], file: "x").count, 1)
+        XCTAssertTrue(VKNewsfeedProfile.audit(source, selected: [.feed], file: "x").isEmpty)
+    }
+
     func testOptionsOnlyForVK() {
         XCTAssertTrue(ApplicationProfile.vk.patches.contains(.vkRecommendations))
         XCTAssertTrue(ApplicationProfile.vk.patches.contains(.vkSmartFeed))

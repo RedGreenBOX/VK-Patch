@@ -112,11 +112,14 @@ enum UniversalTelemetryMethods {
             // Match overlapping substrings too: if a candidate name is a
             // prefix of another token it is conservatively protected.
             let ns = source as NSString
+            // Foundation takes an escaping closure; do not capture mutating self.
+            var updated = counts
             expression.enumerateMatches(in:source,range:NSRange(location:0,length:ns.length)) { match,_,_ in
                 guard let match else { return }
                 let token = ns.substring(with:match.range(at:1))
-                counts[token] = min(2,(counts[token] ?? 0)+1)
+                updated[token] = min(2,(updated[token] ?? 0)+1)
             }
+            counts = updated
         }
         func unique(_ name:String) -> Bool {
             !blocked && counts[name] == 1 && !names.contains(where:{ $0 != name && ($0.contains(name) || name.contains($0)) })
