@@ -4,12 +4,14 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips, installedApps, deviceData, maxTrackerStartup, maxTracer, maxOneLog, maxTrackerConfig, maxDailyAnalytics, maxTrackerLocation, maxTracerStorage, maxOneLogScheduling, maxProfilerUpload, yandexMetrica, yandexMetricaOptOut, yandexPushAnalytics, yandexAliceWakeup, yandexAliceSilentPush, yandexAppsFlyerEvents, yandexMetricaContext, yandexMetricaWebView, yandexAppsFlyerPrivacy, yandexAdsConsent, yandexTabletBanner, yandexAdsLocation, yandexTabletAdStats, yandexAliceAds, yandexFeedBulkAds, yandexTouchPrivacy
+    case music, video, feed, vkRecommendations, vkSmartFeed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips, installedApps, deviceData, maxTrackerStartup, maxTracer, maxOneLog, maxTrackerConfig, maxDailyAnalytics, maxTrackerLocation, maxTracerStorage, maxOneLogScheduling, maxProfilerUpload, yandexMetrica, yandexMetricaOptOut, yandexPushAnalytics, yandexAliceWakeup, yandexAliceSilentPush, yandexAppsFlyerEvents, yandexMetricaContext, yandexMetricaWebView, yandexAppsFlyerPrivacy, yandexAdsConsent, yandexTabletBanner, yandexAdsLocation, yandexTabletAdStats, yandexAliceAds, yandexFeedBulkAds, yandexTouchPrivacy
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
     case .video: return "Реклама в видео"
     case .feed: return "Рекламные посты в ленте"
+    case .vkRecommendations: return "Рекомендации и рекомендуемые посты"
+    case .vkSmartFeed: return "Умная лента"
     case .clips: return "Реклама в клипах"
     case .banners: return "Баннеры и рекламные SDK"
     case .telemetry: return "Телеметрия и диагностика SDK"
@@ -87,6 +89,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .music: return "Флаги и списки конфигурации аудиорекламы"
     case .video: return "Флаги и списки рекламных пауз видео"
     case .feed: return "Фильтрация рекламных DTO в списке публикаций"
+    case .vkRecommendations: return "Фильтрует явно выделенные типы рекомендаций в ответе новостной ленты, не удаляя обычные записи. Требует совпадения структуры APK."
+    case .vkSmartFeed: return "Отключает обнаруженный локальный флаг умной ленты. Серверная хронологическая сортировка не гарантируется."
     case .clips: return "Фильтрация рекламных DTO в рекомендованных клипах"
     case .banners: return "Известные загрузчики SDK, включая myTarget, и рекламные View"
     case .telemetry: return "Известные точки отчётности AppMetrica и Crashlytics"
@@ -366,6 +370,7 @@ public enum Engine {
         let listOwners: Set<String>
         let candidateFlags: Set<String>
         let scanPopups: Bool
+        let scanSmartFeed: Bool
         let tabbarAccessor: String?
         init(selected: Set<Patch>, structuralOnly: Bool, tabbarAccessor: String? = nil) {
             self.tabbarAccessor = selected.contains(.vkClips) ? tabbarAccessor : nil
@@ -377,6 +382,7 @@ public enum Engine {
                 identities.formUnion(structuralOnly ? CompatibilityCatalog.sdkRules : Engine.sdk)
             }
             scanPopups = selected.contains(.vkPopups)
+            scanSmartFeed = selected.contains(.vkSmartFeed)
             if selected.contains(.vkClips) {
                 let rule = VKFeatureRules.clipsRecommendation
                 identities.insert(rule.owner + "->" + rule.constructor)
@@ -388,16 +394,19 @@ public enum Engine {
             exactOwners = Set(identities.compactMap { $0.components(separatedBy: "->").first })
             var owners = Set(VK62209Profile.fields.filter { selected.contains($0.value.0) }.map(\.key))
             owners.formUnion(ListFilterProfile.rules.filter { selected.contains($0.patch) }.map(\.owner))
+            if selected.contains(.vkRecommendations) { owners.insert(VKNewsfeedProfile.owner) }
             if self.tabbarAccessor != nil { owners.insert(VKFeatureRules.tabbarResponse) }
             listOwners = owners
             candidateFlags = structuralOnly ? [] : Set(Engine.flags.filter { selected.contains($0.key) }.flatMap(\.value))
         }
         func includesClass(_ cls: String) -> Bool {
             exactOwners.contains(cls) || listOwners.contains(cls) ||
+                (scanSmartFeed && VKNewsfeedProfile.smartOwner(cls)) ||
                 (!candidateFlags.isEmpty && Engine.vkClass(cls))
         }
         func includesMethod(cls: String, signature: String) -> Bool {
             exact.contains(cls + "->" + signature) ||
+                (scanSmartFeed && VKNewsfeedProfile.smartOwner(cls) && VKNewsfeedProfile.smartFields[signature] != nil) ||
                 (listOwners.contains(cls) && signature.hasSuffix("()Ljava/util/List;")) ||
                 (signature.hasSuffix("()Z") && Engine.vkClass(cls) &&
                     candidateFlags.contains(String(signature.dropLast(3))))
@@ -515,6 +524,32 @@ public enum Engine {
             var listFilter: ListFilterProfile.Rule?
             let (codeBody, annotations) = splitAnnotations(Array(body))
             let hasRegisters = body.contains { let t = $0.trimmingCharacters(in: .whitespaces); return t.hasPrefix(".locals ") || t.hasPrefix(".registers ") }
+            let safeInstance = hasRegisters && !words.contains("static") && !words.contains("abstract") &&
+                !words.contains("native") && !words.contains("synchronized") && !words.contains("declared-synchronized")
+            if safeInstance, selected.contains(.vkRecommendations), let codeBody,
+               let recommendation = VKNewsfeedProfile.recommendationRule(cls: cls, signature: sig, body: codeBody, available: availableClasses) {
+                var exclusions = recommendation.excluded
+                if selected.contains(.feed),
+                   let adRule = ListFilterProfile.match(cls: cls, signature: sig, body: codeBody, available: availableClasses) {
+                    exclusions += adRule.excluded
+                    hits.append(Hit(patch: .feed, file: file, target: cls + "->" + sig, ruleID: adRule.owner + "->items"))
+                }
+                var replacement = ListFilterProfile.replacement(.init(patch: .vkRecommendations, owner: cls, excluded: exclusions))
+                replacement.insert(contentsOf: annotations, at: 1)
+                out += [lines[i]] + replacement + [lines[end]]
+                hits.append(Hit(patch: .vkRecommendations, file: file, target: cls + "->" + sig + " · recommendations", ruleID: VKNewsfeedProfile.recommendationID))
+                i = end + 1
+                continue
+            }
+            if safeInstance, selected.contains(.vkSmartFeed), let codeBody,
+               let replacement = VKNewsfeedProfile.smartReplacement(cls: cls, signature: sig, body: codeBody) {
+                var edited = replacement
+                edited.insert(contentsOf: annotations, at: 1)
+                out += [lines[i]] + edited + [lines[end]]
+                hits.append(Hit(patch: .vkSmartFeed, file: file, target: cls + "->" + sig, ruleID: VKNewsfeedProfile.smartID))
+                i = end + 1
+                continue
+            }
             if hasRegisters, !words.contains("static"), !words.contains("abstract"), !words.contains("native"), !words.contains("synchronized"), !words.contains("declared-synchronized"), let codeBody, let filter = ListFilterProfile.match(cls: cls, signature: sig, body: codeBody, available: availableClasses), selected.contains(filter.patch) {
                 match = filter.patch; listFilter = filter; ruleID = filter.owner + "->items"
             } else if hasRegisters, !words.contains("static"), !words.contains("abstract"), !words.contains("native"), !words.contains("synchronized"), !words.contains("declared-synchronized"), let codeBody, let profile = VK62209Profile.matchGetter(cls: cls, signature: sig, body: codeBody), selected.contains(profile) {
@@ -644,7 +679,8 @@ public enum Engine {
         var enumerationErrors = 0
         guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles], errorHandler: { _, _ in enumerationErrors += 1; return true }) else { throw PatchError("Не удалось прочитать декодированный APK.") }
         var availableClasses = Set<String>()
-        let required = Set(ListFilterProfile.rules.filter { selected.contains($0.patch) }.flatMap(\.excluded))
+        var required = Set(ListFilterProfile.rules.filter { selected.contains($0.patch) }.flatMap(\.excluded))
+        if selected.contains(.vkRecommendations) { required.formUnion(VKNewsfeedProfile.recommendationTypes) }
         let directories = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]).filter { $0.lastPathComponent == "smali" || $0.lastPathComponent.hasPrefix("smali_classes") }
         for cls in required {
             let relative = String(cls.dropFirst().dropLast()) + ".smali"

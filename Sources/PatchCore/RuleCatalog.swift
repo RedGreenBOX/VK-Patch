@@ -20,6 +20,8 @@ public enum RuleCatalog {
         entries += FeatureManifest.rules.map { CatalogEntry(patch: $0.patch, ruleID: $0.id) }
         entries += VKFeatureRules.marusiaLists.map { CatalogEntry(patch: .vkMarusia, ruleID: $0.id) }
         entries += VKFeatureRules.rules.map { CatalogEntry(patch: .vkPopups, ruleID: $0.id) }
+        entries.append(CatalogEntry(patch: .vkRecommendations, ruleID: VKNewsfeedProfile.recommendationID))
+        entries.append(CatalogEntry(patch: .vkSmartFeed, ruleID: VKNewsfeedProfile.smartID))
         entries += ListFilterProfile.rules.map { CatalogEntry(patch: $0.patch, ruleID: $0.owner + "->items") }
         entries += CompatibilityCatalog.sdkRules.map { CatalogEntry(patch: .banners, ruleID: $0) }
         entries += PrivacyCallSites.policyIDs.map { CatalogEntry(patch: $0.key, ruleID: $0.value) }
