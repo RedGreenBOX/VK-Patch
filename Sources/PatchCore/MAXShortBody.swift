@@ -87,10 +87,14 @@ enum MAXShortBody {
 
         mutating func add(_ id: String, _ body: Body) throws {
             guard bodies[id] == nil else { throw PatchError("MAX: повторное объявление короткого метода.") }
-            let cost = id.utf8.count + body.ops.reduce(0) { $0 + ($1.reference?.utf8.count ?? 0) } +
-                body.exceptionRegions.reduce(0) { sum, region in
-                    sum + region.handlers.reduce(0) { $0 + ($1.type?.utf8.count ?? 0) }
-                }
+            let referenceCost: Int = body.ops.reduce(0) { total, op in
+                total + (op.reference?.utf8.count ?? 0)
+            }
+            var exceptionCost = 0
+            for region in body.exceptionRegions {
+                for handler in region.handlers { exceptionCost += handler.type?.utf8.count ?? 0 }
+            }
+            let cost = id.utf8.count + referenceCost + exceptionCost
             let extra = body.ops.reduce(0) { sum, op in
                 sum + op.payload.count + (op.words.first == 0x0300 ? op.words.count : 0)
             } + body.exceptionRegions.reduce(0) { $0 + 2 + 2 * $1.handlers.count }

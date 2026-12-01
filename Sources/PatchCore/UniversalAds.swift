@@ -38,11 +38,24 @@ public struct UniversalAdReport: Codable, Sendable {
     public var manifestChanged: Bool { (startup?.changed ?? 0) > 0 }
     public var canApply: Bool { scannedFiles == expectedFiles && expectedFiles > 0 && (patchableCalls > 0 || (startup?.available ?? 0) > 0 || (markerPruning?.available ?? 0) > 0) }
     public var lines: [String] {
-        ["SDK: \(sdkNames.joined(separator: ", "))",
+        var result = ["SDK: \(sdkNames.joined(separator: ", "))",
          "Проверено классов: \(scannedFiles)/\(expectedFiles). Точных вызовов: \(patchableCalls). Для проверки: \(reviewCalls).",
          "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles). Удалено инструкций подготовки телеметрии: \(removedTelemetrySetup ?? 0).",
          "До 300 примеров. Изменяются только выбранные точные вызовы. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. Экспериментальная очистка ограничена пустыми интерфейсами и простыми изолированными классами SDK; ресурсы не удаляются.",
-         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (sdkResources?.lines ?? []) + (markerPruning?.lines ?? []) + (sdkDEX?.lines ?? []) + (sdkMembers?.lines ?? []) + (sdkCleanupDecision?.lines ?? []) + (finalDEXStructure?.lines ?? []) + (telemetryMethods?.lines ?? []) + (privacy?.lines ?? [])
+         "SHA-256: " + sourceSHA256]
+        result += manifestComponents.map { "Манифест: " + $0 }
+        result += (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" }
+        result += startup?.lines ?? []
+        result += sdkDependencies?.lines ?? []
+        result += sdkResources?.lines ?? []
+        result += markerPruning?.lines ?? []
+        result += sdkDEX?.lines ?? []
+        result += sdkMembers?.lines ?? []
+        result += sdkCleanupDecision?.lines ?? []
+        result += finalDEXStructure?.lines ?? []
+        result += telemetryMethods?.lines ?? []
+        result += privacy?.lines ?? []
+        return result
     }
 }
 

@@ -10,11 +10,12 @@ public struct UniversalSDKMarkerAudit: Codable, Sendable {
     public var utilityCandidates: Int? = nil
     public var utilityRemoved: Int? = nil
     public var lines: [String] {
-        ["Изолированные интерфейсы и простые классы SDK: кандидатов \(candidates), доступно \(available), защищено \(protected), удалено \(removed.count)."] +
-        (utilityCandidates.map { ["Простых классов: кандидатов \($0), удалено \(utilityRemoved ?? 0)."] } ?? []) +
-        (blocker.map { ["Очистка SDK заблокирована: " + $0] } ?? []) +
-        examples.prefix(16).map { "  " + $0 } +
-        ["Эксперимент: APK без дополнительных файлов и обнаруженной динамической загрузки. Работа на Android не подтверждена."]
+        var result = ["Изолированные интерфейсы и простые классы SDK: кандидатов \(candidates), доступно \(available), защищено \(protected), удалено \(removed.count)."]
+        if let utilityCandidates { result.append("Простых классов: кандидатов \(utilityCandidates), удалено \(utilityRemoved ?? 0).") }
+        if let blocker { result.append("Очистка SDK заблокирована: " + blocker) }
+        result += examples.prefix(16).map { "  " + $0 }
+        result.append("Эксперимент: APK без дополнительных файлов и обнаруженной динамической загрузки. Работа на Android не подтверждена.")
+        return result
     }
 }
 

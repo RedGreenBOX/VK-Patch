@@ -526,8 +526,11 @@ public enum Pipeline {
                 throw PatchError("Универсальный режим: отсутствует план изменений объявлений.")
             }
             let rebuilt = try UniversalDEXStructure.snapshot(apk:signed,archive:APKArchive.read(signed,requireCaseInsensitivePaths:false))
-            report.universalAds?.finalDEXStructure = try UniversalDEXStructure.verify(original:original,rebuilt:rebuilt,
-                removedClasses:markerRemoved,delta:delta,invokePlan:report.universalAds?.invokePlan,bodyPlan:report.universalAds?.bodyPlan)
+            let invokePlan = report.universalAds?.invokePlan
+            let bodyPlan = report.universalAds?.bodyPlan
+            let verifiedStructure = try UniversalDEXStructure.verify(original:original,rebuilt:rebuilt,
+                removedClasses:markerRemoved,delta:delta,invokePlan:invokePlan,bodyPlan:bodyPlan)
+            report.universalAds?.finalDEXStructure = verifiedStructure
         }
         if let maxOriginal {
             activity("MAX: проверка всех объявлений классов, полей, методов и выбранных тел в подписанном DEX…")

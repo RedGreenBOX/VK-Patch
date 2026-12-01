@@ -176,7 +176,9 @@ enum UniversalSDKDEXReview {
                     if method { file.methods.insert(key) } else { file.fields.insert(key) }
                 },visitAllShapes:true,memberOwnerFilter:{ _ in true },memberIDOwnerFilter:targets.contains,
                    resolveAllCodeTargets:true,visitDependencyCode:{ caller,words,count,fieldCount,resolve,resolveField in
-                    try dispatch.body(words,methodCount:count,caller:caller,fieldCount:fieldCount,resolveField:resolveField,resolve:resolve)
+                    try withoutActuallyEscaping(resolveField) { fieldResolver in
+                        try dispatch.body(words,methodCount:count,caller:caller,fieldCount:fieldCount,resolveField:fieldResolver,resolve:resolve)
+                    }
                 })
                 guard !duplicate else { throw invalid }
                 inventory[name] = file

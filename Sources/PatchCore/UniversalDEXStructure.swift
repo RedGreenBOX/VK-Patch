@@ -20,14 +20,15 @@ public struct UniversalDEXStructureAudit: Codable, Sendable {
     public var verifiedPrivacyHelpers: Int? = nil
     public var bodyAudit: UniversalDEXBodyAudit? = nil
     public var lines: [String] {
-        ["Итоговый DEX: проверено \(classes) классов, \(fields) полей, \(methods) методов.",
+        var result = ["Итоговый DEX: проверено \(classes) классов, \(fields) полей, \(methods) методов.",
          "Подтверждён только запланированный состав объявлений: добавлено методов \(addedMethods), удалено методов \(removedMethods), удалено классов \(removedClasses). Флаги сохранённых методов, поля и наследование сверены.",
-         "Структурная проверка не доказывает эквивалентность тел методов, исполнение на Android или работоспособность авторизации."] +
-        (originalInvokes.map { ["Исходный APK · вызовы SDK"] + $0.lines } ?? []) +
-        (rebuiltInvokes.map { ["Подписанный APK · вызовы SDK"] + $0.lines } ?? []) +
-        (invokeComparison?.lines ?? []) +
-        (verifiedPrivacyHelpers.map { ["Проверено точных тел переключателей SDK: \($0)."] } ?? []) +
-        (bodyAudit?.lines ?? [])
+         "Структурная проверка не доказывает эквивалентность тел методов, исполнение на Android или работоспособность авторизации."]
+        if let originalInvokes { result.append("Исходный APK · вызовы SDK"); result += originalInvokes.lines }
+        if let rebuiltInvokes { result.append("Подписанный APK · вызовы SDK"); result += rebuiltInvokes.lines }
+        result += invokeComparison?.lines ?? []
+        if let verifiedPrivacyHelpers { result.append("Проверено точных тел переключателей SDK: \(verifiedPrivacyHelpers).") }
+        result += bodyAudit?.lines ?? []
+        return result
     }
 }
 
