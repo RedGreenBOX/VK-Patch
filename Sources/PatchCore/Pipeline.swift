@@ -129,10 +129,10 @@ public enum Pipeline {
                                musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, musicMembersOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, universalCategories: Set<UniversalModification> = [.banners], allowSplitBase: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
-        let inventory = try APKArchive.read(input, requireCaseInsensitivePaths: false)
-        // A valid APK can contain distinct case-sensitive ZIP paths. Only
-        // choose a special workspace after the exact-path preflight succeeds.
-        let needsCaseSensitive = (try? APKArchive.read(input)) == nil
+        // Validate exact paths and detect case-insensitive collisions in one
+        // central-directory pass; never reread the entire index just for this flag.
+        let inventory = try APKArchive.read(input, requireCaseInsensitivePaths: false, detectCaseConflicts: true)
+        let needsCaseSensitive = inventory.requiresCaseSensitiveWorkspace
         let identity = try APKInspector.identify(input)
         progress(Event(step: 0, total: total, message: "Структура APK: \(inventory.entries.count) файлов · \(inventory.dex.count) DEX · \(inventory.expandedSize / 1_048_576) МиБ распакованных данных.", kind: .activity))
         guard !identity.isSplit || allowSplitBase else { throw PatchError("Для split APK откройте набор APKS.") }

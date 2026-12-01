@@ -103,8 +103,24 @@ jobs:
           asset="dist/VK-Patch-dev-arm64.dmg"
           current="$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)"
           if [[ "$current" != "$GITHUB_SHA" ]]; then
-            echo "A newer main commit exists; skipping obsolete release."
-            exit 0
+            relation="$(gh api "repos/$repo/compare/$GITHUB_SHA...$current" --jq .status)"
+            if [[ "$relation" != ahead && "$relation" != identical ]]; then
+              echo "The tested commit is no longer an ancestor of main; skipping release."
+              exit 0
+            fi
+          fi
+          # Runs are serialized. Publish the newest successful build even if
+          # main has advanced; a queued/retried older run cannot downgrade it.
+          if published="$(gh release view dev --repo "$repo" --json body --jq .body 2>/dev/null)"; then
+            old_build="$(printf '%s\n' "$published" | sed -n 's/^Build: \([0-9][0-9]*\)$/\1/p')"
+            if [[ ! "$old_build" =~ ^[0-9]+$ ]]; then
+              echo "Existing dev release has no unambiguous build number." >&2
+              exit 1
+            fi
+            if (( 10#$old_build > 10#$GITHUB_RUN_NUMBER )); then
+              echo "A newer successful build is already published; skipping downgrade."
+              exit 0
+            fi
           fi
           digest="$(shasum -a 256 "$asset" | awk '{print $1}')"
           notes="$(printf 'Commit: %s\nBuild: %s\nDMG SHA256: %s\n\nApple Silicon ARM64. Bundled Oracle JDK 27.0.1.1, Apktool 3.0.3 and Android Build Tools 37.0.0. Built with Xcode 26.3. Built and smoke-tested on macOS 15. Exact Sequoia 15.8.3 compatibility requires local verification. Ad-hoc signed, not notarized.\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$digest")"

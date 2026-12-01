@@ -54,6 +54,23 @@ final class APKArchiveTests: XCTestCase {
         XCTAssertNotNil(inventory.entries["res/A.png"])
     }
 
+    func testSinglePassCaseConflictDetection() throws {
+        for names in [["res/A.png", "res/a.png"], ["Assets/X", "assets/Y"], ["assets/X", "assets/x/file"]] {
+            let url = try archive(["AndroidManifest.xml", "classes.dex"] + names)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let inventory = try APKArchive.read(url, requireCaseInsensitivePaths: false, detectCaseConflicts: true)
+            XCTAssertTrue(inventory.requiresCaseSensitiveWorkspace, "\(names)")
+            XCTAssertEqual(inventory.entries.count, 4)
+            XCTAssertThrowsError(try APKArchive.read(url))
+        }
+        let clean = try archive(["AndroidManifest.xml", "classes.dex", "res/a.png", "res/b.png"])
+        defer { try? FileManager.default.removeItem(at: clean) }
+        XCTAssertFalse(try APKArchive.read(clean, requireCaseInsensitivePaths: false, detectCaseConflicts: true).requiresCaseSensitiveWorkspace)
+        let unsafe = try archive(["AndroidManifest.xml", "classes.dex", "res/A.png", "res/a.png", "res/a.png/x"])
+        defer { try? FileManager.default.removeItem(at: unsafe) }
+        XCTAssertThrowsError(try APKArchive.read(unsafe, requireCaseInsensitivePaths: false, detectCaseConflicts: true))
+    }
+
     func testCaseDistinctResourcesPreservedInRebuiltArchive() throws {
         let names = ["AndroidManifest.xml", "classes.dex", "resources.arsc", "res/-L.png", "res/-l.png"]
         let original = try archive(names), rebuilt = try archive(Array(names.reversed()))

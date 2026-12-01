@@ -10,6 +10,7 @@ struct APKArchive {
     }
     let entries: [String: Entry]
     let archiveSize: UInt64
+    var requiresCaseSensitiveWorkspace = false
     var expandedSize: UInt64 { entries.values.reduce(0) { $0 + $1.size } }
     static func isDex(_ name: String) -> Bool {
         if name == "classes.dex" { return true }
@@ -28,7 +29,7 @@ struct APKArchive {
     }
     enum Content { case application, resourceSplit, packageSet }
 
-    static func read(_ url: URL, requireCaseInsensitivePaths: Bool = true, content: Content = .application) throws -> APKArchive {
+    static func read(_ url: URL, requireCaseInsensitivePaths: Bool = true, content: Content = .application, detectCaseConflicts: Bool = false) throws -> APKArchive {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let length = try handle.seekToEnd()
@@ -60,6 +61,9 @@ struct APKArchive {
         var entries: [String: Entry] = [:]
         var paths: [String: String] = [:], files = Set<String>(), directories = Set<String>()
         var seen = Set<String>()
+        var caseConflict = false
+        entries.reserveCapacity(count)
+        seen.reserveCapacity(count)
         var total: UInt64 = 0, pos = 0
         for _ in 0..<count {
             guard pos + 46 <= data.count, u32(data, pos) == 0x02014b50 else { throw invalid }
@@ -84,11 +88,21 @@ struct APKArchive {
             var prefix = ""
             for (index, part) in parts.enumerated() {
                 prefix += (index == 0 ? "" : "/") + part
-                let folded = requireCaseInsensitivePaths ? prefix.precomposedStringWithCanonicalMapping.lowercased() : prefix
-                if let previous = paths[folded], previous != prefix {
-                    throw PatchError("Конфликт имён файлов на macOS: \(previous) / \(prefix). Нужен APK без неоднозначных имён.")
+                var folded = prefix
+                if requireCaseInsensitivePaths || (detectCaseConflicts && !caseConflict) {
+                    let canonical = prefix.precomposedStringWithCanonicalMapping.lowercased()
+                    if let previous = paths[canonical], previous != prefix {
+                        if requireCaseInsensitivePaths {
+                            throw PatchError("Конфликт имён файлов на macOS: \(previous) / \(prefix). Нужен APK без неоднозначных имён.")
+                        }
+                        caseConflict = true
+                        // Exact paths still undergo all structural checks below.
+                        paths.removeAll()
+                    } else {
+                        paths[canonical] = prefix
+                    }
+                    if requireCaseInsensitivePaths { folded = canonical }
                 }
-                paths[folded] = prefix
                 if index == parts.count - 1 && !directory {
                     guard !directories.contains(folded) else { throw invalid }
                     files.insert(folded)
@@ -111,7 +125,7 @@ struct APKArchive {
                 throw PatchError("В APK отсутствует манифест или обязательный classes.dex.")
             }
         }
-        return APKArchive(entries: entries, archiveSize: length)
+        return APKArchive(entries: entries, archiveSize: length, requiresCaseSensitiveWorkspace: caseConflict)
     }
     /// Only the two known ARM ABIs, with identical sets of library names.
     /// No generic removal of libraries or assets by name.
