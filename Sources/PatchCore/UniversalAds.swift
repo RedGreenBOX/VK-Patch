@@ -37,7 +37,7 @@ public struct UniversalAdReport: Codable, Sendable {
         ["SDK: \(sdkNames.joined(separator: ", "))",
          "Проверено классов: \(scannedFiles)/\(expectedFiles). Точных вызовов: \(patchableCalls). Для проверки: \(reviewCalls).",
          "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles). Удалено инструкций подготовки телеметрии: \(removedTelemetrySetup ?? 0).",
-         "До 300 примеров. Изменяются только выбранные точные вызовы. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. Отдельная экспериментальная категория ограничена пустыми интерфейсами SDK; ресурсы не удаляются.",
+         "До 300 примеров. Изменяются только выбранные точные вызовы. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. Экспериментальная очистка ограничена пустыми интерфейсами и простыми изолированными классами SDK; ресурсы не удаляются.",
          "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (sdkResources?.lines ?? []) + (markerPruning?.lines ?? []) + (sdkDEX?.lines ?? []) + (finalDEXStructure?.lines ?? []) + (telemetryMethods?.lines ?? []) + (privacy?.lines ?? [])
     }
 }
@@ -319,7 +319,7 @@ enum UniversalAds {
                 let relative = String(path.dropFirst(rootPath.count + 1))
                 let result = try inspect(source, file: relative, apply: apply, findingLimit: max(0,300-findings.count), privacy: &privacy, categories: categories)
                 guard owners.insert(result.owner).inserted else { throw invalid }
-                if reviewMarkers && UniversalSDKMarkerPruning.isMarker(source,owner:result.owner) {
+                if reviewMarkers && UniversalSDKMarkerPruning.eligible(source,owner:result.owner) {
                     if markerFiles.count >= UniversalSDKMarkerPruning.maxCandidates { markerOverflow = true }
                     else { markerFiles[result.owner] = file }
                 }
@@ -462,7 +462,13 @@ enum UniversalAds {
                 try updated.write(to:manifestURL,options:.atomic)
             }
             if categories.contains(.sdkEmptyMarkers) {
+                guard categories == [.sdkEmptyMarkers],changes.isEmpty,startupPlan.updated == nil else {
+                    throw PatchError("Экспериментальную очистку SDK запускайте отдельно от других категорий.")
+                }
                 markerPlan.audit.removed = try UniversalSDKMarkerPruning.apply(markerPlan)
+                markerPlan.audit.utilityRemoved = markerPlan.entries.filter {
+                    !UniversalSDKMarkerPruning.isMarker($0.original,owner:$0.owner)
+                }.count
             }
             for change in changes {
                 guard try String(contentsOf: change.url, encoding: .utf8) == change.before else { throw invalid }

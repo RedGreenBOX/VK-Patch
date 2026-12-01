@@ -1,3 +1,8 @@
+# 0.110.0
+
+- Extend experimental SDK cleanup to strictly inert final utility classes with primitive constants and trivial private methods, retaining exact original reference and archive gates.
+- Require exclusive cleanup selection; compare full retained DEX class/member declarations before and after signing, reject unexpected types/flags/void stubs. Add regression fixtures; CI deferred.
+
 # 0.109.0
 
 - Fix SDK member ID filter for universal DEX inventory, keeping the previous preset default.

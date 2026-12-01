@@ -7,15 +7,18 @@ public struct UniversalSDKMarkerAudit: Codable, Sendable {
     public var removed: [String] = []
     public var examples: [String] = []
     public var blocker: String? = nil
+    public var utilityCandidates: Int? = nil
+    public var utilityRemoved: Int? = nil
     public var lines: [String] {
-        ["Пустые интерфейсы SDK: кандидатов \(candidates), доступно \(available), защищено \(protected), удалено \(removed.count)."] +
+        ["Изолированные интерфейсы и простые классы SDK: кандидатов \(candidates), доступно \(available), защищено \(protected), удалено \(removed.count)."] +
+        (utilityCandidates.map { ["Простых классов: кандидатов \($0), удалено \(utilityRemoved ?? 0)."] } ?? []) +
         (blocker.map { ["Очистка SDK заблокирована: " + $0] } ?? []) +
         examples.prefix(16).map { "  " + $0 } +
         ["Эксперимент: APK без дополнительных файлов и обнаруженной динамической загрузки. Работа на Android не подтверждена."]
     }
 }
 
-/// Opt-in deletion of empty public abstract interfaces only. Original
+/// Opt-in deletion of empty interfaces and strictly inert utility classes. Original
 /// DEX cross-check and a complete reviewed group are necessary but not
 /// sufficient: recheck original Smali and manifest, fail closed on unknown
 /// payloads, dynamic API indicators or any matching simple-name substring.
@@ -46,7 +49,7 @@ enum UniversalSDKMarkerPruning {
             $0 == "AndroidManifest.xml" || APKArchive.isDex($0) || APKArchive.isSignature($0)
         }
     }
-    static func isMarker(_ source:String,owner:String) -> Bool {
+    static func allowedOwner(_ owner:String) -> Bool {
         guard UniversalPrivacy.dependencyFamily(owner) != nil,
               owner.hasPrefix("L"),owner.hasSuffix(";"),owner.utf8.count <= 512,
               !owner.contains("$"),let name = owner.dropLast().split(separator:"/").last,
@@ -55,7 +58,13 @@ enum UniversalSDKMarkerPruning {
                   (65...90).contains($0) || (97...122).contains($0) ||
                   (48...57).contains($0) || $0 == 95 || $0 == 47
               }), !owner.contains("//") else { return false }
-        return GISMusicPruning.emptyMarker(source,owner:owner)
+        return true
+    }
+    static func isMarker(_ source:String,owner:String) -> Bool {
+        allowedOwner(owner) && GISMusicPruning.emptyMarker(source,owner:owner)
+    }
+    static func eligible(_ source:String,owner:String) -> Bool {
+        isMarker(source,owner:owner) || (allowedOwner(owner) && UniversalSDKUtilityClass.inspect(source,owner:owner))
     }
     static func hasDynamic(_ source:String) -> Bool {
         dynamic.contains(where:{source.contains($0)}) ||
@@ -82,11 +91,11 @@ enum UniversalSDKMarkerPruning {
         }
         let groups = dexAudit.groups.filter {
             $0.definitions == $0.members.count && !$0.members.isEmpty &&
-            $0.methodIDs == 0 && $0.fieldIDs == 0 && $0.crossDEXTypes == 0 &&
+            $0.crossDEXTypes == 0 && $0.crossDEXMethods == 0 && $0.crossDEXFields == 0 &&
             $0.members.allSatisfy { markers[$0] != nil }
         }.map(\.members)
         let candidates = Set(groups.flatMap { $0 })
-        guard !candidates.isEmpty else { return blocked("Нет целых групп пустых интерфейсов без внешних ID.") }
+        guard !candidates.isEmpty else { return blocked("Нет целых групп допустимых классов без внешних ID.") }
         guard groups.reduce(0,{$0+$1.count}) == candidates.count else { throw invalid }
         let manifestText = String(decoding:manifest,as:UTF8.self)
         func wide(_ alignment:Int) -> String {
@@ -112,7 +121,7 @@ enum UniversalSDKMarkerPruning {
             guard !hasDynamic(source) else { return blocked("Обнаружены JNI, рефлексия или динамическая загрузка.") }
             let owner = byPath[file.path]
             if let owner {
-                guard isMarker(source,owner:owner) else { throw invalid }
+                guard eligible(source,owner:owner) else { throw invalid }
                 entries[owner] = .init(owner:owner,file:file,original:source)
             }
             // Even another candidate's reference protects its target.
@@ -126,6 +135,7 @@ enum UniversalSDKMarkerPruning {
         result.audit.available = selected.count
         result.audit.protected = markers.count-selected.count
         result.audit.examples = selected
+        result.audit.utilityCandidates = entries.values.filter { !isMarker($0.original,owner:$0.owner) }.count
         return result
     }
     static func apply(_ plan:Plan) throws -> [String] {
@@ -135,14 +145,14 @@ enum UniversalSDKMarkerPruning {
             let info = try entry.file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
             guard info.isRegularFile == true,info.isSymbolicLink != true,
                   try String(contentsOf:entry.file,encoding:.utf8) == entry.original,
-                  isMarker(entry.original,owner:entry.owner) else { throw invalid }
+                  eligible(entry.original,owner:entry.owner) else { throw invalid }
         }
         for entry in plan.entries { try FileManager.default.removeItem(at:entry.file) }
         return plan.entries.map(\.owner).sorted()
     }
     static func verify(original:GISMusicPruning.Snapshot,rebuilt:GISMusicPruning.Snapshot,removed:Set<String>) throws {
         guard !removed.isEmpty,removed.count <= maxCandidates,
-              removed.allSatisfy({UniversalPrivacy.dependencyFamily($0) != nil}),
+              removed.allSatisfy(allowedOwner),
               removed.isSubset(of:original.classes),
               rebuilt.classes == original.classes.subtracting(removed),
               rebuilt.types.isDisjoint(with:removed) else { throw invalid }

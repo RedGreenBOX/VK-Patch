@@ -16,7 +16,7 @@ public enum UniversalModification: String, Codable, CaseIterable, Sendable {
         case .sdkNetworkData: return "Сбор данных оператора связи SDK"
         case .networkTelemetry: return "Передача сетевых параметров в SDK телеметрии"
         case .sdkStartupCollection: return "Сбор Firebase при запуске (манифест)"
-        case .sdkEmptyMarkers: return "Удаление пустых интерфейсов SDK (эксперимент)"
+        case .sdkEmptyMarkers: return "Очистка изолированных классов SDK (эксперимент)"
         }
     }
     public var detail: String {
@@ -33,7 +33,7 @@ public enum UniversalModification: String, Codable, CaseIterable, Sendable {
         case .sdkNetworkData: return "AppsFlyer: штатное отключение сбора имени мобильного и SIM-оператора."
         case .networkTelemetry: return "Отдельные известные события SDK с локально прослеженным сетевым аргументом. Эти вызовы учитываются отдельно от общих категорий аналитики и диагностики. Не меняет сетевые проверки, маршрутизацию или авторизацию."
         case .sdkStartupCollection: return "Штатные флаги Firebase Analytics, Performance и Crashlytics при наличии классов SDK. Провайдеры, разрешения и общая инициализация остаются."
-        case .sdkEmptyMarkers: return "Только пустые интерфейсы известных SDK, без найденных ссылок. APK с дополнительными файлами, JNI и динамической загрузкой исключаются. Проверяется состав DEX после сборки и подписи."
+        case .sdkEmptyMarkers: return "Пустые интерфейсы и простые final-классы с примитивными константами и тривиальными методами. Запускается отдельно от других категорий. APK с дополнительными файлами, JNI и динамической загрузкой исключаются. Проверяются все сохранённые объявления DEX."
         }
     }
     public var privacyCategory: PrivacyCategory {
