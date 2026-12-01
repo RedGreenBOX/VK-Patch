@@ -40,6 +40,7 @@ public struct UniversalSDKDependencyAudit: Codable, Sendable {
     public let limited: Bool
     public var binary: UniversalSDKBinaryAudit? = nil
     public var reviewSmaliBytes: UInt64? = nil
+    public var groups: UniversalSDKGroupAudit? = nil
     public var lines: [String] {
         var result = [
             "Зависимости SDK (\(projected ? "планируемый Smali" : "исходный Smali")): \(scannedClasses)/\(expectedClasses) классов, SDK \(sdkClasses), ссылок \(lexicalEdges).",
@@ -49,6 +50,7 @@ public struct UniversalSDKDependencyAudit: Codable, Sendable {
         if let n = reviewCandidates { result.append("Без найденного статического пути: \(n) классов, только для ручной проверки.") }
         if let bytes = reviewSmaliBytes { result.append("Объём Smali кандидатов: \(bytes) байт; это не оценка экономии APK.") }
         result.append(contentsOf:binary?.lines ?? [])
+        result.append(contentsOf:groups?.lines ?? [])
         if limited { result.append("Бюджет графа исчерпан или инвентарь неполный. Кандидаты не публикуются.") }
         if let n = unscannedNativeFiles,let r = unscannedResourceFiles {
             result.append("В этом графе не проверены ссылки из \(n) нативных файлов и \(r) ресурсов/assets.")
@@ -224,6 +226,10 @@ enum UniversalSDKDependencies {
                     crossFamily.append(.init(from:from,to:to,edges:cross[from]?[to] ?? 0))
                 }
             }
+            let groupAudit = UniversalSDKGroups.analyze(graph:graph,families:familyByOwner,
+                roots:["приложение":direct,"манифест":declared,"native":native,"динамические API":dynamic,
+                       "файлы APK":binaryRoots],reachable:seen,externalDynamic:externalDynamic,
+                binaryComplete:binary?.audit.complete == true,graphComplete:!failed)
             return .init(projected:projected,expectedClasses:expected,scannedClasses:scanned,
                 sdkClasses:sdkCount,lexicalEdges:edges,externalRoots:direct.count,manifestRoots:declared.count,
                 nativeMethodRoots:native.count,dynamicRoots:dynamic.count,externalDynamicClasses:externalDynamic,
@@ -232,7 +238,7 @@ enum UniversalSDKDependencies {
                 candidateExamples:Array(candidates.sorted().prefix(maxExamples)),
                 unscannedNativeFiles:binary.map { $0.audit.nativeExpected - $0.audit.nativeScanned } ?? archive.map { $0.entries.keys.filter { $0.hasPrefix("lib/") && $0.hasSuffix(".so") }.count },
                 unscannedResourceFiles:binary.map { $0.audit.resourceExpected - $0.audit.resourceScanned } ?? archive.map { $0.entries.keys.filter { $0 == "resources.arsc" || $0.hasPrefix("res/") || $0.hasPrefix("assets/") }.count },
-                limited:failed,binary:binary?.audit,reviewSmaliBytes:reviewBytes)
+                limited:failed,binary:binary?.audit,reviewSmaliBytes:reviewBytes,groups:groupAudit)
         }
     }
 }

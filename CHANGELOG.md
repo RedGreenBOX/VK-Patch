@@ -1,3 +1,8 @@
+# 0.102.0
+
+- Group the existing lexical SDK dependency graph using bounded iterative strongly connected components; report reachability, roots, incoming/outgoing/internal edges and unresolved references.
+- Keep candidate grouping diagnostic only; suppress review eligibility on incomplete coverage or external dynamic APIs. Add regression fixtures; CI deferred.
+
 # 0.101.0
 
 - Generalize resource table inventory with named SDK prefixes and dense/sparse/offset16/compact entries, validate overlapping ranges.
