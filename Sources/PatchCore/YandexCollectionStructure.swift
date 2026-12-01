@@ -1,11 +1,12 @@
 import Foundation
 
-/// Structural fingerprints of eight methods decoded from the original DEX files.
+/// Structural fingerprints of verified methods decoded from the original DEX files.
 /// FNV-1a is a compatibility check, not a cryptographic integrity guarantee.
 /// Each caller additionally checks the method identity and its own patch anchors.
 enum YandexCollectionStructure {
     enum Method {
         case gaid, network, battery, build, touch, feed, pinned, dialog
+        case tabletBind, tabletSchedule, tabletStats, tabletImpression, adsConsent, adsLocation
         var spec: (locals: Int, parameters: Int, count: Int, digest: UInt64) {
             switch self {
             case .gaid: return (23, 1, 190, 0x0415fdde7d4f9381)
@@ -16,6 +17,19 @@ enum YandexCollectionStructure {
             case .feed: return (5, 4, 38, 0x731b5b0c8bc51e13)
             case .pinned: return (4, 2, 57, 0x2c6f59962422afca)
             case .dialog: return (4, 2, 31, 0x1695890f5f2d6699)
+            case .tabletBind: return (14, 1, 150, 0x2fe30bfd083d24c2)
+            case .tabletSchedule: return (10, 3, 55, 0x18e6262a43d02ab1)
+            case .tabletStats: return (6, 1, 49, 0xdf58a005595f3f0c)
+            case .tabletImpression: return (4, 2, 64, 0x968a92368792b7d7)
+            case .adsConsent: return (2, 1, 12, 0xf908cd8de1d01a3e)
+            case .adsLocation: return (2, 1, 25, 0x5b20d33799c8d5eb)
+            }
+        }
+        var exceptionRegions: [String] {
+            switch self {
+            case .adsConsent: return ["4:7:9"]
+            case .adsLocation: return ["4:9:10", "19:20:22"]
+            default: return []
             }
         }
     }
@@ -23,12 +37,14 @@ enum YandexCollectionStructure {
 
     static func matches(_ code: [String], method: Method) -> Bool {
         let spec = method.spec
-        var labels: [String: Int] = [:], instructions: [String] = []
+        var labels: [String: Int] = [:], instructions: [String] = [], catches: [String] = []
         for raw in code {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.isEmpty || line.hasPrefix("#") { continue }
             if line.hasPrefix(":") {
                 guard !line.contains(where: \.isWhitespace), labels.updateValue(instructions.count, forKey: line) == nil else { return false }
+            } else if line.hasPrefix(".catchall ") {
+                catches.append(line)
             } else if line.hasPrefix(".") {
                 guard [".line ", ".local ", ".end local ", ".restart local ", ".prologue", ".epilogue"].contains(where: { line.hasPrefix($0) }) else { return false }
             } else {
@@ -36,6 +52,18 @@ enum YandexCollectionStructure {
             }
         }
         guard instructions.count == spec.count else { return false }
+        var regions: [String] = []
+        for entry in catches {
+            let fields = entry.replacingOccurrences(of: "{", with: " ")
+                .replacingOccurrences(of: "}", with: " ")
+                .split(whereSeparator: \.isWhitespace).map(String.init)
+            guard fields.count == 5, fields[0] == ".catchall", fields[2] == "..",
+                  let start = labels[fields[1]], let end = labels[fields[3]],
+                  let handler = labels[fields[4]], start < end, end <= instructions.count,
+                  handler < instructions.count else { return false }
+            regions.append("\(start):\(end):\(handler)")
+        }
+        guard regions.sorted() == method.exceptionRegions.sorted() else { return false }
         var hash: UInt64 = 14695981039346656037
         for (index, original) in instructions.enumerated() {
             var line = original
@@ -45,6 +73,11 @@ enum YandexCollectionStructure {
             }
             if line.hasPrefix("const-string/jumbo ") { line = "const-string " + line.dropFirst("const-string/jumbo ".count) }
             for op in ["goto/16 ", "goto/32 "] where line.hasPrefix(op) { line = "goto " + line.dropFirst(op.count) }
+            if method == .tabletBind && line.hasPrefix("const-string ") {
+                // Accept the escaped form of the exact em dash in log messages.
+                line = line.replacingOccurrences(of: #"load \u2014 "#, with: "load — ")
+            }
+            if line.hasPrefix("const-wide/16 ") && line.hasSuffix("L") { line.removeLast() }
             // Normalize only register operands, not descriptors, labels or strings.
             let end = [", L", ", [", ", \"", ", :"].compactMap { line.range(of: $0)?.lowerBound }.min() ?? line.endIndex
             var prefix = String(line[..<end])
