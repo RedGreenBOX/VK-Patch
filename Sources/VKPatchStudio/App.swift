@@ -1,5 +1,6 @@
 #if os(macOS)
 import SwiftUI
+import Combine
 import AppKit
 import UniformTypeIdentifiers
 import PatchCore
@@ -19,132 +20,15 @@ import PatchCore
         }
     }
 }
-@MainActor final class Model: ObservableObject {
-    @Published var input: URL?
-    @Published var identity: APKIdentity?
-    @Published var applicationIcon: NSImage?
-    @Published var apkPresentation: APKPresentation?
-    private var presentationTask: Task<Void, Never>?
-    @Published var selected = Set<Patch>()
-    @Published var universalAdMode = false
-    @Published var universalCategories: Set<UniversalModification> = []
-    var canUseUniversalAds: Bool { identity?.isSplit == false && input?.pathExtension.lowercased() == "apk" }
-    var approvedAdSHA: String? {
-        guard let report, report.analysisOnly, let ads = report.universalAds, ads.canApply else { return nil }
-        let available = Set((ads.modifications ?? []).filter { $0.available > 0 }.map(\.category))
-        guard !universalCategories.isEmpty, universalCategories.isSubset(of: available) else { return nil }
-        return ads.sourceSHA256
-    }
-    @Published var gisARM64Only = false
-    @Published var gisDynamicNative = false
-    @Published private(set) var gisDynamicSHA: String?
-    var gisFixedARM64: Bool { identity?.knownBuild == true || apkPresentation?.hasSupportedNativeLibrary == true }
-    var gisCanUseARM64: Bool { apkPresentation?.canRemoveARM32 == true && (gisFixedARM64 || gisDynamicSHA != nil) }
-    @Published var gisAdStories = false
-    @Published var gisSaluteFlag = false
-    @Published var gisBrandedBanners = false
-    @Published var gisZvukFlags = false
-    @Published var gisMusicCleanup = false
-    @Published var gisMusicIsolation = false
-    @Published var gisMusicBlockStartup = false
-    @Published var gisMusicPruning = false
-    @Published var gisMusicGroupPruning = false
-    @Published var gisMusicCompactOnly = false
-    @Published var gisMusicMembersOnly = false
-    @Published var gisCommercialMarkers = false
-    @Published var gisNavigationAds = false
-    var profile: ApplicationProfile? { identity?.profile }
-    var availablePatches: [Patch] { profile?.patches ?? [] }
-    var allCompatibleSelection: Set<Patch> { profile?.allCompatibleSelection ?? [] }
-    @Published var preferences = StudioPreferences.load() {
-        didSet { preferences.save() }
-    }
-    var tools: Tools { preferences.tools }
-    @Published var checkingTools = false
-    @Published var toolChecks: [ToolCheck] = []
-    @Published var toolCheckError: String?
-    @Published var aapt2Check: AAPT2Check?
-    func diagnoseAAPT2() {
-        guard !busy, !checkingTools else { return }
-        let snapshot = tools
-        checkingTools = true
-        aapt2Check = nil
-        Task {
-            let result = await Task.detached(priority: .utility) { Pipeline.checkAAPT2(tools: snapshot) }.value
-            aapt2Check = result
-            checkingTools = false
-        }
-    }
-    func diagnoseTools() {
-        guard !busy, !checkingTools else { return }
-        let snapshot = tools
-        checkingTools = true; toolChecks = []; toolCheckError = nil
-        let (events, continuation) = AsyncStream<ToolCheck>.makeStream()
-        Task {
-            let consumer = Task { for await check in events { toolChecks.append(check) } }
-            do {
-                try await Task.detached(priority: .utility) {
-                    defer { continuation.finish() }
-                    try Pipeline.diagnose(tools: snapshot) { continuation.yield($0) }
-                }.value
-            } catch { toolCheckError = error.localizedDescription }
-            await consumer.value
-            checkingTools = false
-        }
-    }
-    func resetToolChecks() {
-        toolChecks = []; toolCheckError = nil; aapt2Check = nil
-    }
-    @Published var busy = false
-    @Published var step = 0
-    @Published var total = 0
-    @Published var status = "Выберите исходный APK."
-    @Published var report: Report?
-    @Published var output: URL?
-    @Published var failed = false
-    @Published var activity = ""
-    @Published var operationJournal = OperationJournal()
-    @Published var scanned: Int?
-    @Published var matches: Int?
-    @Published var startedAt: Date?
-    @Published var lastMessageAt: Date?
-    @Published var endedAt: Date?
+@MainActor final class Model: StudioSession, ObservableObject {
+    let objectWillChange = ObservableObjectPublisher()
+    private(set) var applicationIcon: NSImage?
 
-    private func appendLog(_ text: String, level: JournalLine.Level = .info) {
-        operationJournal.append(text, level: level)
+    override func stateWillChange() { objectWillChange.send() }
+    override func presentationDidChange() {
+        applicationIcon = apkPresentation?.icons.lazy.compactMap { NSImage(data: $0) }.first
     }
 
-    private func accept(_ event: Event) {
-        lastMessageAt = Date()
-        switch event.kind {
-        case .stage:
-            step = max(step, event.step); total = event.total
-            status = event.message; activity = ""; appendLog(event.message, level: event.step == event.total ? .success : .stage)
-        case .activity:
-            activity = event.message
-            if let n = event.scanned { scanned = n }
-            if let n = event.matches { matches = n }
-            appendLog(event.message)
-        case .output:
-            appendLog(event.message)
-            if let line = event.message.split(separator: "\n").last { activity = String(line) }
-        }
-    }
-    func exportLog() {
-        let panel = NSSavePanel(); panel.nameFieldStringValue = "vkpatch-log.txt"
-        panel.allowedContentTypes = [.plainText]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try operationJournal.text.write(to: url, atomically: true, encoding: .utf8) }
-        catch { failed = true; status = error.localizedDescription }
-    }
-    init() {
-        Task {
-            let result = await Task.detached(priority: .utility) { Pipeline.cleanupStaleWorkspaces() }.value
-            if !busy, input == nil, result.removed > 0 {
-                status = "Автоочистка: удалено старых рабочих каталогов \(result.removed). Выберите APK."
-            }
-        }
-    }
     func choose() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = ["apk", "apks"].map { UTType(filenameExtension: $0) ?? .data }
@@ -153,167 +37,31 @@ import PatchCore
         guard panel.runModal() == .OK, let url = panel.url else { return }
         load(url)
     }
-    func load(_ url: URL) {
-        guard !busy, !checkingTools else { return }
-        gisDynamicNative = false; gisDynamicSHA = nil; gisMusicCleanup = false; gisMusicIsolation = false; gisMusicBlockStartup = false; gisMusicPruning = false; gisMusicGroupPruning = false; gisMusicCompactOnly = false; gisMusicMembersOnly = false
-        gisARM64Only = false; gisAdStories = false; gisSaluteFlag = false; gisBrandedBanners = false; gisZvukFlags = false; gisCommercialMarkers = false; gisNavigationAds = false
-        presentationTask?.cancel()
-        input = url; identity = nil; selected = []; report = nil; output = nil; universalAdMode = false; universalCategories = []
-        applicationIcon = nil; apkPresentation = nil
-        step = 0; total = 0; failed = false; activity = ""; operationJournal = OperationJournal()
-        scanned = nil; matches = nil; startedAt = nil; endedAt = nil; lastMessageAt = nil
-        busy = true; status = "Распознавание APK…"
-        Task {
-            defer { busy = false }
-            do {
-                let isPackageSet = url.pathExtension.lowercased() == "apks"
-                let settings = tools
-                let (info, packagePreview) = try await Task.detached(priority: .userInitiated) { () throws -> (APKIdentity, APKPresentation?) in
-                    if isPackageSet { return try APKPresentation.preparePackageSet(url, tools: settings) }
-                    return (try APKInspector.identify(url), nil)
-                }.value
-                identity = info
-                if isPackageSet {
-                    apkPresentation = packagePreview
-                    applicationIcon = packagePreview?.icons.lazy.compactMap { NSImage(data: $0) }.first
-                } else {
-                    presentationTask = Task {
-                        let preview = await Task.detached(priority: .utility) {
-                            try? APKPresentation(input: url, identity: info, tools: settings)
-                        }.value
-                        guard !Task.isCancelled, self.input == url else { return }
-                        self.apkPresentation = preview
-                        self.applicationIcon = preview?.icons.lazy.compactMap { NSImage(data: $0) }.first
-                    }
-                }
-                if let profile = info.profile {
-                    selected = profile.recommended
-                    status = "\(profile.title) распознано. Выберите модификации или запустите анализ."
-                } else if !info.isSplit && !isPackageSet {
-                    universalAdMode = true
-                    status = "Универсальный режим: \(info.package). Сначала выполните анализ приватности."
-                } else {
-                    failed = true
-                    status = "Для неизвестных split-приложений нужен самостоятельный APK."
-                }
-            } catch {
-                failed = true; status = error.localizedDescription
-            }
-        }
-    }
+
     func start(analysis: Bool, chooseDestination: Bool = false, compatibleOnly: Bool = false) {
-        guard let input, !busy, !checkingTools else { return }
-        let universal = universalAdMode
-        guard universal ? canUseUniversalAds : (profile != nil && !selected.isEmpty) else { return }
-        let adApproval = universal && !analysis ? approvedAdSHA : nil
-        let chosenUniversalCategories = universalCategories
-        if universal && !analysis && adApproval == nil {
-            status = "Сначала выполните анализ APK и проверьте найденные рекламные вызовы."
-            return
-        }
-        if analysis {
-            gisDynamicNative = false
-            gisDynamicSHA = nil
-            if !gisFixedARM64 { gisARM64Only = false }
-        }
-        if !universal && !analysis && profile == .gis && gisARM64Only && !gisCanUseARM64 {
-            failed = true; status = "2ГИС: выполните анализ совместимости ARM64."
-            return
-        }
-        if !universal && !analysis && profile == .gis && gisARM64Only && !gisFixedARM64 && !gisDynamicNative {
-            failed = true; status = "2ГИС: подтвердите экспериментальный динамический режим."
-            return
-        }
-        var destination: URL? = nil
-        if !analysis {
-            let suggested = OutputNaming.next(to: input)
-            if !chooseDestination, preferences.destination == .besideSource, let suggested,
-               FileManager.default.isWritableFile(atPath: suggested.deletingLastPathComponent().path) {
-                destination = suggested
-            } else {
-                let panel = NSSavePanel()
-                let fileExtension = input.pathExtension.lowercased()
-                panel.allowedContentTypes = [UTType(filenameExtension: fileExtension) ?? .data]
-                panel.directoryURL = input.deletingLastPathComponent()
-                panel.nameFieldStringValue = suggested?.lastPathComponent ?? input.deletingPathExtension().lastPathComponent + "-patched." + fileExtension
-                guard panel.runModal() == .OK, let url = panel.url else { return }
-                destination = url
-            }
-        }
-        let settings = tools, patches = universal ? Set<Patch>() : selected, target = destination
-        let arm64Only = !universal && profile == .gis && gisCanUseARM64 && gisARM64Only && !analysis
-        var requestedNative: GISNativeOptions = []
-        if arm64Only && (apkPresentation?.hasSupportedNativeLibrary == true || gisDynamicNative) {
-            if gisAdStories { requestedNative.insert(.adStories) }
-            if gisSaluteFlag { requestedNative.insert(.saluteFlag) }
-            if gisBrandedBanners { requestedNative.insert(.brandedBanners) }
-            if gisZvukFlags { requestedNative.insert(.zvukFlags) }
-            if gisCommercialMarkers { requestedNative.insert(.commercialMarkers) }
-            if gisNavigationAds { requestedNative.insert(.navigationAds) }
-        }
-        let nativeOptions = requestedNative
-        let musicCleanup = arm64Only && nativeOptions.contains(.zvukFlags) && gisMusicCleanup
-        let musicIsolation = arm64Only && nativeOptions.contains(.zvukFlags) && gisMusicIsolation
-        let musicBlockStartup = musicIsolation && musicCleanup && identity?.knownBuild == true && !gisDynamicNative && gisMusicBlockStartup
-        let musicPruning = musicBlockStartup && gisMusicPruning
-        let musicGroupPruning = musicPruning && gisMusicGroupPruning
-        let musicMembersOnly = musicGroupPruning && gisMusicMembersOnly
-        let musicCompactOnly = musicGroupPruning && gisMusicCompactOnly && !musicMembersOnly
-        let dynamicNativeSHA = arm64Only && gisDynamicNative ? gisDynamicSHA : nil
-        if arm64Only && gisDynamicNative && (dynamicNativeSHA == nil || nativeOptions.isEmpty) {
-            failed = true; status = "2ГИС: нужен полный анализ и хотя бы одна нативная категория."
-            return
-        }
-        let workers: Int? = preferences.workers == 0 ? nil : preferences.workers
-        let revealResult = preferences.revealResult
-        busy = true; failed = false; step = 0; total = Pipeline.totalStages(analysis: analysis); report = nil; output = nil; status = "Запуск…"
-        activity = ""; operationJournal = OperationJournal(); scanned = nil; matches = nil
-        if let target { appendLog("Результат: " + target.path) }
-        startedAt = Date(); lastMessageAt = Date(); endedAt = nil
-        let (events, continuation) = AsyncStream<Event>.makeStream()
-        let consumer = Task { for await event in events { accept(event) } }
-        Task {
-            do {
-                let result = try await Task.detached(priority: .userInitiated) {
-                    defer { continuation.finish() }
-                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, musicMembersOnly: musicMembersOnly, universalAds: universal, approvedAdSHA: adApproval, universalCategories: chosenUniversalCategories) { event in
-                        continuation.yield(event)
-                    }
-                }.value
-                await consumer.value
-                report = result
-                if analysis {
-                    if universal {
-                        let found = Set((result.universalAds?.modifications ?? []).filter { $0.available > 0 }.map(\.category))
-                        universalCategories = chosenUniversalCategories.intersection(found)
-                        if chosenUniversalCategories.isEmpty && found.contains(.banners) { universalCategories.insert(.banners) }
-                    }
-                    if let audit = result.gisNativeAudit, audit.dynamicEligible {
-                        gisDynamicSHA = audit.sha256
-                    }
-                    status = "Анализ завершён · " + result.analysisSummary
-                }
-                else if !result.canPublish { status = universal ? "APK не создан: нет подтверждённых рекламных вызовов." : "APK не создан: \(result.compatiblePatches.count) из \(result.selected.count) категорий совместимы. Подробности в журнале." }
-                else {
-                    output = target
-                    if revealResult, let target { NSWorkspace.shared.activateFileViewerSelecting([target]) }
-                    status = result.excludedPatches.isEmpty ? "APK собран, подписан и проверен." :
-                        "APK собран частично: \(result.appliedPatches?.count ?? 0)/\(result.selected.count) категорий. Исключено: \(result.excludedPatches.count)."
-                }
-                if (analysis || result.canPublish) && step < total {
-                    status += " Очистка не завершена полностью."
-                }
-            } catch { await consumer.value; failed = true; status = error.localizedDescription; appendLog(status, level: .error) }
-            if !failed { appendLog(status, level: step == total && (analysis || output != nil) ? .success : .warning) }
-            endedAt = Date(); busy = false
-        }
+        super.start(analysis: analysis, chooseDestination: chooseDestination, compatibleOnly: compatibleOnly,
+                    selectDestination: { input, suggested in
+            let panel = NSSavePanel()
+            let fileExtension = input.pathExtension.lowercased()
+            panel.allowedContentTypes = [UTType(filenameExtension: fileExtension) ?? .data]
+            panel.directoryURL = input.deletingLastPathComponent()
+            panel.nameFieldStringValue = suggested?.lastPathComponent ?? input.deletingPathExtension().lastPathComponent + "-patched." + fileExtension
+            return panel.runModal() == .OK ? panel.url : nil
+        }, reveal: { NSWorkspace.shared.activateFileViewerSelecting([$0]) })
     }
+
+    func exportLog() {
+        let panel = NSSavePanel(); panel.nameFieldStringValue = "vkpatch-log.txt"
+        panel.allowedContentTypes = [.plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        exportLog(to: url)
+    }
+
     func exportReport() {
-        guard let report else { return }
+        guard report != nil else { return }
         let panel = NSSavePanel(); panel.allowedContentTypes = [.json]; panel.nameFieldStringValue = "vkpatch-report.json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]; try encoder.encode(report).write(to: url, options: .atomic) }
-        catch { failed = true; status = error.localizedDescription }
+        exportReport(to: url)
     }
 }
 struct ContentView: View {
