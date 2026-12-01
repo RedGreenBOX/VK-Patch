@@ -94,13 +94,18 @@ final class YandexHardwareAnalyticsTests: XCTestCase {
             "move-result-object v0", "const-string v1, \"sdk\"",
             "invoke-interface {p0, v1, v0}, Ljava/util/Map;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"
         ]
-        let code = prefix + ["sget-object v1, Landroid/os/Build;->BRAND:Ljava/lang/String;", put]
-            + block("device", "DEVICE") + block("product", "PRODUCT") + sdk
-            + block("model", "MODEL") + block("deviceType", "TYPE") + [
+        var code: [String] = prefix
+        code.append(contentsOf: ["sget-object v1, Landroid/os/Build;->BRAND:Ljava/lang/String;", put])
+        code.append(contentsOf: block("device", "DEVICE"))
+        code.append(contentsOf: block("product", "PRODUCT"))
+        code.append(contentsOf: sdk)
+        code.append(contentsOf: block("model", "MODEL"))
+        code.append(contentsOf: block("deviceType", "TYPE"))
+        code.append(contentsOf: [
                 "sget p0, Lcom/appsflyer/internal/AFg1kSDK;->getLevel:I",
                 "add-int/lit8 p0, p0, 0x1f", "rem-int/lit16 p0, p0, 0x80",
                 "sput p0, Lcom/appsflyer/internal/AFg1kSDK;->AppsFlyerLib:I", "return-void"
-            ]
+            ])
         let patched = try XCTUnwrap(p.transform(signature: p.build, isStatic: true, registers: ".registers 5", code: code))
         XCTAssertEqual(patched.filter { $0 == "    nop" }.count, 14)
         XCTAssertEqual(patched.filter { $0.contains("->put(") }.count, 1)

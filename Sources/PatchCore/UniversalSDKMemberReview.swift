@@ -124,28 +124,36 @@ enum UniversalSDKMemberReview {
             // Collect only known SDK owners; retain name-only matches from
             // incomplete descriptors and noncanonical tokens as protection.
             var overflow = false
+            var localMatches = matches
+            var localReferences: [String:Counts] = [:]
+            var localNames: [String:Int] = [:]
+            swap(&localReferences, &references)
+            swap(&localNames, &names)
             refs.enumerateMatches(in:source,range:NSRange(location:0,length:ns.length)) { match,_,halt in
                 guard let match else { return }
-                if matches >= maxMatches || match.range.length > 2048 { overflow = true; halt.pointee = true; return }
-                matches += 1
+                if localMatches >= maxMatches || match.range.length > 2048 { overflow = true; halt.pointee = true; return }
+                localMatches += 1
                 let target = ns.substring(with:match.range(at:1))
                 guard UniversalPrivacy.dependencyFamily(target) != nil else { return }
                 let base = target+"->"+ns.substring(with:match.range(at:2))
                 let suffixRange = match.range(at:3).location != NSNotFound ? match.range(at:3) : match.range(at:4)
                 if suffixRange.location == NSNotFound {
-                    if names[base] == nil && references.count+names.count >= maxReferences {
+                    if localNames[base] == nil && localReferences.count+localNames.count >= maxReferences {
                         overflow = true; halt.pointee = true; return
                     }
-                    names[base,default:0] += 1
+                    localNames[base,default:0] += 1
                 } else {
                     let key = base+ns.substring(with:suffixRange)
-                    if references[key] == nil && references.count+names.count >= maxReferences {
+                    if localReferences[key] == nil && localReferences.count+localNames.count >= maxReferences {
                         overflow = true; halt.pointee = true; return
                     }
-                    if target == owner { references[key,default:Counts()].inside += 1 }
-                    else { references[key,default:Counts()].outside += 1 }
+                    if target == owner { localReferences[key,default:Counts()].inside += 1 }
+                    else { localReferences[key,default:Counts()].outside += 1 }
                 }
             }
+            matches = localMatches
+            swap(&localReferences, &references)
+            swap(&localNames, &names)
             if overflow { stop() }
         }
 

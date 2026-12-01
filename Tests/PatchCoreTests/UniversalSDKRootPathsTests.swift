@@ -24,9 +24,12 @@ final class UniversalSDKRootPathsTests:XCTestCase {
         }
     }
     func testLongPathBounded() {
-        let graph = Dictionary(uniqueKeysWithValues:(0..<1000).map { i in
-            (String(i),i == 999 ? Set<String>() : Set([String(i+1)]))
-        })
+        var graph: [String: Set<String>] = [:]
+        graph.reserveCapacity(1000)
+        for i in 0..<1000 {
+            let edges: Set<String> = i == 999 ? [] : [String(i + 1)]
+            graph[String(i)] = edges
+        }
         let result = UniversalSDKRootPaths.analyze(graph:graph,roots:["app":["0"]],expected:Set(graph.keys),graphComplete:true)
         XCTAssertEqual(result.maxHops,999)
         XCTAssertEqual(result.examples.first?.target,"999")

@@ -34,9 +34,12 @@ final class UniversalSDKGroupsTests:XCTestCase {
         XCTAssertTrue(limited.examples.isEmpty)
     }
     func testDeepChainDoesNotUseRecursion() {
-        let graph = Dictionary(uniqueKeysWithValues:(0..<10000).map { i in
-            (String(i),i == 9999 ? Set<String>() : Set([String(i+1)]))
-        })
+        var graph: [String: Set<String>] = [:]
+        graph.reserveCapacity(10000)
+        for i in 0..<10000 {
+            let edges: Set<String> = i == 9999 ? [] : [String(i + 1)]
+            graph[String(i)] = edges
+        }
         let audit = UniversalSDKGroups.analyze(graph:graph,families:[:],roots:[:],reachable:[],
             externalDynamic:0,binaryComplete:true,graphComplete:true)
         XCTAssertEqual(audit.components,10000)
