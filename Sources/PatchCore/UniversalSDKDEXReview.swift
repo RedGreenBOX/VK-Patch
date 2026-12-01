@@ -149,6 +149,7 @@ enum UniversalSDKDEXReview {
         private var allClasses = Set<String>()
         private var ids = 0, descriptorBytes = 0
         private var dispatch = UniversalSDKDispatchReview.Index()
+        private var finished: UniversalSDKDEXAudit? = nil
 
         init(archive:APKArchive,expected:Set<String>,batches:[[String]]) {
             self.archive = archive
@@ -181,7 +182,7 @@ enum UniversalSDKDEXReview {
         }
 
         func consume(_ name:String,_ data:Data,shared:Bool) {
-            guard audit.error == nil else { return }
+            guard finished == nil,audit.error == nil else { return }
             do {
                 guard audit.scannedDEX < names.count,names[audit.scannedDEX] == name,
                       UInt64(data.count) == (try size(name)) else { throw invalid }
@@ -220,6 +221,7 @@ enum UniversalSDKDEXReview {
         /// Complete the exact original traversal if the resource consumer
         /// stopped early (including no named resource candidates).
         func finish(read:(String,Int)throws->Data,progress:(Int,Int)->Void) -> UniversalSDKDEXAudit {
+            if let finished { return finished }
             if audit.scannedDEX > 0 { progress(audit.scannedDEX,names.count) }
             while audit.error == nil,audit.scannedDEX < names.count {
                 let name = names[audit.scannedDEX]
@@ -236,10 +238,20 @@ enum UniversalSDKDEXReview {
                 result.sharedDEXReads = audit.sharedDEXReads
                 result.separateDEXReads = audit.separateDEXReads
                 result.dispatch = dispatch.finish(expected:expected.count,inventoryComplete:result.complete)
-                return result
+                return release(result)
             }
             audit.dispatch = dispatch.finish(expected:expected.count,inventoryComplete:false)
-            return audit
+            return release(audit)
+        }
+
+        // Retain only the final report, not per-file inventories and the
+        // working dispatch index. Repeated finish calls remain idempotent.
+        private func release(_ result:UniversalSDKDEXAudit) -> UniversalSDKDEXAudit {
+            finished = result
+            inventory.removeAll(keepingCapacity:false)
+            allClasses.removeAll(keepingCapacity:false)
+            dispatch = .init()
+            return result
         }
     }
 

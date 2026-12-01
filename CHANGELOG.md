@@ -1,3 +1,8 @@
+# 0.133.0
+
+- Release completed SDK scan working indexes and reuse the final report on repeated finish calls.
+- Skip normalized body capture only for methods excluded by a complete plan from both comparisons; retain exact local-edit diagnostics. Avoid temporary full declaration sets and release source snapshots after final verification. Regression fixtures added; CI deferred, performance not measured.
+
 # 0.132.0
 
 - Integrate full matched JNI owner sets and native ELF/ABI coverage into SDK reachability using existing reports; retain native cleanup blocker. Add regression fixtures; CI deferred.

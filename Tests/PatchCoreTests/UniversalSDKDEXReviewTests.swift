@@ -29,6 +29,11 @@ final class UniversalSDKDEXReviewTests:XCTestCase {
         XCTAssertEqual(result.sharedDEXReads,1)
         XCTAssertEqual(result.separateDEXReads,0)
         XCTAssertEqual(reads,0)
+        let again = session.finish(read:{ _,_ in
+            XCTFail("Finished session must not read again"); return Data()
+        },progress:{ _,_ in XCTFail("Finished session must not repeat progress") })
+        XCTAssertEqual(again.error,result.error)
+        XCTAssertEqual(again.sharedDEXReads,result.sharedDEXReads)
     }
     func testStandaloneFallbackAndEmptyArchive() {
         let archive = APKArchive(entries:["classes.dex":.init(size:112,crc:0,method:0)],archiveSize:112)

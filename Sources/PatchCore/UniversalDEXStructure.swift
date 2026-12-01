@@ -91,6 +91,7 @@ enum UniversalDEXStructure {
         var bytes:UInt64 = 0, descriptorBytes = 0
         var invokeIndex = UniversalSDKInvokeReview.Index()
         let localEdits = UniversalDEXLocalEditReview.index(bodyPlan)
+        let excludedBodies = UniversalDEXBodyReview.excludedFromCapture(bodyPlan,localKeys:Set(localEdits.keys))
         func account(_ key:String) throws {
             guard key.utf8.count <= maxDescriptorBytes-descriptorBytes else { throw invalid }
             descriptorBytes += key.utf8.count
@@ -136,7 +137,7 @@ enum UniversalDEXStructure {
                 if verified {
                     guard result.verifiedHelpers.count < maxDelta,result.verifiedHelpers.insert(key).inserted else { throw invalid }
                 }
-            },shortBodyFilter:{ _ in true },shortBodyMaxUnits:UniversalDEXBodyReview.maxUnits,
+            },shortBodyFilter:{ !excludedBodies.contains($0) },shortBodyMaxUnits:UniversalDEXBodyReview.maxUnits,
                 shortBodyBudget:{ units in result.shortBodies.reserve(units) })
             guard !duplicate,!overflow else { throw invalid }
         }
@@ -152,20 +153,26 @@ enum UniversalDEXStructure {
         guard delta.added.count == added.count,delta.removed.count == removed.count,
               added.count+removed.count <= maxDelta,added.isDisjoint(with:removed),
               removedClasses.isSubset(of:original.classes),
-              rebuilt.classes == original.classes.subtracting(removedClasses),
+              rebuilt.classes.count == original.classes.count-removedClasses.count,
+              rebuilt.classes.allSatisfy({ original.classes.contains($0) && !removedClasses.contains($0) }),
               rebuilt.types.isDisjoint(with:removedClasses),
-              rebuilt.shapes == original.shapes.filter({ !removedClasses.contains($0.key) }),
+              rebuilt.shapes.count == original.shapes.count-removedClasses.count,
+              rebuilt.shapes.allSatisfy({ !removedClasses.contains($0.key) && original.shapes[$0.key] == $0.value }),
               rebuilt.fields == original.fields,
-              removed.isSubset(of:Set(original.methods.keys)),added.isDisjoint(with:Set(original.methods.keys)),
-              Set(rebuilt.methods.keys) == Set(original.methods.keys).subtracting(removed).union(added) else { throw invalid }
+              removed.allSatisfy({ original.methods[$0] != nil }),
+              added.allSatisfy({ original.methods[$0] == nil }),
+              rebuilt.methods.count == original.methods.count-removed.count+added.count else { throw invalid }
         // Empty marker classes must actually be empty in the original DEX.
         guard original.methods.keys.allSatisfy({ owner($0).map{ !removedClasses.contains($0) } ?? false }),
               original.fields.keys.allSatisfy({ owner($0).map{ !removedClasses.contains($0) } ?? false }) else { throw invalid }
+        var commonCode = Set<String>()
         for (key,value) in original.methods {
             if removed.contains(key) {
-                guard value.flags == 10,value.hasCode,key.hasSuffix(")V") else { throw invalid }
+                guard value.flags == 10,value.hasCode,key.hasSuffix(")V"),
+                      rebuilt.methods[key] == nil else { throw invalid }
             } else {
                 guard rebuilt.methods[key] == value else { throw invalid }
+                if value.hasCode { commonCode.insert(key) }
             }
         }
         for key in added {
@@ -182,9 +189,6 @@ enum UniversalDEXStructure {
         if comparison.limitation == nil, comparison.differences > 0 {
             throw PatchError("Универсальный режим: обнаружены незапланированные изменения вызовов SDK. APK не опубликован.")
         }
-        let commonCode = Set(original.methods.compactMap { key,value in
-            value.hasCode && rebuilt.methods[key]?.hasCode == true ? key : nil
-        })
         var bodyAudit = UniversalDEXBodyReview.compare(original:original.shortBodies,rebuilt:rebuilt.shortBodies,
             commonCode:commonCode,plan:bodyPlan)
         bodyAudit.localAudit = UniversalDEXLocalEditReview.compare(original:original.shortBodies,rebuilt:rebuilt.shortBodies,

@@ -156,6 +156,16 @@ enum UniversalDEXBodyReview {
         return overflow ? nil : bytes
     }
 
+    /// A valid plan excludes changed bodies from the general comparison.
+    /// Keep any body needed by the supported local-edit comparison.
+    /// An absent or malformed plan retains the previous capture behavior.
+    static func excludedFromCapture(_ plan:UniversalDEXBodyPlan?,localKeys:Set<String>) -> Set<String> {
+        guard let plan,plan.complete,plan.changed.count <= maxChanged else { return [] }
+        let changed = Set(plan.changed)
+        guard changed.count == plan.changed.count,localKeys.isSubset(of:changed) else { return [] }
+        return changed.subtracting(localKeys)
+    }
+
     struct Inventory {
         private(set) var bodies:[String:Data] = [:]
         private(set) var limited = false
@@ -188,14 +198,13 @@ enum UniversalDEXBodyReview {
             result.unchangedMethods = commonCode.count
             return result
         }
-        let excluded = commonCode.intersection(plan.changed)
-        let candidates = commonCode.subtracting(excluded)
-        result.excluded = excluded.count
-        result.unchangedMethods = candidates.count
+        let changed = Set(plan.changed)
+        result.excluded = commonCode.reduce(0) { $0 + (changed.contains($1) ? 1 : 0) }
+        result.unchangedMethods = commonCode.count-result.excluded
         result.limited = original.limited || rebuilt.limited
         result.originalStoredBytes = original.bytes; result.rebuiltStoredBytes = rebuilt.bytes
         result.originalAttemptedWords = original.attemptedWords; result.rebuiltAttemptedWords = rebuilt.attemptedWords
-        for key in candidates.sorted() {
+        for key in commonCode.sorted() where !changed.contains(key) {
             guard let a = original.bodies[key],let b = rebuilt.bodies[key] else {
                 result.unavailable += 1; continue
             }

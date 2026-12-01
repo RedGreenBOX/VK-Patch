@@ -2,6 +2,25 @@ import XCTest
 @testable import PatchCore
 final class UniversalDEXStructureTests:XCTestCase {
     let owner = "Lexample/Main;"
+    func testCaptureFilterKeepsLocalAndUnchangedBodies() {
+        let plan = UniversalDEXBodyPlan(changed:["a","b"],complete:true)
+        XCTAssertEqual(UniversalDEXBodyReview.excludedFromCapture(plan,localKeys:["a"]),["b"])
+        XCTAssertTrue(UniversalDEXBodyReview.excludedFromCapture(nil,localKeys:[]).isEmpty)
+        XCTAssertTrue(UniversalDEXBodyReview.excludedFromCapture(.init(changed:["a","a"]),localKeys:[]).isEmpty)
+        XCTAssertTrue(UniversalDEXBodyReview.excludedFromCapture(plan,localKeys:["c"]).isEmpty)
+    }
+
+    func testUnexpectedMethodCannotReplaceOriginal() throws {
+        var original = UniversalDEXStructure.Snapshot()
+        original.classes = [owner]
+        original.shapes[owner] = .init(flags:1,superclass:"Ljava/lang/Object;",interfaces:[])
+        original.methods[owner+"->run()V"] = .init(flags:1,hasCode:true)
+        var rebuilt = original
+        rebuilt.methods.removeAll()
+        rebuilt.methods[owner+"->unexpected()V"] = .init(flags:1,hasCode:true)
+        XCTAssertThrowsError(try UniversalDEXStructure.verify(original:original,rebuilt:rebuilt,removedClasses:[],delta:.init()))
+    }
+
     func testExactDeltaWithOverloads() throws {
         let before = ".class public Lexample/Main;\n.method private static event(I)V\n.end method\n.method private static event(J)V\n.end method"
         let after = ".class public Lexample/Main;\n.method private static event(J)V\n.end method\n.method private static vkpatch$privacy$1(Z)V\n.end method"

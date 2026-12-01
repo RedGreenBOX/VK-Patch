@@ -427,13 +427,13 @@ public enum Pipeline {
             }
         }
         let markerRemoved = Set(report.universalAds?.markerPruning?.removed ?? [])
-        let universalOriginal = universalAds && markerRemoved.isEmpty ? try UniversalDEXStructure.snapshot(apk:input,archive:inventory,bodyPlan:report.universalAds?.bodyPlan,projectLocalEdits:true) : nil
+        var universalOriginal = universalAds && markerRemoved.isEmpty ? try UniversalDEXStructure.snapshot(apk:input,archive:inventory,bodyPlan:report.universalAds?.bodyPlan,projectLocalEdits:true) : nil
         if !markerRemoved.isEmpty {
             guard let delta = report.universalAds?.declarationDelta,delta.added.isEmpty,delta.removed.isEmpty else {
                 throw PatchError("Очистка SDK не может совмещаться с изменением членов сохранённых классов.")
             }
         }
-        let markerOriginal = markerRemoved.isEmpty ? nil : try UniversalSDKUtilityClass.snapshot(apk:input,archive:inventory)
+        var markerOriginal = markerRemoved.isEmpty ? nil : try UniversalSDKUtilityClass.snapshot(apk:input,archive:inventory)
         let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
         let rawCommand = tools.bundledJavaCheck() != nil ? "--raw-build" : "b"
         _ = try run(tools.apktool, [rawCommand, "--jobs", String(jobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
@@ -513,6 +513,7 @@ public enum Pipeline {
                 removedClasses:markerRemoved.count)
             activity("SDK: проверен точный состав DEX и отсутствие удалённых типов (signed).")
         }
+        markerOriginal = nil
         if let result = report.gisMusicPruning, let original = pruneSource {
             let rebuilt = try GISMusicPruning.snapshot(apk: signed, archive: signedInventory, collectMethods: true)
             try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed), grouped: result.groups != nil)
@@ -526,6 +527,7 @@ public enum Pipeline {
             }
             activity("2ГИС: подтверждены классы, поля, методы, флаги, наследование и отсутствие удалённых типов в DEX.")
         }
+        pruneSource = nil
         if let original = universalOriginal {
             activity("Универсальный режим: проверка объявлений подписанного DEX…")
             guard let delta = report.universalAds?.declarationDelta else {
@@ -538,6 +540,7 @@ public enum Pipeline {
                 removedClasses:markerRemoved,delta:delta,invokePlan:invokePlan,bodyPlan:bodyPlan)
             report.universalAds?.finalDEXStructure = verifiedStructure
         }
+        universalOriginal = nil
         if let maxOriginal {
             activity("MAX: проверка всех объявлений классов, полей, методов и выбранных тел в подписанном DEX…")
             let rebuilt = try MAXDEXVerification.snapshot(apk: signed, archive: signedInventory, fullInventory: true)
