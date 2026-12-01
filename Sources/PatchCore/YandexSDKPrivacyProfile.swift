@@ -30,13 +30,16 @@ enum YandexSDKPrivacyProfile {
                         "Lcom/appsflyer/internal/AFe1uSDK;->registerClient(Lcom/appsflyer/internal/AFe1sSDK;)V"]),
         .init(owner: appsOwner, name: "setDisableNetworkData", locals: 4, value: true, isStatic: false,
               markers: ["\"setDisableNetworkData: \"", configGetter, appsConfig + "->afWarnLog:Z"]),
+        .init(owner: adsOwner, name: "setLocationTracking", locals: 2, value: false, isStatic: true,
+              markers: [adsConfig + "->j:" + adsConfig, adsConfig + "->i:Ljava/lang/Object;",
+                        adsConfig + "-><init>()V", adsConfig + "->c:Z"]),
         .init(owner: adsOwner, name: "setUserConsent", locals: 2, value: false, isStatic: true,
               markers: ["Lf0x;->d()" + adsConfig, adsConfig + "->i:Ljava/lang/Object;",
                         "Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;", adsConfig + "->a:Ljava/lang/Boolean;"])
     ]
 
     static let rules: [PrivacyProfile.Rule] = setters.map {
-        .init(patch: $0.owner == appsOwner ? .yandexAppsFlyerPrivacy : .yandexAdsConsent,
+        .init(patch: $0.owner == appsOwner ? .yandexAppsFlyerPrivacy : ($0.name == "setLocationTracking" ? .yandexAdsLocation : .yandexAdsConsent),
               owner: $0.owner, signature: $0.name + "(Z)V", action: .yandexSDKPrivacy)
     } + [
         .init(patch: .yandexAppsFlyerPrivacy, owner: appsConfig, signature: "<init>()V", action: .yandexSDKPrivacy),
