@@ -24,6 +24,7 @@ enum YandexPushDiagnosticsProfile {
 
     static func transform(registers: String, code: [String]) -> [String]? {
         guard [".locals 6", ".registers 9"].contains(registers.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        guard YandexCollectionStructure.matches(code, method: .pushNonFatal) else { return nil }
         let lines = code.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard !lines.contains(where: {
             $0.hasPrefix(":") || $0.hasPrefix(".catch") || $0.hasPrefix("monitor-") ||

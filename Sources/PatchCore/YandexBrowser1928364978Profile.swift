@@ -193,6 +193,7 @@ enum YandexBrowser1928364978Profile {
     static func quarkSpotterBody(name: String, registers: String, code: [String]) -> [String]? {
         guard ["nativeEnable", "nativeStart"].contains(name),
               [".locals 4", ".registers 6"].contains(registers.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        guard YandexCollectionStructure.matches(code, method: name == "nativeEnable" ? .quarkEnable : .quarkStart) else { return nil }
         let trimmed = code.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         let indices = trimmed.indices.filter { !trimmed[$0].isEmpty && !trimmed[$0].hasPrefix("#") &&
             !trimmed[$0].hasPrefix(".") && !trimmed[$0].hasPrefix(":") }

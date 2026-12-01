@@ -7,6 +7,7 @@ enum YandexCollectionStructure {
     enum Method {
         case gaid, network, battery, build, touch, feed, pinned, dialog
         case tabletBind, tabletSchedule, tabletStats, tabletImpression, adsConsent, adsLocation
+        case afAnonymize, afAndroidID, afAdvertisingID, afNetwork, quarkEnable, quarkStart, crashComplete, crashCallback, pushNonFatal
         var spec: (locals: Int, parameters: Int, count: Int, digest: UInt64) {
             switch self {
             case .gaid: return (23, 1, 190, 0x0415fdde7d4f9381)
@@ -23,10 +24,20 @@ enum YandexCollectionStructure {
             case .tabletImpression: return (4, 2, 64, 0x968a92368792b7d7)
             case .adsConsent: return (2, 1, 12, 0xf908cd8de1d01a3e)
             case .adsLocation: return (2, 1, 25, 0x5b20d33799c8d5eb)
+            case .afAnonymize: return (3, 2, 14, 0x07236eb0d1bd2b01)
+            case .afAndroidID: return (3, 2, 14, 0x44b9908c7f61ff71)
+            case .afAdvertisingID: return (4, 2, 29, 0x8b70a37a9119ded2)
+            case .afNetwork: return (4, 2, 13, 0x10dc2e1aa2b1e7b4)
+            case .quarkEnable: return (4, 2, 12, 0x9dad59cc1fe192c1)
+            case .quarkStart: return (4, 2, 12, 0xed9bc0725725556c)
+            case .crashComplete: return (2, 1, 10, 0x2180bde393858818)
+            case .crashCallback: return (1, 2, 6, 0x84a93f19aeb7772e)
+            case .pushNonFatal: return (6, 3, 11, 0x984bce5f61194630)
             }
         }
         var exceptionRegions: [String] {
             switch self {
+            case .quarkEnable, .quarkStart: return ["3:6:8"]
             case .adsConsent: return ["4:7:9"]
             case .adsLocation: return ["4:9:10", "19:20:22"]
             default: return []

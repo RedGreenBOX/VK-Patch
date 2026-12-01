@@ -58,20 +58,21 @@ enum YandexSDKPrivacyProfile {
                   [".locals \(setter.locals)", ".registers \(setter.locals + ins)"].contains(reg),
                   let first = indices.first,
                   setter.markers.allSatisfy({ marker in indices.contains { lines[$0].hasSuffix(marker) } }) else { return nil }
-            if owner == adsOwner {
-                let method: YandexCollectionStructure.Method = setter.name == "setUserConsent" ? .adsConsent : .adsLocation
-                guard YandexCollectionStructure.matches(code, method: method) else { return nil }
+            let method: YandexCollectionStructure.Method
+            switch setter.name {
+            case "anonymizeUser": method = .afAnonymize
+            case "setCollectAndroidID": method = .afAndroidID
+            case "setDisableAdvertisingIdentifiers": method = .afAdvertisingID
+            case "setDisableNetworkData": method = .afNetwork
+            case "setUserConsent": method = .adsConsent
+            case "setLocationTracking": method = .adsLocation
+            default: return nil
             }
+            // Exact original bodies reject repeated patches. The advertising
+            // ID setter legitimately clears p1 later in its opt-out branch.
+            guard YandexCollectionStructure.matches(code, method: method),
+                  !lines[..<first].contains(where: { $0.hasPrefix(":") || $0.hasPrefix(".catch") }) else { return nil }
             let parameter = isStatic ? "p0" : "p1"
-            let alias = "v\(setter.locals + ins - 1)"
-            // Do not insert inside a try region or after a possible entry label.
-            guard !lines[..<first].contains(where: { $0.hasPrefix(":") || $0.hasPrefix(".catch") }),
-                  !indices.contains(where: {
-                      lines[$0] == "const/4 " + parameter + ", 0x0" ||
-                      lines[$0] == "const/4 " + parameter + ", 0x1" ||
-                      lines[$0] == "const/4 " + alias + ", 0x0" ||
-                      lines[$0] == "const/4 " + alias + ", 0x1"
-                  }) else { return nil }
             result.insert("    const/4 " + parameter + (setter.value ? ", 0x1" : ", 0x0"), at: first)
             return result
         }

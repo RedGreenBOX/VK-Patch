@@ -16,6 +16,7 @@ enum YandexCrashlyticsProfile {
         let isComplete = signature == complete
         guard isComplete || signature == callback,
               (isComplete ? [".locals 2", ".registers 3"] : [".locals 1", ".registers 3"]).contains(reg) else { return nil }
+        guard YandexCollectionStructure.matches(code, method: isComplete ? .crashComplete : .crashCallback) else { return nil }
         let lines = code.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard !lines.contains(where: {
             $0.hasPrefix(".catch") || $0.hasPrefix("monitor-") || $0.hasPrefix(".packed-switch") ||

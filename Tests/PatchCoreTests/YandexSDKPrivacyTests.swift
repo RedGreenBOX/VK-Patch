@@ -97,26 +97,114 @@ final class YandexSDKPrivacyTests: XCTestCase {
         XCTAssertNil(YandexSDKPrivacyProfile.transform(owner: cls, signature: "<init>()V", isStatic: false, registers: ".locals 2", code: body))
     }
 
-    func testSDKSetterKeepsOriginalLogicAndRequiresMarkers() throws {
-        let cls = YandexSDKPrivacyProfile.appsOwner
-        let body = [
-            "const-string v0, \"setDisableNetworkData: \"",
-            "invoke-interface {p0}, Lcom/appsflyer/internal/AFd1xSDK;->setAndroidIdData()Lcom/appsflyer/internal/AFc1gSDK;",
-            "move-result-object v1",
-            "iput-boolean p1, v1, Lcom/appsflyer/internal/AFc1gSDK;->afWarnLog:Z",
-            "return-void"
-        ]
-        let output = try XCTUnwrap(YandexSDKPrivacyProfile.transform(owner: cls, signature: "setDisableNetworkData(Z)V", isStatic: false, registers: ".locals 4", code: body))
-        XCTAssertEqual(output, ["    const/4 p1, 0x1"] + body)
-        XCTAssertNil(YandexSDKPrivacyProfile.transform(owner: cls, signature: "setDisableNetworkData(Z)V", isStatic: false, registers: ".locals 4", code: output))
-        var wrong = body
-        wrong[3] = wrong[3].replacingOccurrences(of: "afWarnLog", with: "other")
-        XCTAssertNil(YandexSDKPrivacyProfile.transform(owner: cls, signature: "setDisableNetworkData(Z)V", isStatic: false, registers: ".locals 4", code: wrong))
-        XCTAssertNil(YandexSDKPrivacyProfile.transform(owner: cls, signature: "setDisableNetworkData(Z)V", isStatic: false, registers: ".locals 4", code: [":try_start_0"] + body))
-        let source = ".class public " + cls + "\n.super Ljava/lang/Object;\n.method public setDisableNetworkData(Z)V\n    .locals 4\n" + body.joined(separator: "\n") + "\n.end method\n"
-        let (patched, hits) = Engine.transformSmali(source, selected: [.yandexAppsFlyerPrivacy], file: "fixture", structuralOnly: true)
-        XCTAssertEqual(hits.count, 1)
-        XCTAssertTrue(patched.contains("const/4 p1, 0x1"))
-        XCTAssertEqual(Engine.transformSmali(source, selected: [.yandexAdsConsent], file: "fixture", structuralOnly: true).0, source)
+    private let anonymize = """
+    iget-object v0, p0, Lcom/appsflyer/internal/AFa1tSDK;->d:Lcom/appsflyer/internal/AFd1ySDK;
+    invoke-interface {v0}, Lcom/appsflyer/internal/AFd1xSDK;->AFLoggerLogLevel()Lcom/appsflyer/internal/AFd1sSDK;
+    move-result-object v0
+    invoke-static {p1}, Ljava/lang/String;->valueOf(Z)Ljava/lang/String;
+    move-result-object v1
+    filled-new-array {v1}, [Ljava/lang/String;
+    move-result-object v1
+    const-string v2, "anonymizeUser"
+    invoke-interface {v0, v2, v1}, Lcom/appsflyer/internal/AFd1sSDK;->AFKeystoreWrapper(Ljava/lang/String;[Ljava/lang/String;)V
+    iget-object p0, p0, Lcom/appsflyer/internal/AFa1tSDK;->d:Lcom/appsflyer/internal/AFd1ySDK;
+    invoke-interface {p0}, Lcom/appsflyer/internal/AFd1xSDK;->setAndroidIdData()Lcom/appsflyer/internal/AFc1gSDK;
+    move-result-object p0
+    iput-boolean p1, p0, Lcom/appsflyer/internal/AFc1gSDK;->values:Z
+    return-void
+    """
+    private let androidID = """
+    iget-object v0, p0, Lcom/appsflyer/internal/AFa1tSDK;->d:Lcom/appsflyer/internal/AFd1ySDK;
+    invoke-interface {v0}, Lcom/appsflyer/internal/AFd1xSDK;->AFLoggerLogLevel()Lcom/appsflyer/internal/AFd1sSDK;
+    move-result-object v0
+    invoke-static {p1}, Ljava/lang/String;->valueOf(Z)Ljava/lang/String;
+    move-result-object v1
+    filled-new-array {v1}, [Ljava/lang/String;
+    move-result-object v1
+    const-string v2, "setCollectAndroidID"
+    invoke-interface {v0, v2, v1}, Lcom/appsflyer/internal/AFd1sSDK;->AFKeystoreWrapper(Ljava/lang/String;[Ljava/lang/String;)V
+    iget-object p0, p0, Lcom/appsflyer/internal/AFa1tSDK;->d:Lcom/appsflyer/internal/AFd1ySDK;
+    invoke-interface {p0}, Lcom/appsflyer/internal/AFd1xSDK;->setAndroidIdData()Lcom/appsflyer/internal/AFc1gSDK;
+    move-result-object p0
+    iput-boolean p1, p0, Lcom/appsflyer/internal/AFc1gSDK;->afInfoLog:Z
+    return-void
+    """
+    private let network = """
+    sget-object v0, Lcom/appsflyer/AFLogger;->INSTANCE:Lcom/appsflyer/AFLogger;
+    sget-object v1, Lcom/appsflyer/sdk_base/logger/LogTag;->SDK_SETTERS:Lcom/appsflyer/sdk_base/logger/LogTag;
+    const-string v2, "setDisableNetworkData: "
+    invoke-static {p1}, Ljava/lang/String;->valueOf(Z)Ljava/lang/String;
+    move-result-object v3
+    invoke-virtual {v2, v3}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v2
+    invoke-virtual {v0, v1, v2}, Lcom/appsflyer/sdk_base/logger/AFLoggerBase;->d(Lcom/appsflyer/sdk_base/logger/LogTag;Ljava/lang/String;)V
+    iget-object p0, p0, Lcom/appsflyer/internal/AFa1tSDK;->d:Lcom/appsflyer/internal/AFd1ySDK;
+    invoke-interface {p0}, Lcom/appsflyer/internal/AFd1xSDK;->setAndroidIdData()Lcom/appsflyer/internal/AFc1gSDK;
+    move-result-object p0
+    iput-boolean p1, p0, Lcom/appsflyer/internal/AFc1gSDK;->afWarnLog:Z
+    return-void
+    """
+    private let advertising = """
+    sget-object v0, Lcom/appsflyer/AFLogger;->INSTANCE:Lcom/appsflyer/AFLogger;
+    sget-object v1, Lcom/appsflyer/sdk_base/logger/LogTag;->SDK_SETTERS:Lcom/appsflyer/sdk_base/logger/LogTag;
+    const-string v2, "setDisableAdvertisingIdentifiers: "
+    invoke-static {p1}, Ljava/lang/String;->valueOf(Z)Ljava/lang/String;
+    move-result-object v3
+    invoke-virtual {v2, v3}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v2
+    invoke-virtual {v0, v1, v2}, Lcom/appsflyer/sdk_base/logger/AFLoggerBase;->d(Lcom/appsflyer/sdk_base/logger/LogTag;Ljava/lang/String;)V
+    xor-int/lit8 v0, p1, 0x1
+    invoke-static {v0}, Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;
+    move-result-object v0
+    sput-object v0, Lcom/appsflyer/internal/AFb1jSDK;->AFKeystoreWrapper:Ljava/lang/Boolean;
+    iget-object v0, p0, Lcom/appsflyer/internal/AFa1tSDK;->d:Lcom/appsflyer/internal/AFd1ySDK;
+    invoke-interface {v0}, Lcom/appsflyer/internal/AFd1xSDK;->setAndroidIdData()Lcom/appsflyer/internal/AFc1gSDK;
+    move-result-object v1
+    iput-boolean p1, v1, Lcom/appsflyer/internal/AFc1gSDK;->setUserEmail:Z
+    if-eqz p1, :collect
+    invoke-interface {v0}, Lcom/appsflyer/internal/AFd1xSDK;->setAndroidIdData()Lcom/appsflyer/internal/AFc1gSDK;
+    move-result-object p0
+    const/4 p1, 0x0
+    iput-object p1, p0, Lcom/appsflyer/internal/AFc1gSDK;->updateServerUninstallToken:Lcom/appsflyer/internal/AFh1hSDK;
+    return-void
+    :collect
+    invoke-interface {v0}, Lcom/appsflyer/internal/AFd1xSDK;->afErrorLog()Lcom/appsflyer/internal/AFe1uSDK;
+    move-result-object p1
+    new-instance v0, Lcom/appsflyer/internal/AFe1dSDK;
+    iget-object p0, p0, Lcom/appsflyer/internal/AFa1tSDK;->d:Lcom/appsflyer/internal/AFd1ySDK;
+    invoke-direct {v0, p0}, Lcom/appsflyer/internal/AFe1dSDK;-><init>(Lcom/appsflyer/internal/AFd1xSDK;)V
+    invoke-virtual {p1, v0}, Lcom/appsflyer/internal/AFe1uSDK;->registerClient(Lcom/appsflyer/internal/AFe1sSDK;)V
+    return-void
+    """
+
+    func testAllAppsFlyerSettersPreserveOriginalLogic() {
+        let p = YandexSDKPrivacyProfile.self
+        for (name, fixture, locals, value) in [
+            ("anonymizeUser", anonymize, 3, 1),
+            ("setCollectAndroidID", androidID, 3, 0),
+            ("setDisableNetworkData", network, 4, 1),
+            ("setDisableAdvertisingIdentifiers", advertising, 4, 1)
+        ] {
+            let signature = name + "(Z)V"
+            let body = fixture.components(separatedBy: "\n")
+            let expected = ["    const/4 p1, 0x\(value)"] + body
+            let reg = ".locals \(locals)"
+            XCTAssertEqual(p.transform(owner: p.appsOwner, signature: signature, isStatic: false, registers: reg, code: body), expected, name)
+            XCTAssertNil(p.transform(owner: p.appsOwner, signature: signature, isStatic: false, registers: reg, code: expected))
+            XCTAssertNil(p.transform(owner: p.appsOwner, signature: signature, isStatic: false, registers: reg, code: body + ["nop"]))
+            let physical = fixture.replacingOccurrences(of: #"\bp0\b"#, with: "v\(locals)", options: .regularExpression)
+                .replacingOccurrences(of: #"\bp1\b"#, with: "v\(locals + 1)", options: .regularExpression)
+                .components(separatedBy: "\n")
+            XCTAssertEqual(p.transform(owner: p.appsOwner, signature: signature, isStatic: false, registers: ".registers \(locals + 2)", code: physical),
+                           ["    const/4 p1, 0x\(value)"] + physical)
+            let source = ".class public " + p.appsOwner + "\n.super Ljava/lang/Object;\n.method public " + signature + "\n    " + reg + "\n" + fixture + "\n.end method\n"
+            let (patched, hits) = Engine.transformSmali(source, selected: [.yandexAppsFlyerPrivacy], file: "fixture", structuralOnly: true)
+            XCTAssertEqual(hits.count, 1)
+            XCTAssertTrue(patched.contains(expected[0]))
+            XCTAssertEqual(Engine.transformSmali(source, selected: [.yandexAdsConsent], file: "fixture", structuralOnly: true).0, source)
+        }
+        let wrongBranch = advertising.replacingOccurrences(of: "if-eqz p1, :collect", with: "if-nez p1, :collect")
+        XCTAssertNil(p.transform(owner: p.appsOwner, signature: "setDisableAdvertisingIdentifiers(Z)V", isStatic: false,
+                                 registers: ".locals 4", code: wrongBranch.components(separatedBy: "\n")))
     }
 }

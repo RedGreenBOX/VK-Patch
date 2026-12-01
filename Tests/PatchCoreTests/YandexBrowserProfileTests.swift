@@ -190,6 +190,9 @@ final class YandexBrowserProfileTests: XCTestCase {
             XCTAssertEqual(YandexBrowser1928364978Profile.quarkSpotterBody(name: name, registers: ".locals 4", code: body), expected)
             XCTAssertNil(YandexBrowser1928364978Profile.quarkSpotterBody(name: name, registers: ".locals 4", code: expected))
             XCTAssertNil(YandexBrowser1928364978Profile.quarkSpotterBody(name: name, registers: ".locals 3", code: body))
+            var wrongCatch = body
+            wrongCatch[8] = ".catchall {:try_start_0 .. :catchall_0} :catchall_0"
+            XCTAssertNil(YandexBrowser1928364978Profile.quarkSpotterBody(name: name, registers: ".locals 4", code: wrongCatch))
             var changed = body
             changed[9] = "nop"
             XCTAssertNil(YandexBrowser1928364978Profile.quarkSpotterBody(name: name, registers: ".locals 4", code: changed))
