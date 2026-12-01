@@ -125,10 +125,10 @@ enum UniversalDEXStructure {
                 for name in value.interfaces { try account(name) }
                 result.shapes[key] = value
             },visitMAXShortBody:{ key,body in
-                if projectLocalEdits,let edit = localEdits[key] {
-                    if let expected = UniversalDEXLocalEditReview.project(body,edit:edit) {
-                        result.shortBodies.add(key,expected)
-                    }
+                if let edit = localEdits[key] {
+                    let normalized = projectLocalEdits ? UniversalDEXLocalEditReview.project(body,edit:edit) :
+                        UniversalDEXPayloadReview.align(body,edit:edit)
+                    if let normalized { result.shortBodies.add(key,normalized) }
                 } else { result.shortBodies.add(key,body) }
             },visitAllShapes:true,memberOwnerFilter:{ _ in true },visitSDKCode:{ caller,words,count,resolve in
                 try invokeIndex.add(caller:caller,words:words,methodCount:count,resolve:resolve)

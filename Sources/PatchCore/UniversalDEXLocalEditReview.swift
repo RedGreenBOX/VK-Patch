@@ -26,6 +26,7 @@ public struct UniversalDEXLocalEdit: Codable, Sendable {
     }
     public var branches: [Branch]? = nil
     public var regions: [Region]? = nil
+    public var tables: [UniversalDEXPayloadPlan]? = nil
 }
 
 public struct UniversalDEXLocalEditAudit: Codable, Sendable {
@@ -39,11 +40,14 @@ public struct UniversalDEXLocalEditAudit: Codable, Sendable {
     public var examples: [String] = []
     public var plannedControlFlow: Int? = nil
     public var matchedControlFlow: Int? = nil
+    public var plannedPayloads: Int? = nil
+    public var matchedPayloads: Int? = nil
     public var lines: [String] {
         ["Локальные правки DEX: совпало \(matched)/\(planned), отличаются \(different), нет сопоставления \(unavailable); вне области \(outsideScope)/\(changedMethods).",
-         limited ? "Покрытие локальных правок ограничено бюджетом или неполным планом." : "Проверяются точные локальные правки, включая поддерживаемые переходы и try/catch; таблицы switch/array исключены.",
+         limited ? "Покрытие локальных правок ограничено бюджетом или неполным планом." : "Проверяются точные локальные правки, включая поддерживаемые переходы и try/catch; поддерживаемые таблицы switch/array сверяются отдельно.",
          "Сверка остальных нормализованных инструкций диагностическая; не доказывает исполнение и не блокирует публикацию."] +
         (plannedControlFlow.map { ["Методы с переходами или исключениями: совпало \(matchedControlFlow ?? 0)/\($0)."] } ?? []) +
+        (plannedPayloads.map { ["Методы с таблицами данных: совпало \(matchedPayloads ?? 0)/\($0)."] } ?? []) +
         examples.prefix(24).map { "  Отличается: " + $0 }
     }
 }
@@ -97,10 +101,32 @@ enum UniversalDEXLocalEditReview {
         var labels:[String:Int] = [:]
         var pending:[(Int,String)] = [], catches:[Catch] = []
         var ended = false
+        var active:UniversalDEXPayloadReview.Pending? = nil
+        var rawTables:[UniversalDEXPayloadReview.Pending] = []
+        var tableRefs:[(Int,String,String)] = []
         for (old,new) in zip(a,b) {
             let line = old.trimmingCharacters(in:.whitespacesAndNewlines)
             let replacement = new.trimmingCharacters(in:.whitespacesAndNewlines)
             if ended && !line.isEmpty && !line.hasPrefix("#") { return nil }
+            if var table = active {
+                guard old == new else { return nil }
+                if line == ".end "+table.kind {
+                    guard table.kind == "array-data" || table.count > 0 else { return nil }
+                    rawTables.append(table); active = nil
+                    ordinal += 1
+                    guard ordinal <= UniversalDEXBodyReview.maxUnits else { return nil }
+                } else if !line.isEmpty && !line.hasPrefix("#") {
+                    guard table.add(line) else { return nil }; active = table
+                }
+                continue
+            }
+            if line.hasPrefix(".packed-switch") || line.hasPrefix(".sparse-switch") || line.hasPrefix(".array-data") {
+                guard old == new,rawTables.count < UniversalDEXPayloadReview.maxTables,
+                      labels.values.contains(ordinal),
+                      let table = UniversalDEXPayloadReview.Pending(ordinal:ordinal,line:line) else { return nil }
+                active = table
+                continue
+            }
             if line == ".end method" { ended = true }
             if line.isEmpty || line.hasPrefix("#") || line.hasPrefix(".method ") ||
                 line == ".end method" || line.hasPrefix(".locals ") ||
@@ -120,8 +146,13 @@ enum UniversalDEXLocalEditReview {
                 continue
             }
             guard !line.hasPrefix("."),
-                  let instruction = line.split(whereSeparator:\.isWhitespace).first,
-                  !instruction.hasSuffix("switch"),instruction != "fill-array-data" else { return nil }
+                  let instruction = line.split(whereSeparator:\.isWhitespace).first else { return nil }
+            if ["packed-switch","sparse-switch","fill-array-data"].contains(String(instruction)) {
+                guard old == new,tableRefs.count < UniversalDEXPayloadReview.maxTables,
+                      let destination = line.split(whereSeparator:\.isWhitespace).last,
+                      label(String(destination)) else { return nil }
+                tableRefs.append((ordinal,String(destination),instruction == "fill-array-data" ? "array-data" : String(instruction)))
+            }
             if instruction.hasPrefix("if-") || instruction.hasPrefix("goto") {
                 guard old == new,pending.count < UniversalDEXBodyReview.maxUnits,
                       let destination = line.split(whereSeparator:\.isWhitespace).last,
@@ -139,10 +170,25 @@ enum UniversalDEXLocalEditReview {
             ordinal += 1
             guard ordinal <= UniversalDEXBodyReview.maxUnits else { return nil }
         }
-        guard ended,!sites.isEmpty,ordinal > 0 else { return nil }
+        guard ended,active == nil,!sites.isEmpty,ordinal > 0 else { return nil }
+        let payloadOrdinals = Set(rawTables.map(\.ordinal))
+        guard payloadOrdinals.count == rawTables.count,tableRefs.count == rawTables.count else { return nil }
+        var tables:[UniversalDEXPayloadPlan] = [], used = Set<Int>()
+        for (source,name,kind) in tableRefs {
+            guard let at = labels[name],let table = rawTables.first(where:{ $0.ordinal == at }),
+                  table.kind == kind,used.insert(at).inserted,!payloadOrdinals.contains(source) else { return nil }
+            var targets:[Int] = []
+            for name in table.targets {
+                guard let target = labels[name],target < ordinal,!payloadOrdinals.contains(target) else { return nil }
+                targets.append(target)
+            }
+            tables.append(.init(ordinal:at,kind:kind,source:source,cases:table.cases,targets:targets,
+                elementWidth:table.width,elementCount:kind == "array-data" ? table.count : nil))
+        }
+        guard UniversalDEXPayloadReview.cost(tables) != nil else { return nil }
         var branches:[UniversalDEXLocalEdit.Branch] = []
         for (from,name) in pending {
-            guard let to = labels[name],to < ordinal else { return nil }
+            guard let to = labels[name],to < ordinal,!payloadOrdinals.contains(to) else { return nil }
             branches.append(.init(from:from,to:to))
         }
         var regions:[UniversalDEXLocalEdit.Region] = []
@@ -164,15 +210,15 @@ enum UniversalDEXLocalEditReview {
         }
         regions.sort { $0.start < $1.start }
         guard zip(regions,regions.dropFirst()).allSatisfy({ $0.0.end <= $0.1.start }) else { return nil }
-        return .init(method:method,instructionCount:ordinal,sites:sites,branches:branches,regions:regions)
+        return .init(method:method,instructionCount:ordinal,sites:sites,branches:branches,regions:regions,tables:tables)
     }
 
     /// Construct the expected normalized record from the original body
     /// solely for comparison. The actual APK and its code are not modified.
-    static func project(_ body:MAXShortBody.Body,edit:UniversalDEXLocalEdit) -> MAXShortBody.Body? {
-        guard body.ops.count == edit.instructionCount,
-              body.ops.allSatisfy({ !$0.words.isEmpty && $0.payload.isEmpty &&
-                  $0.words.first != 0x0300 && $0.words.first != 0x0100 }),
+    static func project(_ original:MAXShortBody.Body,edit:UniversalDEXLocalEdit) -> MAXShortBody.Body? {
+        guard let body = UniversalDEXPayloadReview.align(original,edit:edit),
+              body.ops.allSatisfy({ !$0.words.isEmpty }),
+              UniversalDEXPayloadReview.matchesSource(body,tables:edit.tables ?? []),
               !edit.sites.isEmpty,edit.sites.count <= maxSites else { return nil }
         let branches = edit.branches ?? []
         let regions = edit.regions ?? []
@@ -217,7 +263,8 @@ enum UniversalDEXLocalEditReview {
             let branches = edit.branches ?? [], regions = edit.regions ?? []
             guard branches.count <= edit.instructionCount,regions.count <= maxRegions,
                   regions.allSatisfy({ !$0.handlers.isEmpty && $0.handlers.count <= maxHandlers }) else { return [:] }
-            let cost = branches.count+regions.reduce(0) { $0+1+$1.handlers.count }
+            guard let payloadCost = UniversalDEXPayloadReview.cost(edit.tables ?? []) else { return [:] }
+            let cost = branches.count+regions.reduce(0) { $0+1+$1.handlers.count }+payloadCost
             guard cost <= maxFlowEntries-flow else { return [:] }
             flow += cost
             sites += edit.sites.count; result[edit.method] = edit
@@ -238,6 +285,8 @@ enum UniversalDEXLocalEditReview {
             !(edits[key]?.branches ?? []).isEmpty || !(edits[key]?.regions ?? []).isEmpty
         })
         audit.plannedControlFlow = controlFlow.count; audit.matchedControlFlow = 0
+        let payloadMethods = Set(keys.filter { !(edits[$0]?.tables ?? []).isEmpty })
+        audit.plannedPayloads = payloadMethods.count; audit.matchedPayloads = 0
         audit.limited = original.limited || rebuilt.limited || plan.localLimited == true ||
             edits.count != (plan.localEdits?.count ?? 0)
         for key in keys.sorted() {
@@ -247,6 +296,7 @@ enum UniversalDEXLocalEditReview {
             if before == after {
                 audit.matched += 1
                 if controlFlow.contains(key) { audit.matchedControlFlow = (audit.matchedControlFlow ?? 0)+1 }
+                if payloadMethods.contains(key) { audit.matchedPayloads = (audit.matchedPayloads ?? 0)+1 }
             }
             else {
                 audit.different += 1

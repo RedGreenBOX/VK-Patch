@@ -1,3 +1,8 @@
+# 0.128.0
+
+- Extend local edit diagnostics to supported packed/sparse switch and numeric array payloads, with exact normalized array bytes and case targets.
+- Reconcile only unreferenced single alignment NOPs at source-anchored payload positions; preserve flow metadata and shared plan budget. Regression fixtures added; CI deferred.
+
 # 0.127.0
 
 - Extend bounded raster admission to single-scan baseline JPEG, validated Android npTc nine-patch chunks and static extended WebP with constrained alpha/canvas validation. Reject unknown metadata, animation and unsupported variants.

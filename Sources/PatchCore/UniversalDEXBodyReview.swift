@@ -78,6 +78,7 @@ enum UniversalDEXBodyReview {
         private var complete = true
         private var localEdits:[UniversalDEXLocalEdit] = []
         private var localSites = 0
+        private var localFlow = 0
         private var localLimited = false
         mutating func add(before:String,after:String) {
             guard complete else { return }
@@ -91,9 +92,12 @@ enum UniversalDEXBodyReview {
                 changed.insert(key)
                 if !localLimited,let old = a[key],let new = b[key],
                    let edit = UniversalDEXLocalEditReview.plan(method:key,before:old,after:new) {
+                    let flow = (edit.branches?.count ?? 0)+(edit.regions ?? []).reduce(0) { $0+1+$1.handlers.count }
+                    let payload = UniversalDEXPayloadReview.cost(edit.tables ?? []) ?? UniversalDEXLocalEditReview.maxFlowEntries+1
                     if localEdits.count < UniversalDEXLocalEditReview.maxMethods,
-                       edit.sites.count <= UniversalDEXLocalEditReview.maxSites-localSites {
-                        localEdits.append(edit); localSites += edit.sites.count
+                       edit.sites.count <= UniversalDEXLocalEditReview.maxSites-localSites,
+                       flow+payload <= UniversalDEXLocalEditReview.maxFlowEntries-localFlow {
+                        localEdits.append(edit); localSites += edit.sites.count; localFlow += flow+payload
                     } else { localLimited = true }
                 }
                 if changed.count > maxChanged { complete = false; changed.removeAll(); return }
