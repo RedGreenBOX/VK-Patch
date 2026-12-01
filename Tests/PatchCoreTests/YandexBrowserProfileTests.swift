@@ -109,6 +109,65 @@ final class YandexBrowserProfileTests: XCTestCase {
         XCTAssertNil(YandexBrowser1928364978Profile.configDefaultsBody(owner: cls, copy: false, registers: ".locals 1", code: body))
     }
 
+    func testPhysicalRegisterAliasesInReporterCopy() throws {
+        let p = YandexBrowser1928364978Profile.self
+        let cls = p.reporterConfigOwner
+        let fields = [
+            "apiKey:Ljava/lang/String;", "sessionTimeout:Ljava/lang/Integer;",
+            "logs:Ljava/lang/Boolean;", "dataSendingEnabled:Ljava/lang/Boolean;",
+            "maxReportsInDatabaseCount:Ljava/lang/Integer;", "userProfileID:Ljava/lang/String;",
+            "dispatchPeriodSeconds:Ljava/lang/Integer;", "maxReportsCount:Ljava/lang/Integer;",
+            "appEnvironment:Ljava/util/Map;", "errorEnvironment:Ljava/util/Map;",
+            "additionalConfig:Ljava/util/Map;"
+        ]
+        var body = ["invoke-direct {v1}, Ljava/lang/Object;-><init>()V"]
+        for field in fields {
+            let register = field.hasPrefix("additionalConfig:") ? "v2" : "v0"
+            body += ["iget-object " + register + ", v2, " + cls + "->" + field,
+                     "iput-object " + register + ", v1, " + cls + "->" + field]
+        }
+        body.append("return-void")
+        var expected = body
+        expected.insert("    sget-object v0, Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;", at: 8)
+        XCTAssertEqual(p.configDefaultsBody(owner: cls, copy: true, registers: ".registers 3", code: body), expected)
+        XCTAssertEqual(p.configDefaultsBody(owner: cls, copy: true, registers: ".locals 1", code: body), expected)
+        XCTAssertNil(p.configDefaultsBody(owner: cls, copy: true, registers: ".registers 3", code: expected))
+    }
+
+    func testAllThreeOptOutDispatchersWithPhysicalRegisters() throws {
+        let p = YandexBrowser1928364978Profile.self
+        for (locals, name, args) in [(0, "setDataSendingEnabled", "Z"), (0, "a", "Z"), (1, "a", "ZZ")] {
+            let receiver = "v\(locals)"
+            let flag = "v\(locals + 1)"
+            let physical = locals == 0 ? "{\(receiver), \(flag)}" : "{\(receiver), \(flag), v0}"
+            let canonical = locals == 0 ? "{p0, p1}" : "{p0, p1, v0}"
+            let reference = "Lio/appmetrica/analytics/impl/Bd;->\(name)(\(args))V"
+            let target = "invoke-interface " + canonical + ", " + reference
+            var body = [
+                "iget-object \(receiver), \(receiver), Lio/appmetrica/analytics/impl/D2;->a:Lio/appmetrica/analytics/impl/G0;",
+                "invoke-virtual {\(receiver)}, Ljava/lang/Object;->getClass()Ljava/lang/Class;",
+                "invoke-static {}, Lio/appmetrica/analytics/impl/F0;->c()Lio/appmetrica/analytics/impl/Bd;",
+                "move-result-object \(receiver)"
+            ]
+            if locals == 1 { body.append("const/4 v0, 0x1") }
+            body += ["invoke-interface " + physical + ", " + reference, "return-void"]
+            var expected = body
+            expected.insert("    const/4 p1, 0x0", at: body.count - 2)
+            XCTAssertEqual(p.optOutBody(registers: ".registers \(locals + 2)", code: body, locals: locals, target: target), expected)
+            XCTAssertNil(p.optOutBody(registers: ".registers \(locals + 2)", code: expected, locals: locals, target: target))
+            var changed = body
+            changed[0] = changed[0].replacingOccurrences(of: "D2;->a:", with: "D2;->b:")
+            XCTAssertNil(p.optOutBody(registers: ".registers \(locals + 2)", code: changed, locals: locals, target: target))
+            if locals == 1 {
+                changed = body
+                changed[4] = "const/4 v0, 0x0"
+                XCTAssertNil(p.optOutBody(registers: ".registers 3", code: changed, locals: locals, target: target))
+            }
+        }
+        XCTAssertEqual(p.canonicalMetricaRegisters("iget-object v0, v1, Ltest/v1;->v2:Ljava/lang/String;", locals: 1),
+                       "iget-object v0, p0, Ltest/v1;->v2:Ljava/lang/String;")
+    }
+
     func testQuarkSpotterKeepsBothCleanupPaths() throws {
         let owner = YandexBrowser1928364978Profile.quarkSpotterOwner
         let native = YandexBrowser1928364978Profile.quarkNativeOwner
@@ -172,7 +231,7 @@ final class YandexBrowserProfileTests: XCTestCase {
     func testMetricaOptOutPreservesDispatch() throws {
         let target = "invoke-interface {p0, p1}, Lio/appmetrica/analytics/impl/Bd;->setDataSendingEnabled(Z)V"
         let body = [
-            "iget-object p0, p0, Lio/appmetrica/analytics/impl/W0;->a:Lio/appmetrica/analytics/impl/F0;",
+            "iget-object p0, p0, Lio/appmetrica/analytics/impl/D2;->a:Lio/appmetrica/analytics/impl/G0;",
             "invoke-virtual {p0}, Ljava/lang/Object;->getClass()Ljava/lang/Class;",
             "invoke-static {}, Lio/appmetrica/analytics/impl/F0;->c()Lio/appmetrica/analytics/impl/Bd;",
             "move-result-object p0",
@@ -184,5 +243,8 @@ final class YandexBrowserProfileTests: XCTestCase {
         XCTAssertEqual(patched, expected)
         XCTAssertNil(YandexBrowser1928364978Profile.optOutBody(registers: ".locals 1", code: body, locals: 0, target: target))
         XCTAssertNil(YandexBrowser1928364978Profile.optOutBody(registers: ".locals 0", code: patched, locals: 0, target: target))
+        var different = body
+        different[0] = different[0].replacingOccurrences(of: "D2;->a:", with: "D2;->b:")
+        XCTAssertNil(YandexBrowser1928364978Profile.optOutBody(registers: ".locals 0", code: different, locals: 0, target: target))
     }
 }

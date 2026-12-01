@@ -104,7 +104,7 @@ enum YandexBrowser1928364978Profile {
         let fields = owner == configOwner ? mainDefaults : reporterDefaults
         let builder = String(owner.dropLast()) + "$Builder;"
         let indices = code.indices.filter { !VK62209Profile.instructions([code[$0]]).isEmpty }
-        let lines = indices.map { code[$0].trimmingCharacters(in: .whitespacesAndNewlines) }
+        let lines = indices.map { canonicalMetricaRegisters(code[$0].trimmingCharacters(in: .whitespacesAndNewlines), locals: 1) }
         let fieldCount = owner == configOwner ? 28 : 11
         let expected = 2 + fieldCount * (copy ? 2 : 3) + (copy ? 0 : 6)
         guard lines.count == expected,
@@ -244,21 +244,40 @@ enum YandexBrowser1928364978Profile {
 
     static let rules = metricaRules + contextRules + webViewRules + configRules + defaultsRules + pushRules + additionalPushRules + wakeupRules + quarkSpotterRules + silentPushRules + appsFlyerRules + YandexSDKPrivacyProfile.rules + YandexTabletBannerProfile.rules + YandexAliceAdsProfile.rules + YandexFeedBulkAdsProfile.rules + YandexTouchPrivacyProfile.rules + YandexExplicitIdentifiersProfile.rules + YandexAutomaticAdvertisingIDProfile.rules + YandexSDKCollectionProfile.rules + YandexDeviceCollectionProfile.rules + YandexHardwareAnalyticsProfile.rules + YandexCrashlyticsProfile.rules + YandexPushDiagnosticsProfile.rules + YandexVoiceAnalyticsProfile.rules
 
+    /// DEX physical registers and baksmali parameter aliases are equivalent.
+    /// Normalize only standalone operand tokens, never member/class names.
+    /// Keep the original text for output and use canonical operands for matching.
+    static func canonicalMetricaRegisters(_ instruction: String, locals: Int) -> String {
+        var result = instruction
+        for parameter in 0..<2 {
+            let physical = "v" + String(locals + parameter)
+            let pattern = #"(?<=[{ ,])"# + physical + #"(?=\s*[,}]|$)"#
+            result = result.replacingOccurrences(of: pattern, with: "p" + String(parameter), options: .regularExpression)
+        }
+        return result
+    }
+
     static func optOutBody(registers: String, code: [String], locals: Int, target: String) -> [String]? {
         let reg = registers.trimmingCharacters(in: .whitespacesAndNewlines)
-        let instructions = VK62209Profile.instructions(code)
-        // The original method is straight-line, with only 2 parameter registers.
-        // Match the exact final interface invocation and preserve its receiver.
-        guard [".locals \(locals)", ".registers \(locals + 2)"].contains(reg),
-              instructions.count == (locals == 0 ? 6 : 7),
-              instructions.suffix(2) == [target, "return-void"],
-              instructions.contains("invoke-static {}, Lio/appmetrica/analytics/impl/F0;->c()Lio/appmetrica/analytics/impl/Bd;"),
-              !instructions.contains(where: { $0.hasPrefix(":") || $0.hasPrefix(".catch") || $0.hasPrefix("if-") || $0.hasPrefix("goto") }),
-              !instructions.contains("const/4 p1, 0x0") else { return nil }
-        let matches = code.indices.filter { code[$0].trimmingCharacters(in: .whitespacesAndNewlines) == target }
-        guard matches.count == 1, let index = matches.first else { return nil }
+        guard locals == 0 || locals == 1,
+              [".locals \(locals)", ".registers \(locals + 2)"].contains(reg) else { return nil }
+        let targets = locals == 1
+            ? ["invoke-interface {p0, p1, v0}, Lio/appmetrica/analytics/impl/Bd;->a(ZZ)V"]
+            : ["invoke-interface {p0, p1}, Lio/appmetrica/analytics/impl/Bd;->setDataSendingEnabled(Z)V",
+               "invoke-interface {p0, p1}, Lio/appmetrica/analytics/impl/Bd;->a(Z)V"]
+        guard targets.contains(target) else { return nil }
+        let indices = code.indices.filter { !VK62209Profile.instructions([code[$0]]).isEmpty }
+        let instructions = indices.map { canonicalMetricaRegisters(code[$0].trimmingCharacters(in: .whitespacesAndNewlines), locals: locals) }
+        let prefix = [
+            "iget-object p0, p0, Lio/appmetrica/analytics/impl/D2;->a:Lio/appmetrica/analytics/impl/G0;",
+            "invoke-virtual {p0}, Ljava/lang/Object;->getClass()Ljava/lang/Class;",
+            "invoke-static {}, Lio/appmetrica/analytics/impl/F0;->c()Lio/appmetrica/analytics/impl/Bd;",
+            "move-result-object p0"
+        ]
+        let expected = prefix + (locals == 1 ? ["const/4 v0, 0x1"] : []) + [target, "return-void"]
+        guard instructions == expected else { return nil }
         var result = code
-        result.insert("    const/4 p1, 0x0", at: index)
+        result.insert("    const/4 p1, 0x0", at: indices[expected.count - 2])
         return result
     }
 }
