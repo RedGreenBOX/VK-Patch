@@ -183,7 +183,8 @@ enum UniversalDEXLocalEditReview {
                 targets.append(target)
             }
             tables.append(.init(ordinal:at,kind:kind,source:source,cases:table.cases,targets:targets,
-                elementWidth:table.width,elementCount:kind == "array-data" ? table.count : nil))
+                elementWidth:table.width,elementCount:kind == "array-data" ? table.count : nil,
+                sourceWords:table.sourceWords))
         }
         guard UniversalDEXPayloadReview.cost(tables) != nil else { return nil }
         var branches:[UniversalDEXLocalEdit.Branch] = []

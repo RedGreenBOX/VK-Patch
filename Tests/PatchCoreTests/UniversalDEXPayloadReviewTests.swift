@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import PatchCore
 final class UniversalDEXPayloadReviewTests:XCTestCase {
@@ -32,6 +33,15 @@ final class UniversalDEXPayloadReviewTests:XCTestCase {
             ops:[.init(words:[0x71,1,0],reference:target),.init(words:[0x26],payload:[3]),
                  .init(words:[0x0e]),.init(words:[0x0300,1,2,0,0xfe01])],exceptionRegions:[])
         let expected = try XCTUnwrap(UniversalDEXLocalEditReview.project(original,edit:edit))
+        XCTAssertEqual(edit.tables?.first?.sourceWords,[0x0300,1,2,0,0xfe01])
+        var wrongSource = original.ops; wrongSource[3].words[4] = 0xfe02
+        XCTAssertNil(UniversalDEXLocalEditReview.project(.init(registers:2,incoming:1,ops:wrongSource,exceptionRegions:[]),edit:edit))
+        XCTAssertNil(UniversalDEXLocalEditReview.plan(method:method,before:before.replacingOccurrences(of:"0x1t",with:"0x100t"),
+            after:after.replacingOccurrences(of:"0x1t",with:"0x100t")))
+        let encoded = try JSONEncoder().encode(edit)
+        XCTAssertFalse(String(decoding:encoded,as:UTF8.self).contains("sourceWords"))
+        let decoded = try JSONDecoder().decode(UniversalDEXLocalEdit.self,from:encoded)
+        XCTAssertNil(UniversalDEXLocalEditReview.project(original,edit:decoded))
         var changed = expected.ops; changed[3].words[4] = 0xfe02
         let rebuilt = MAXShortBody.Body(registers:2,incoming:1,ops:changed,exceptionRegions:[])
         XCTAssertNotEqual(UniversalDEXBodyReview.compact(expected),UniversalDEXBodyReview.compact(rebuilt))

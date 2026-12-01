@@ -1,3 +1,8 @@
+# 0.129.0
+
+- Validate array-data literal widths and compare exact ephemeral source array words against original DEX before signed-body comparison; exclude raw values from serialized reports.
+- Include source words in metadata budget and add regression fixtures. CI deferred.
+
 # 0.128.0
 
 - Extend local edit diagnostics to supported packed/sparse switch and numeric array payloads, with exact normalized array bytes and case targets.

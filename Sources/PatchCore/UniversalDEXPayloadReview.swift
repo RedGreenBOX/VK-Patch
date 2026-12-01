@@ -10,6 +10,11 @@ public struct UniversalDEXPayloadPlan: Codable, Sendable {
     public let targets: [Int]
     public let elementWidth: Int?
     public let elementCount: Int?
+    // Ephemeral source data for comparison only; never export array bytes.
+    var sourceWords: [UInt16]? = nil
+    private enum CodingKeys: String, CodingKey {
+        case ordinal, kind, source, cases, targets, elementWidth, elementCount
+    }
 }
 
 enum UniversalDEXPayloadReview {
@@ -17,7 +22,7 @@ enum UniversalDEXPayloadReview {
     static let maxItems = 2048
 
     static func integer(_ text:String, bits:Int) -> Int? {
-        guard bits == 32 || bits == 64 else { return nil }
+        guard [8,16,32,64].contains(bits) else { return nil }
         var token = text
         if let suffix = token.last, "tTsSlL".contains(suffix) { token.removeLast() }
         let negative = token.hasPrefix("-")
@@ -25,10 +30,15 @@ enum UniversalDEXPayloadReview {
         let hexadecimal = token.hasPrefix("0x") || token.hasPrefix("0X")
         if hexadecimal { token.removeFirst(2) }
         guard !token.isEmpty,let n = UInt64(token,radix:hexadecimal ? 16 : 10) else { return nil }
-        let mask:UInt64 = bits == 32 ? 0xffffffff : UInt64.max
+        let mask:UInt64 = bits == 64 ? UInt64.max : (UInt64(1) << bits)-1
         guard n <= mask,!negative || n <= (mask >> 1)+1 else { return nil }
         let value = negative ? (0 &- n) & mask : n
-        return bits == 32 ? Int(Int32(bitPattern:UInt32(value))) : Int(Int64(bitPattern:value))
+        switch bits {
+        case 8: return Int(Int8(bitPattern:UInt8(value)))
+        case 16: return Int(Int16(bitPattern:UInt16(value)))
+        case 32: return Int(Int32(bitPattern:UInt32(value)))
+        default: return Int(Int64(bitPattern:value))
+        }
     }
 
     struct Pending {
@@ -39,6 +49,7 @@ enum UniversalDEXPayloadReview {
         var targets:[String] = []
         var width:Int? = nil
         var count = 0
+        private var arrayBytes:[UInt8] = []
 
         init?(ordinal:Int,line:String) {
             let words = line.split(whereSeparator:\.isWhitespace).map(String.init)
@@ -72,12 +83,22 @@ enum UniversalDEXPayloadReview {
                       UniversalDEXLocalEditReview.label(parts[1]),cases.last.map({ $0 < value }) ?? true else { return false }
                 cases.append(value); targets.append(parts[1])
             default:
-                // Numeric array elements only. The DEX bytes, not this
-                // lexical check, are the source of the exact comparison.
-                guard UniversalDEXPayloadReview.integer(line,bits:64) != nil else { return false }
+                guard let width,let value = UniversalDEXPayloadReview.integer(line,bits:width*8),
+                      width <= 4096-arrayBytes.count else { return false }
+                let bits = UInt64(bitPattern:Int64(value))
+                for i in 0..<width { arrayBytes.append(UInt8(truncatingIfNeeded:bits >> (i*8))) }
             }
             count += 1
             return true
+        }
+
+        var sourceWords:[UInt16]? {
+            guard kind == "array-data",let width else { return nil }
+            var result:[UInt16] = [0x0300,UInt16(width),UInt16(truncatingIfNeeded:count),UInt16(count>>16)]
+            for i in stride(from:0,to:arrayBytes.count,by:2) {
+                result.append(UInt16(arrayBytes[i]) | (i+1 < arrayBytes.count ? UInt16(arrayBytes[i+1]) << 8 : 0))
+            }
+            return result
         }
     }
 
@@ -87,7 +108,8 @@ enum UniversalDEXPayloadReview {
         for table in tables {
             guard table.cases.count == table.targets.count,table.cases.count <= maxItems,
                   (table.elementCount ?? 0) >= 0,(table.elementCount ?? 0) <= maxItems else { return nil }
-            result += 1+2*table.cases.count+(table.elementCount ?? 0)
+            if let words = table.sourceWords,words.count > 2052 { return nil }
+            result += 1+2*table.cases.count+(table.elementCount ?? 0)+(table.sourceWords?.count ?? 0)
             guard result <= UniversalDEXLocalEditReview.maxFlowEntries else { return nil }
         }
         return result
@@ -175,7 +197,8 @@ enum UniversalDEXPayloadReview {
                       let width = table.elementWidth,let count = table.elementCount,
                       data.words.count >= 4,data.words[0] == 0x0300,
                       Int(data.words[1]) == width,
-                      Int(UInt32(data.words[2]) | (UInt32(data.words[3]) << 16)) == count else { return false }
+                      Int(UInt32(data.words[2]) | (UInt32(data.words[3]) << 16)) == count,
+                      let expected = table.sourceWords,data.words == expected else { return false }
             } else {
                 guard ["packed-switch","sparse-switch"].contains(table.kind),
                       op.words.first.map({ $0 & 255 }) == 0x2b,data.words == [0x0100] else { return false }
