@@ -1,0 +1,36 @@
+import Foundation
+import XCTest
+@testable import PatchCore
+final class APKEntryMappingTests:XCTestCase {
+    func testReadOnlyMappingOutlivesDescriptor() throws {
+        let expected = Data((0..<8192).map { UInt8(truncatingIfNeeded:$0) })
+        let mapped = try APKEntryMapping.materialize(size:expected.count,limit:expected.count) {
+            try $0.write(contentsOf:expected.prefix(4096))
+            try $0.write(contentsOf:expected.suffix(4096))
+        }
+        XCTAssertEqual(mapped,expected)
+        XCTAssertEqual(mapped[4097],1)
+        XCTAssertEqual(mapped.withUnsafeBytes { $0.count },expected.count)
+    }
+
+    func testInvalidLengthRejected() {
+        XCTAssertThrowsError(try APKEntryMapping.materialize(size:4,limit:3) { _ in
+            XCTFail("Must validate before writing")
+        })
+        XCTAssertThrowsError(try APKEntryMapping.materialize(size:4,limit:4) {
+            try $0.write(contentsOf:Data([1,2]))
+        })
+        XCTAssertThrowsError(try APKEntryMapping.materialize(size:4,limit:4) {
+            try $0.write(contentsOf:Data([1,2,3,4,5]))
+        })
+    }
+
+    func testWriterErrorIsPropagated() {
+        enum Failure:Error { case failed }
+        XCTAssertThrowsError(try APKEntryMapping.materialize(size:4,limit:4) { _ in
+            throw Failure.failed
+        }) { error in
+            XCTAssertTrue(error is Failure)
+        }
+    }
+}

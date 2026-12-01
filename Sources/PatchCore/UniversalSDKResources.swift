@@ -130,7 +130,7 @@ enum UniversalSDKResources {
             for path in archive.dex.sorted() {
                 guard let size = archive.entries[path]?.size,size <= maxFile,
                       size <= maxTotal-report.bytesScanned else { throw invalid }
-                let dex = try APKInspector.readEntry(apk,name:path,maxBytes:Int(maxFile))
+                let dex = try APKInspector.readDEX(apk,name:path,maxBytes:Int(maxFile),expectedSize:size)
                 guard UInt64(dex.count) == size,dex.count >= 112,
                       dex.prefix(4).elementsEqual([0x64,0x65,0x78,0x0a]) else { throw invalid }
                 observeDEX?(path,dex)

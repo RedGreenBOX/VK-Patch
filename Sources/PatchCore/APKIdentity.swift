@@ -43,6 +43,27 @@ public enum APKInspector {
         return data
     }
 
+    /// Use the validated central-directory size to choose the storage.
+    /// Both paths enforce the exact decompressed length before parsing.
+    static func readDEX(_ input:URL,name:String,maxBytes:Int,expectedSize:UInt64?) throws -> Data {
+        guard APKArchive.isDex(name),maxBytes > 0,let size = expectedSize,
+              size > 0,size <= UInt64(maxBytes),
+              input.isFileURL,input.pathExtension.lowercased() == "apk",
+              try input.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile == true else {
+            throw PatchError("Некорректный размер или путь записи DEX.")
+        }
+        if size < UInt64(APKEntryMapping.threshold) {
+            var data = Data()
+            try APKEntryStream.extract(input,name:name,limit:size,exactSize:size) { data.append($0) }
+            return data
+        }
+        return try APKEntryMapping.materialize(size:Int(size),limit:maxBytes) { writer in
+            try APKEntryStream.extract(input,name:name,limit:size,exactSize:size) {
+                try writer.write(contentsOf:$0)
+            }
+        }
+    }
+
     struct ManifestNode {
         let name: String
         let depth: Int

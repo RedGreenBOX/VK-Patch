@@ -1,3 +1,8 @@
+# 0.136.0
+
+- Use exact-size DEX entry reading in universal inventory, resource and final structure diagnostics; map larger decompressed DEX buffers read-only from private unlinked temporary files.
+- Retain small-entry in-memory reads, original size and integrity checks, and independent final verification. Add mapping lifecycle regression fixtures. CI deferred; performance not measured.
+
 # 0.135.0
 
 - Unify bounded sequential APK/APKS extraction with 64 KiB blocks, exact APKS sizes and pipe cleanup before waiting on errors.

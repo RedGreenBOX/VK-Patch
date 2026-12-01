@@ -99,7 +99,7 @@ enum UniversalDEXStructure {
         for name in names {
             guard let entry = archive.entries[name],entry.size <= UInt64(GISMusicDEX.maxDexBytes),
                   entry.size <= maxTotal-bytes else { throw invalid }
-            let data = try APKInspector.readEntry(apk,name:name,maxBytes:GISMusicDEX.maxDexBytes)
+            let data = try APKInspector.readDEX(apk,name:name,maxBytes:GISMusicDEX.maxDexBytes,expectedSize:entry.size)
             guard UInt64(data.count) == entry.size else { throw invalid }
             bytes += entry.size
             var duplicate = false, overflow = false

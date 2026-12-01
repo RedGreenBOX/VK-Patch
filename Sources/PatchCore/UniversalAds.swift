@@ -255,7 +255,7 @@ enum UniversalAds {
         var result: [String: Int] = [:]
         result.reserveCapacity(names.count)
         for name in names {
-            let data = try APKInspector.readEntry(apk, name: name, maxBytes: 128 * 1024 * 1024)
+            let data = try APKInspector.readDEX(apk,name:name,maxBytes:128*1024*1024,expectedSize:archive.entries[name]?.size)
             guard UInt64(data.count) == archive.entries[name]?.size, data.count >= 112,
                   data.prefix(4).elementsEqual([0x64,0x65,0x78,0x0a]),
                   ["035","037","038","039","040"].contains(String(decoding: data[4..<7], as: UTF8.self)), data[7] == 0 else { throw invalid }
@@ -476,7 +476,7 @@ enum UniversalAds {
         let dexAudit = sourceAPK.flatMap { apk in
             dexSession.map { session in
                 session.finish(read:{ name,limit in
-                    try APKInspector.readEntry(apk,name:name,maxBytes:limit)
+                    try APKInspector.readDEX(apk,name:name,maxBytes:limit,expectedSize:archive?.entries[name]?.size)
                 },progress:nativeProgress)
             }
         }

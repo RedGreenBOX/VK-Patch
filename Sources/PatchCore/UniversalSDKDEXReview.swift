@@ -259,7 +259,7 @@ enum UniversalSDKDEXReview {
                      progress:(Int,Int)->Void) -> UniversalSDKDEXAudit {
         let session = ScanSession(archive:archive,expected:expected,batches:batches)
         return session.finish(read:{ name,limit in
-            try APKInspector.readEntry(apk,name:name,maxBytes:limit)
+            try APKInspector.readDEX(apk,name:name,maxBytes:limit,expectedSize:archive.entries[name]?.size)
         },progress:progress)
     }
 }
