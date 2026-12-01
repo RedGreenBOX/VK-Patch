@@ -1,3 +1,8 @@
+# 0.130.0
+
+- Share bounded per-DEX prototype decoding and lazily materialized code words among existing visitors; cache exhaustion falls back to normal decoding.
+- Reuse validated ZIP inventories within unsigned and signed verification stages. Keep all independent integrity checks. Regression fixtures added; CI deferred, performance not benchmarked.
+
 # 0.129.0
 
 - Validate array-data literal widths and compare exact ephemeral source array words against original DEX before signed-body comparison; exclude raw values from serialized reports.

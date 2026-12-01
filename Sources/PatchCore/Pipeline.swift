@@ -439,16 +439,17 @@ public enum Pipeline {
         _ = try run(tools.apktool, [rawCommand, "--jobs", String(jobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
         guard try APKInspector.readManifest(unsigned) == expectedManifest else { throw PatchError("Пересборка изменила бинарный манифест.") }
         activity("Проверка сохранности файлов и DEX после пересборки…")
-        try inventory.verifyRebuilt(APKArchive.read(unsigned, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true || report.universalAds?.manifestChanged == true, removedARM32: removedARM32, nativePlan: nativePlan)
+        let unsignedInventory = try APKArchive.read(unsigned, requireCaseInsensitivePaths:false)
+        try inventory.verifyRebuilt(unsignedInventory, preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true || report.universalAds?.manifestChanged == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let original = markerOriginal {
-            let rebuilt = try UniversalSDKUtilityClass.snapshot(apk:unsigned,archive:APKArchive.read(unsigned,requireCaseInsensitivePaths:false))
+            let rebuilt = try UniversalSDKUtilityClass.snapshot(apk:unsigned,archive:unsignedInventory)
             try UniversalSDKUtilityClass.verify(original:original,rebuilt:rebuilt,removed:markerRemoved)
             try UniversalSDKResourcePruning.verifyPreserved(original:input,rebuilt:unsigned,archive:inventory)
 
             activity("SDK: проверен точный состав DEX и отсутствие удалённых типов (unsigned).")
         }
         if let result = report.gisMusicPruning, let original = pruneSource {
-            let rebuilt = try GISMusicPruning.snapshot(apk: unsigned, archive: APKArchive.read(unsigned, requireCaseInsensitivePaths: false), collectMethods: true)
+            let rebuilt = try GISMusicPruning.snapshot(apk: unsigned, archive: unsignedInventory, collectMethods: true)
             try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed), grouped: result.groups != nil)
             if let removal = result.memberRemoval {
                 try GISMusicMemberPruning.verify(removal, original: original, actual: rebuilt, groups: result.groups ?? [])
@@ -462,7 +463,7 @@ public enum Pipeline {
                 let resourceTable = GISResourceTable.audit(apk: unsigned, archive: inventory)
                 report.gisResourceAudit = resourceTable
                 activity("2ГИС: повторный анализ ID ресурсов в оставшихся DEX…")
-                let references = GISResourceReferences.scan(apk: unsigned, archive: try APKArchive.read(unsigned, requireCaseInsensitivePaths: false), root: decoded, table: resourceTable) { done, total in
+                let references = GISResourceReferences.scan(apk: unsigned, archive: unsignedInventory, root: decoded, table: resourceTable) { done, total in
                     activity("Звук: ресурсы после удаления \(done)/\(total)")
                 }
                 report.gisResourceReferences = references
@@ -500,9 +501,10 @@ public enum Pipeline {
         _ = try run(tools.zipalign, ["-c", "-P", "16", "4", signed.path], 8)
         activity("Проверка CRC всех записей готового APK…")
         _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
-        try inventory.verifyRebuilt(APKArchive.read(signed, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true || report.universalAds?.manifestChanged == true, removedARM32: removedARM32, nativePlan: nativePlan)
+        let signedInventory = try APKArchive.read(signed, requireCaseInsensitivePaths:false)
+        try inventory.verifyRebuilt(signedInventory, preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true || report.universalAds?.manifestChanged == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let original = markerOriginal {
-            let rebuilt = try UniversalSDKUtilityClass.snapshot(apk:signed,archive:APKArchive.read(signed,requireCaseInsensitivePaths:false))
+            let rebuilt = try UniversalSDKUtilityClass.snapshot(apk:signed,archive:signedInventory)
             try UniversalSDKUtilityClass.verify(original:original,rebuilt:rebuilt,removed:markerRemoved)
             try UniversalSDKResourcePruning.verifyPreserved(original:input,rebuilt:signed,archive:inventory)
 
@@ -512,7 +514,7 @@ public enum Pipeline {
             activity("SDK: проверен точный состав DEX и отсутствие удалённых типов (signed).")
         }
         if let result = report.gisMusicPruning, let original = pruneSource {
-            let rebuilt = try GISMusicPruning.snapshot(apk: signed, archive: APKArchive.read(signed, requireCaseInsensitivePaths: false), collectMethods: true)
+            let rebuilt = try GISMusicPruning.snapshot(apk: signed, archive: signedInventory, collectMethods: true)
             try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed), grouped: result.groups != nil)
             if let removal = result.memberRemoval {
                 try GISMusicMemberPruning.verify(removal, original: original, actual: rebuilt, groups: result.groups ?? [])
@@ -529,7 +531,7 @@ public enum Pipeline {
             guard let delta = report.universalAds?.declarationDelta else {
                 throw PatchError("Универсальный режим: отсутствует план изменений объявлений.")
             }
-            let rebuilt = try UniversalDEXStructure.snapshot(apk:signed,archive:APKArchive.read(signed,requireCaseInsensitivePaths:false),bodyPlan:report.universalAds?.bodyPlan)
+            let rebuilt = try UniversalDEXStructure.snapshot(apk:signed,archive:signedInventory,bodyPlan:report.universalAds?.bodyPlan)
             let invokePlan = report.universalAds?.invokePlan
             let bodyPlan = report.universalAds?.bodyPlan
             let verifiedStructure = try UniversalDEXStructure.verify(original:original,rebuilt:rebuilt,
@@ -538,7 +540,7 @@ public enum Pipeline {
         }
         if let maxOriginal {
             activity("MAX: проверка всех объявлений классов, полей, методов и выбранных тел в подписанном DEX…")
-            let rebuilt = try MAXDEXVerification.snapshot(apk: signed, archive: APKArchive.read(signed, requireCaseInsensitivePaths: false), fullInventory: true)
+            let rebuilt = try MAXDEXVerification.snapshot(apk: signed, archive: signedInventory, fullInventory: true)
             report.maxDEXVerification = try MAXDEXVerification.verify(original: maxOriginal, rebuilt: rebuilt,
                 selected: Set(report.appliedPatches ?? []))
             if let verification = report.maxDEXVerification { activity(verification.lines.joined(separator: "\n")) }

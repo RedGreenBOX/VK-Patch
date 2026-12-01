@@ -285,17 +285,25 @@ enum GISMusicDEX {
                     }
                 }
             }
+            var prototypeCache = DEXPrototypeCache()
+            func prototypeSuffix(_ index:Int) throws -> String {
+                guard index >= 0,index < protoCount else { throw invalid }
+                return try prototypeCache.suffix(index) {
+                    let proto = protoOffset+12*index,params = u32(proto+8)
+                    var signature = "("
+                    if params != 0 {
+                        let n = u32(params)
+                        guard n <= 255 else { throw invalid }
+                        for j in 0..<n { signature += types[u16(params+4+j*2)] }
+                    }
+                    return signature + ")" + types[u32(proto+4)]
+                }
+            }
             func methodReference(_ index: Int) throws -> String {
                 guard index >= 0, index < methodCount else { throw invalid }
-                let m = methodOffset+8*index, proto = protoOffset+12*u16(m+2)
-                let params = u32(proto+8)
-                var signature = types[u16(m)] + "->" + (try memberName(u32(m+4))) + "("
-                if params != 0 {
-                    let n = u32(params)
-                    guard n <= 255 else { throw invalid }
-                    for j in 0..<n { signature += types[u16(params+4+j*2)] }
-                }
-                return signature + ")" + types[u32(proto+4)]
+                let m = methodOffset+8*index
+                let name = try memberName(u32(m+4))
+                return types[u16(m)] + "->" + name + (try prototypeSuffix(u16(m+2)))
             }
             // Restrict resolution to exact catalogued optional SDK calls.
             // Cache positive and negative results per DEX.
@@ -364,15 +372,7 @@ enum GISMusicDEX {
                         guard index < methodCount, seen.insert(index).inserted else { throw invalid }
                         let m = methodOffset+8*index
                         guard u16(m) == owner else { throw invalid }
-                        let proto = protoOffset+12*u16(m+2)
-                        let params = u32(proto+8)
-                        var signature = try memberName(u32(m+4)) + "("
-                        if params != 0 {
-                            let n = u32(params)
-                            guard n <= 255 else { throw invalid }
-                            for j in 0..<n { signature += types[u16(params+4+j*2)] }
-                        }
-                        signature += ")" + types[u32(proto+4)]
+                        let signature = try memberName(u32(m+4)) + prototypeSuffix(u16(m+2))
                         var units = 0, stub = false
                         if code != 0 {
                             guard code >= 112, code % 4 == 0, code <= data.count-16 else { throw invalid }
@@ -381,6 +381,15 @@ enum GISMusicDEX {
                             stub = units == 1 && u16(code+6) == 0 && u16(code+16) == 0x000e
                         } else { guard flags & 0x500 != 0 else { throw invalid } }
                         let key = types[owner] + "->" + signature
+                        // All visitors see the same immutable code words.
+                        // Allocate lazily, after their original size checks.
+                        var cachedCodeWords:[UInt16]?
+                        func codeWords() -> [UInt16] {
+                            if let cachedCodeWords { return cachedCodeWords }
+                            let words = (0..<units).map { UInt16(u16(code+16+2*$0)) }
+                            cachedCodeWords = words
+                            return words
+                        }
                         try visit?(key, .init(flags: flags, codeUnits: units, returnVoidOnly: stub))
                         if let visitPrivacyHelper,
                            signature.hasPrefix(UniversalModificationRules.helperPrefix) {
@@ -388,19 +397,19 @@ enum GISMusicDEX {
                             if code != 0, units == 5 {
                                 verified = try UniversalSDKHelperDEX.verify(key:key,flags:flags,
                                     registers:u16(code),incoming:u16(code+2),outgoing:u16(code+4),
-                                    tries:u16(code+6),words:(0..<units).map { UInt16(u16(code+16+2*$0)) },
+                                    tries:u16(code+6),words:codeWords(),
                                     resolve:methodReference)
                             }
                             try visitPrivacyHelper(key,verified)
                         }
                         if let visitDependencyCode,code != 0 {
                             let words = units <= UniversalSDKInvokeReview.maxBodyWords ?
-                                (0..<units).map { UInt16(u16(code+16+2*$0)) } : nil
+                                codeWords() : nil
                             try visitDependencyCode(key,words,methodCount,fieldCount,optionalSDKTarget,dependencyField)
                         }
                         if let visitSDKCode,code != 0 {
                             let words = units <= UniversalSDKInvokeReview.maxBodyWords ?
-                                (0..<units).map { UInt16(u16(code+16+2*$0)) } : nil
+                                codeWords() : nil
                             try visitSDKCode(key,words,methodCount,optionalSDKTarget)
                         }
                         if let visitMAXSetter, MAXSetterDEX.specs[key] != nil {
@@ -408,7 +417,7 @@ enum GISMusicDEX {
                             // The code_item extent was validated above.
                             let state: MAXSetterDEX.State
                             if code != 0, [5,6].contains(units) {
-                                let words = (0..<units).map { UInt16(u16(code+16+2*$0)) }
+                                let words = codeWords()
                                 state = try MAXSetterDEX.classify(id: key, registers: u16(code),
                                     incoming: u16(code+2), outgoing: u16(code+4), tries: u16(code+6),
                                     words: words) { fieldIndex in
@@ -422,7 +431,7 @@ enum GISMusicDEX {
                         if let visitMAXShortBody, (shortBodyFilter?(key) ?? !MAXDEXVerification.targetIDs.contains(key)),
                            code != 0, units <= min(shortBodyMaxUnits,2048), u16(code+6) <= 8,
                            shortBodyBudget?(units) ?? true {
-                            let words = (0..<units).map { UInt16(u16(code+16+2*$0)) }
+                            let words = codeWords()
                             if let body = try MAXShortBody.decode(registers: u16(code), incoming: u16(code+2),
                                 tries: u16(code+6), words: words, readExceptions: { body in
                                     let end = code + 16 + 2 * units
@@ -451,7 +460,7 @@ enum GISMusicDEX {
                             }
                         }
                         if let visitMAXPartial, MAXPartialDEX.specs[key] != nil, code != 0, units <= 1024 {
-                            let words = (0..<units).map { UInt16(u16(code+16+2*$0)) }
+                            let words = codeWords()
                             if var body = try MAXPartialDEX.decode(registers:u16(code),incoming:u16(code+2),
                                 tries:u16(code+6),words:words,resolve:{ kind, index in
                                     switch kind {
