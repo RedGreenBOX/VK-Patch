@@ -40,7 +40,7 @@ public enum GISAndroidCheck {
     static func scenarios(_ profile: ApplicationProfile) -> [String] {
         switch profile {
         case .gis: return manualCases
-        case .vk: return ["login","feed","feed_refresh","feed_pagination","subscription_posts","recommendations_absent","chronological_order","messages","media","search","background_resume"]
+        case .vk: return ["login","feed","feed_refresh","feed_pagination","subscription_posts","recommendations_absent","chronological_order","design_bottom_bar","design_main_menu","design_avatars_icons","design_feed_profile","design_light_dark","design_restart_persistence","messages","media","search","background_resume"]
         case .video: return ["login","catalog","search","playback","fullscreen","background_resume"]
         case .maxMessenger: return ["login","chats","message_delivery","media","calls","background_resume"]
         case .yandexBrowser: return ["startup","navigation","search","tabs","downloads","background_resume"]

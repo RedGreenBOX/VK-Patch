@@ -341,7 +341,9 @@ struct GISAndroidSheet: View {
     }
 
     private func socketComparison(_ title: String, _ original: Int?, _ candidate: Int?) -> some View {
-        Text(title + ": " + (original.map { String($0) } ?? "нет данных") + " → " + (candidate.map { String($0) } ?? "нет данных"))
+        let before = original.map { String($0) } ?? "нет данных"
+        let after = candidate.map { String($0) } ?? "нет данных"
+        return Text("\(title): \(before) → \(after)")
     }
 
     private func metric(_ value: Double?, unit: String) -> String {

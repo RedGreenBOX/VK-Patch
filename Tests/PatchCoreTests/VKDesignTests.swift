@@ -42,6 +42,45 @@ final class VKDesignTests: XCTestCase {
         }
     }
 
+    func testCentralSelectionMatchesObservedCalls() {
+        let owner = VKDesignProfile.selector
+        let config = VKDesignProfile.config
+        let global = [
+            ".locals 3", "invoke-static {}, " + owner + "->h()Z", "move-result v0",
+            "const/4 v1, 0x0", "if-nez v0, :supported", "return v1", ":supported",
+            "sget-object v0, " + owner + "->a:" + owner,
+            "invoke-virtual {v0}, Ljava/lang/Object;->getClass()Ljava/lang/Class;",
+            "invoke-static {v1}, " + owner + "->d(Z)Lcom/vk/toggle/b$d;",
+            "move-result-object v0", "sget v1, Lcom/vk/core/apps/BuildInfo;->g:I",
+            "invoke-static {}, " + owner + "->h()Z", "move-result v2",
+            "invoke-static {v0, v1, v2}, " + owner + "->" + VKDesignProfile.selectionSignature,
+            "move-result v0", "return v0"
+        ]
+        let local = [
+            ".locals 1", "invoke-static {p0, p1, p2}, " + owner + "->f(Lcom/vk/toggle/b$d;IZ)Z",
+            "move-result p2", "if-nez p2, :enabled", "goto :end", ":enabled",
+            "sget-object p2, " + owner + "->a:" + owner,
+            "invoke-virtual {p2}, Ljava/lang/Object;->getClass()Ljava/lang/Class;",
+            "invoke-static {p0, p1}, " + owner + "->l(Lcom/vk/toggle/b$d;I)" + config,
+            "move-result-object p0", "iget-boolean p1, p0, " + config + "->j:Z",
+            "const/4 p2, 0x1", "if-eqz p1, :forced", "goto :end", ":forced",
+            "const-string/jumbo p1, \"vk_theme_helper\"", "const-string/jumbo v0, \"lego_enabled_by_user\"",
+            "invoke-static {p1, v0, p2}, Lcom/vk/core/preference/Preference;->d(Ljava/lang/String;Ljava/lang/String;Z)Z",
+            "move-result p1", "if-nez p1, :end",
+            "iget-boolean p0, p0, " + config + "->k:Z", "if-eqz p0, :end",
+            "invoke-static {}, Lxsna/yyh0;->n()Z", "move-result p0", ":end", "return p2"
+        ]
+        for (signature, body) in [(VKDesignProfile.globalSignature, global), (VKDesignProfile.selectionSignature, local)] {
+            for (patch, value) in [(Patch.vkOldDesign, "0x0"), (.vkNewDesign, "0x1")] {
+                let output = VKDesignProfile.transform(cls: owner, signature: signature, modifiers: ["public", "static"], body: body, patch: patch)
+                XCTAssertEqual(output, ["    .locals 1", "    const/4 v0, " + value, "    return v0"])
+                XCTAssertNil(VKDesignProfile.transform(cls: owner, signature: signature, modifiers: ["public"], body: body, patch: patch))
+                let changed = body.map { $0.replacingOccurrences(of: owner + "->", with: "Lxsna/other;->") }
+                XCTAssertNil(VKDesignProfile.transform(cls: owner, signature: signature, modifiers: ["public", "static"], body: changed, patch: patch))
+            }
+        }
+    }
+
     func testStrictDesignRequiresAllGlobalSites() {
         for patch in [Patch.vkOldDesign, .vkNewDesign] {
             let hits = VKDesignProfile.sites.map { Hit(patch: patch, file: "x", target: $0, ruleID: VKDesignProfile.id(patch, $0)) }

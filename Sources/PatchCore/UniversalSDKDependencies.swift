@@ -90,13 +90,14 @@ enum UniversalSDKDependencies {
 
     static func references(_ text: String,budget: inout Int) -> Set<String>? {
         var found = Set<String>(), matches = 0, exceeded = false
+        var remainingBudget = budget
         let ns = text as NSString
         expression.enumerateMatches(in:text,range:NSRange(location:0,length:ns.length)) { match,_,stop in
             guard let match else { return }
-            if budget <= 0 || matches >= maxMatchesPerClass || match.range.length > 1024 {
+            if remainingBudget <= 0 || matches >= maxMatchesPerClass || match.range.length > 1024 {
                 exceeded = true; stop.pointee = true; return
             }
-            budget -= 1; matches += 1
+            remainingBudget -= 1; matches += 1
             var value = ns.substring(with:match.range)
             if value.hasPrefix("L") && value.contains("/") { value.removeFirst() }
             if value.hasSuffix(";") { value.removeLast() }
@@ -105,6 +106,7 @@ enum UniversalSDKDependencies {
             let owner = "L"+value+";"
             if UniversalPrivacy.dependencyFamily(owner) != nil { found.insert(owner) }
         }
+        budget = remainingBudget
         return exceeded ? nil : found
     }
 
