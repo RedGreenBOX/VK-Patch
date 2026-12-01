@@ -35,6 +35,7 @@ enum YandexHardwareAnalyticsProfile {
         let isBattery = signature == battery
         guard isBattery ? (!isStatic && [".locals 3", ".registers 5"].contains(reg)) :
                 (signature == build && isStatic && [".locals 4", ".registers 5"].contains(reg)) else { return nil }
+        guard YandexCollectionStructure.matches(code, method: isBattery ? .battery : .build) else { return nil }
         let lines = code.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard !lines.contains(where: {
             $0.hasPrefix(".catch") || $0.hasPrefix("monitor-") || $0.hasPrefix(".packed-switch") ||

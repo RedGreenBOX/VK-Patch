@@ -43,6 +43,11 @@ final class YandexHardwareAnalyticsTests: XCTestCase {
     func testBatteryPreservesBothBranchesAndCounters() throws {
         let p = YandexHardwareAnalyticsProfile.self
         let code = battery.components(separatedBy: "\n")
+        XCTAssertTrue(YandexCollectionStructure.matches(code, method: .battery))
+        let wrongCounter = battery.replacingOccurrences(of: "0x37", with: "0x36")
+        XCTAssertNil(p.transform(signature: p.battery, isStatic: false, registers: ".locals 3", code: wrongCounter.components(separatedBy: "\n")))
+        let wrongReceiver = battery.replacingOccurrences(of: "iget-object v1, p0,", with: "iget-object v1, p1,")
+        XCTAssertNil(p.transform(signature: p.battery, isStatic: false, registers: ".locals 3", code: wrongReceiver.components(separatedBy: "\n")))
         let patched = try XCTUnwrap(p.transform(signature: p.battery, isStatic: false, registers: ".locals 3", code: code))
         XCTAssertEqual(patched.filter { $0 == "    nop" }.count, 12)
         XCTAssertFalse(patched.contains(where: { $0.contains("->put(") || $0.contains("->AFLogger:F") }))
@@ -106,6 +111,13 @@ final class YandexHardwareAnalyticsTests: XCTestCase {
                 "add-int/lit8 p0, p0, 0x1f", "rem-int/lit16 p0, p0, 0x80",
                 "sput p0, Lcom/appsflyer/internal/AFg1kSDK;->AppsFlyerLib:I", "return-void"
             ])
+        XCTAssertTrue(YandexCollectionStructure.matches(code, method: .build))
+        var wrong = code
+        wrong[4] = "const/16 v0, 0xb6"
+        XCTAssertNil(p.transform(signature: p.build, isStatic: true, registers: ".registers 5", code: wrong))
+        wrong = code
+        wrong[13] = wrong[13].replacingOccurrences(of: "{v1, v3, v0, v2}", with: "{v1, v2, v0, v3}")
+        XCTAssertNil(p.transform(signature: p.build, isStatic: true, registers: ".registers 5", code: wrong))
         let patched = try XCTUnwrap(p.transform(signature: p.build, isStatic: true, registers: ".registers 5", code: code))
         XCTAssertEqual(patched.filter { $0 == "    nop" }.count, 14)
         XCTAssertEqual(patched.filter { $0.contains("->put(") }.count, 1)

@@ -94,6 +94,7 @@ enum YandexSDKCollectionProfile {
         if owner == gaidOwner && signature == gaidSignature {
             guard [".locals 23", ".registers 24"].contains(reg), instructions.count == 190,
                   instructions.last == "return-object v3",
+                  YandexCollectionStructure.matches(code, method: .gaid),
                   let index = gaidSkipIndex(code),
                   [
                     "\"GAID fetched using Samsung Cloud dev SDK\"", "\"Trying to fetch GAID...\"",
@@ -110,7 +111,8 @@ enum YandexSDKCollectionProfile {
         if owner == networkOwner && signature == networkSignature {
             guard [".locals 4", ".registers 6"].contains(reg),
                   instructions.map(opcode) == networkOps.split(separator: " ").map(String.init),
-                  references(instructions) == networkRefs else { return nil }
+                  references(instructions) == networkRefs,
+                  YandexCollectionStructure.matches(code, method: .network) else { return nil }
             return ["    return-void"]
         }
         return nil

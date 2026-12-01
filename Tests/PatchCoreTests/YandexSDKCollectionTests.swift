@@ -103,6 +103,19 @@ final class YandexSDKCollectionTests: XCTestCase {
         let code = network.components(separatedBy: "\n")
         XCTAssertEqual(p.transform(owner: p.networkOwner, signature: p.networkSignature, registers: ".locals 4", code: code), ["    return-void"])
         XCTAssertNil(p.transform(owner: p.networkOwner, signature: p.networkSignature, registers: ".locals 5", code: code))
+        XCTAssertTrue(YandexCollectionStructure.matches(code, method: .network))
+        let physical = network.replacingOccurrences(of: #"\bp0\b"#, with: "v4", options: .regularExpression)
+            .replacingOccurrences(of: #"\bp1\b"#, with: "v5", options: .regularExpression)
+        XCTAssertEqual(p.transform(owner: p.networkOwner, signature: p.networkSignature, registers: ".registers 6", code: physical.components(separatedBy: "\n")), ["    return-void"])
+        for (from, to) in [
+            ("if-eqz v0, :null", "if-eqz v0, :done"),
+            ("const/4 v1, 0x0", "const/4 v1, 0x1"),
+            ("iget-object v0, p0,", "iget-object v0, p1,"),
+            ("const-string v2, \"network\"", "const-string p2, \"network\"")
+        ] {
+            let wrong = network.replacingOccurrences(of: from, with: to)
+            XCTAssertNil(p.transform(owner: p.networkOwner, signature: p.networkSignature, registers: ".locals 4", code: wrong.components(separatedBy: "\n")), from)
+        }
         let changed = network.replacingOccurrences(of: "\"ivc\"", with: "\"other\"")
         XCTAssertNil(p.transform(owner: p.networkOwner, signature: p.networkSignature, registers: ".locals 4", code: changed.components(separatedBy: "\n")))
         let source = ".class public " + p.networkOwner + "\n.super Ljava/lang/Object;\n.method public " + p.networkSignature + "\n    .locals 4\n" + network + "\n.end method\n"
