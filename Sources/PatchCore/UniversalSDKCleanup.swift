@@ -12,6 +12,18 @@ public struct UniversalSDKCleanupAudit: Codable, Sendable {
         public let internalEdges: Int
         public let outgoingToRetained: Int
     }
+    public struct Reference: Codable, Sendable, Equatable {
+        public let from: String
+        public let to: String
+    }
+    public struct BlockedBatch: Codable, Sendable {
+        public let classes: Int
+        public let members: [String]
+        public let reasons: [String]
+        public let incomingExamples: [Reference]
+        public let missingExamples: [Reference]
+    }
+    public var blockedExamples: [BlockedBatch]? = nil
     public var consideredClasses = 0
     public var groups = 0
     public var eligibleGroups = 0
@@ -37,6 +49,12 @@ public struct UniversalSDKCleanupAudit: Codable, Sendable {
             result.append("  \(batch.members.count) классов · \(batch.smaliBytes) байт · \(batch.families.joined(separator:", ")) · исходящих к сохранённым \(batch.outgoingToRetained).")
             result.append("    "+batch.members.prefix(4).joined(separator:", "))
         }
+        for batch in (blockedExamples ?? []).prefix(16) {
+            result.append("  Заблокировано: \(batch.classes) классов · " + batch.reasons.joined(separator:", "))
+            result.append("    " + batch.members.prefix(4).joined(separator:", "))
+            for ref in batch.incomingExamples.prefix(3) { result.append("    Входящая: " + ref.from + " → " + ref.to) }
+            for ref in batch.missingExamples.prefix(3) { result.append("    Не разрешена: " + ref.from + " → " + ref.to) }
+        }
         result.append("Не является разрешением на удаление. JNI, resource ID, рефлексия и исполняемые зависимости требуют отдельной проверки. Размер Smali не равен экономии APK.")
         return result
     }
@@ -48,6 +66,8 @@ enum UniversalSDKCleanup {
     static let maxBatchClasses = 128
     static let maxBatchBytes: UInt64 = 4*1024*1024
     static let maxExamples = 32
+    static let maxBlockedExamples = 32
+    static let maxReferenceExamples = 4
 
     struct Union {
         var parent: [Int]
@@ -84,6 +104,9 @@ enum UniversalSDKCleanup {
         let index = Dictionary(uniqueKeysWithValues:candidates.enumerated().map { ($0.element,$0.offset) })
         var union = Union(candidates.count)
         var incoming = Set<Int>(), unresolved = Set<Int>(), edgeCount = 0
+        // At most one deterministic witness per class and direction.
+        var incomingWitness: [Int:UniversalSDKCleanupAudit.Reference] = [:]
+        var missingWitness: [Int:UniversalSDKCleanupAudit.Reference] = [:]
         for (owner,refs) in graph {
             guard refs.count <= maxEdges-edgeCount else {
                 report.limited = true
@@ -94,8 +117,19 @@ enum UniversalSDKCleanup {
             let a = index[owner]
             for ref in refs {
                 if let b = index[ref] {
-                    if let a { union.merge(a,b) } else { incoming.insert(b) }
-                } else if let a, graph[ref] == nil { unresolved.insert(a) }
+                    if let a { union.merge(a,b) }
+                    else {
+                        incoming.insert(b)
+                        if incomingWitness[b].map({ owner < $0.from }) ?? true {
+                            incomingWitness[b] = .init(from:owner,to:ref)
+                        }
+                    }
+                } else if let a, graph[ref] == nil {
+                    unresolved.insert(a)
+                    if missingWitness[a].map({ ref < $0.to }) ?? true {
+                        missingWitness[a] = .init(from:owner,to:ref)
+                    }
+                }
             }
         }
         var groups: [Int:[Int]] = [:]
@@ -104,19 +138,39 @@ enum UniversalSDKCleanup {
         let complete = binaryComplete && externalDynamic == 0
         if !binaryComplete { report.reasons.append("Строковое покрытие бинарных файлов неполное.") }
         if externalDynamic > 0 { report.reasons.append("Внешних классов с динамическими API: \(externalDynamic).") }
-        // Keep only small *complete* batches, in deterministic order.
+        // All reasons are retained in examples; aggregate counters retain
+        // their original mutually exclusive priority to preserve totals.
+        report.blockedExamples = []
         for members in groups.values.sorted(by:{ ($0.first ?? 0) < ($1.first ?? 0) }) {
-            if members.contains(where:incoming.contains) { report.blockedIncoming += 1; continue }
-            if members.contains(where:unresolved.contains) { report.blockedUnknown += 1; continue }
-            if !complete { report.blockedCoverage += 1; continue }
-            guard members.count <= maxBatchClasses else { report.blockedSize += 1; continue }
-            let names = members.map { candidates[$0] }
-            var bytes: UInt64 = 0, tooLarge = false
-            for name in names {
-                guard let size = sizes[name],size <= maxBatchBytes-bytes else { tooLarge = true; break }
-                bytes += size
+            let hasIncoming = members.contains(where:incoming.contains)
+            let hasUnknown = members.contains(where:unresolved.contains)
+            var bytes: UInt64 = 0, tooLarge = members.count > maxBatchClasses
+            if !tooLarge {
+                for member in members {
+                    guard let size = sizes[candidates[member]],size <= maxBatchBytes-bytes else { tooLarge = true; break }
+                    bytes += size
+                }
             }
-            if tooLarge { report.blockedSize += 1; continue }
+            if hasIncoming || hasUnknown || !complete || tooLarge {
+                if hasIncoming { report.blockedIncoming += 1 }
+                else if hasUnknown { report.blockedUnknown += 1 }
+                else if !complete { report.blockedCoverage += 1 }
+                else { report.blockedSize += 1 }
+                if (report.blockedExamples?.count ?? 0) < maxBlockedExamples {
+                    var reasons: [String] = []
+                    if hasIncoming { reasons.append("входящие ссылки") }
+                    if hasUnknown { reasons.append("неизвестные определения") }
+                    if !binaryComplete { reasons.append("неполное покрытие файлов APK") }
+                    if externalDynamic > 0 { reasons.append("внешние динамические API") }
+                    if tooLarge { reasons.append("лимит размера группы") }
+                    report.blockedExamples?.append(.init(classes:members.count,
+                        members:members.prefix(16).map { candidates[$0] },reasons:reasons,
+                        incomingExamples:Array(members.lazy.compactMap { incomingWitness[$0] }.prefix(maxReferenceExamples)),
+                        missingExamples:Array(members.lazy.compactMap { missingWitness[$0] }.prefix(maxReferenceExamples))))
+                }
+                continue
+            }
+            let names = members.map { candidates[$0] }
             let set = Set(names)
             var inside = 0,outgoing = 0
             for name in names {

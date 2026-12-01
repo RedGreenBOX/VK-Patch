@@ -1,3 +1,8 @@
+# 0.105.0
+
+- Extend SDK cleanup review with bounded, deterministic blocker witnesses for retained-class references and unresolved definitions.
+- Show simultaneous coverage, dynamic-reference and size blockers without double-counting groups. No class removal; regression fixture added, CI deferred.
+
 # 0.104.0
 
 - Expand MAX non-target diagnostic body comparison to 64 code units; support exact bounded ASCII DEX strings without exposing values, normalize equivalent move/const/wide/invoke encodings.

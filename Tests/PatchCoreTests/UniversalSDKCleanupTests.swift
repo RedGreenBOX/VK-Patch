@@ -22,6 +22,24 @@ final class UniversalSDKCleanupTests: XCTestCase {
         XCTAssertEqual(result.batches.first?.internalEdges,3)
     }
 
+    func testBlockedExamplesPreserveAllReasonsAndWitnesses() {
+        let graph: [String:Set<String>] = ["root":["a"],"a":["b","missingA"],"b":["a","missingB"]]
+        let families = graph.mapValues { _ in "SDK" }
+        let sizes = graph.mapValues { _ in UInt64(3*1024*1024) }
+        let result = UniversalSDKCleanup.analyze(graph:graph,families:families,sizes:sizes,
+            protected:["root"],external:[],graphComplete:true,binaryComplete:false,externalDynamic:1)
+        XCTAssertEqual(result.groups,1)
+        XCTAssertEqual(result.blockedIncoming,1)
+        XCTAssertEqual(result.blockedUnknown,0)
+        XCTAssertEqual(result.eligibleGroups,0)
+        let example = result.blockedExamples?.first
+        XCTAssertEqual(example?.members,["a","b"])
+        XCTAssertEqual(example?.reasons.count,5)
+        XCTAssertEqual(example?.incomingExamples.first?.from,"root")
+        XCTAssertEqual(example?.incomingExamples.first?.to,"a")
+        XCTAssertEqual(example?.missingExamples.map(\.to),["missingA","missingB"])
+    }
+
     func testCoverageAndByteLimits() {
         let graph: [String:Set<String>] = ["a":["b"],"b":[]]
         let families = graph.mapValues { _ in "SDK" }
