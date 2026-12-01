@@ -29,6 +29,7 @@ public struct UniversalAdReport: Codable, Sendable {
     public var sdkResources: UniversalSDKResourceAudit? = nil
     public var markerPruning: UniversalSDKMarkerAudit? = nil
     public var sdkDEX: UniversalSDKDEXAudit? = nil
+    public var sdkMembers: UniversalSDKMemberAudit? = nil
     public var declarationDelta: UniversalDEXDeclarationDelta? = nil
     public var finalDEXStructure: UniversalDEXStructureAudit? = nil
     public var manifestChanged: Bool { (startup?.changed ?? 0) > 0 }
@@ -38,7 +39,7 @@ public struct UniversalAdReport: Codable, Sendable {
          "Проверено классов: \(scannedFiles)/\(expectedFiles). Точных вызовов: \(patchableCalls). Для проверки: \(reviewCalls).",
          "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles). Удалено инструкций подготовки телеметрии: \(removedTelemetrySetup ?? 0).",
          "До 300 примеров. Изменяются только выбранные точные вызовы. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. Экспериментальная очистка ограничена пустыми интерфейсами и простыми изолированными классами SDK; ресурсы не удаляются.",
-         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (sdkResources?.lines ?? []) + (markerPruning?.lines ?? []) + (sdkDEX?.lines ?? []) + (finalDEXStructure?.lines ?? []) + (telemetryMethods?.lines ?? []) + (privacy?.lines ?? [])
+         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (sdkResources?.lines ?? []) + (markerPruning?.lines ?? []) + (sdkDEX?.lines ?? []) + (sdkMembers?.lines ?? []) + (finalDEXStructure?.lines ?? []) + (telemetryMethods?.lines ?? []) + (privacy?.lines ?? [])
     }
 }
 
@@ -292,6 +293,7 @@ enum UniversalAds {
         var changes: [(url: URL, before: String, after: String)] = []
         var forwarding = UniversalForwarding.Index()
         var dependencies = UniversalSDKDependencies.Index()
+        var members = UniversalSDKMemberReview.Index()
         var markerFiles: [String:URL] = [:]
         var markerOverflow = false
         let reviewMarkers = (!apply || categories.contains(.sdkEmptyMarkers)) && UniversalSDKMarkerPruning.eligibleArchive(archive)
@@ -323,6 +325,7 @@ enum UniversalAds {
                     if markerFiles.count >= UniversalSDKMarkerPruning.maxCandidates { markerOverflow = true }
                     else { markerFiles[result.owner] = file }
                 }
+                members.add(owner:result.owner,source:source)
                 forwarding.collect(source,owner:result.owner)
                 dependencies.add(owner:result.owner,source:apply ? result.output : source)
                 privacy?.jniIndex.collect(source,owner:result.owner,file:relative)
@@ -431,6 +434,7 @@ enum UniversalAds {
                     batches:dependencyAudit.cleanup?.batches.map(\.members) ?? [],progress:nativeProgress)
             }
         }
+        let memberAudit = members.finish(expected:total,archive:archive)
         var markerPlan = UniversalSDKMarkerPruning.Plan()
         if reviewMarkers && !markerOverflow && !markerFiles.isEmpty {
             markerPlan = try UniversalSDKMarkerPruning.plan(root:root,manifest:manifest,files:flowFiles.map(\.url),
@@ -483,6 +487,6 @@ enum UniversalAds {
                          let count = available[category] ?? 0
                          return .init(category:category,available:count,selected:apply && categories.contains(category),
                                       changed:apply && categories.contains(category) ? count : 0)
-                     },removedTelemetrySetup:removedTelemetrySetup,telemetryMethods:methodAudit,startup:startupPlan.audit,sdkDependencies:dependencyAudit,sdkResources:resourceAudit,markerPruning:markerPlan.audit,sdkDEX:dexAudit,declarationDelta:apply ? declarationDelta : nil)
+                     },removedTelemetrySetup:removedTelemetrySetup,telemetryMethods:methodAudit,startup:startupPlan.audit,sdkDependencies:dependencyAudit,sdkResources:resourceAudit,markerPruning:markerPlan.audit,sdkDEX:dexAudit,sdkMembers:memberAudit,declarationDelta:apply ? declarationDelta : nil)
     }
 }

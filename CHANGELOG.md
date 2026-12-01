@@ -1,3 +1,8 @@
+# 0.113.0
+
+- Add bounded source-level SDK method/field inventory with exact overload signatures, same-class/external lexical references, unresolved name protection and coverage reporting. Review only.
+- Fix conflicting DEX publication checks in exclusive SDK class cleanup; retain full specialized declaration verification and reject combined member deltas. Add regression fixtures; CI deferred.
+
 # 0.112.0
 
 - Decode standard DEX instruction boundaries and report exact catalogued optional SDK invoke edges, including range forms and payload skipping; track unsupported bodies and dynamic invokes.

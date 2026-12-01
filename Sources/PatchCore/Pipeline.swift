@@ -427,7 +427,12 @@ public enum Pipeline {
             }
         }
         let markerRemoved = Set(report.universalAds?.markerPruning?.removed ?? [])
-        let universalOriginal = universalAds ? try UniversalDEXStructure.snapshot(apk:input,archive:inventory) : nil
+        let universalOriginal = universalAds && markerRemoved.isEmpty ? try UniversalDEXStructure.snapshot(apk:input,archive:inventory) : nil
+        if !markerRemoved.isEmpty {
+            guard let delta = report.universalAds?.declarationDelta,delta.added.isEmpty,delta.removed.isEmpty else {
+                throw PatchError("Очистка SDK не может совмещаться с изменением членов сохранённых классов.")
+            }
+        }
         let markerOriginal = markerRemoved.isEmpty ? nil : try UniversalSDKUtilityClass.snapshot(apk:input,archive:inventory)
         let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
         let rawCommand = tools.bundledJavaCheck() != nil ? "--raw-build" : "b"
@@ -497,6 +502,9 @@ public enum Pipeline {
         if let original = markerOriginal {
             let rebuilt = try UniversalSDKUtilityClass.snapshot(apk:signed,archive:APKArchive.read(signed,requireCaseInsensitivePaths:false))
             try UniversalSDKUtilityClass.verify(original:original,rebuilt:rebuilt,removed:markerRemoved)
+            report.universalAds?.finalDEXStructure = .init(classes:rebuilt.classes.count,fields:rebuilt.fields.count,
+                methods:rebuilt.methods.count,addedMethods:0,removedMethods:original.methods.count-rebuilt.methods.count,
+                removedClasses:markerRemoved.count)
             activity("SDK: проверен точный состав DEX и отсутствие удалённых типов (signed).")
         }
         if let result = report.gisMusicPruning, let original = pruneSource {
