@@ -1,3 +1,8 @@
+# 0.114.0
+
+- Reconcile planned optional SDK call deltas against bounded exact original/signed DEX inventories; normalize range encoding, retain mismatch examples, report incomplete coverage explicitly.
+- Resolve SDK owners from the exact rule catalog. Diagnostic only; no new modification rules or publication gates. Regression fixtures added; CI deferred.
+
 # 0.113.0
 
 - Add bounded source-level SDK method/field inventory with exact overload signatures, same-class/external lexical references, unresolved name protection and coverage reporting. Review only.

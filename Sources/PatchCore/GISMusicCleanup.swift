@@ -293,6 +293,7 @@ enum GISMusicDEX {
             }
             // Restrict resolution to exact catalogued optional SDK calls.
             // Cache positive and negative results per DEX.
+            let optionalOwners: Set<String> = visitSDKCode == nil ? [] : Set((Array(UniversalModificationRules.additional.keys)+Array(UniversalAds.bannerCalls.keys)).compactMap(UniversalSDKDEXReview.owner))
             var sdkCallTargets: [Int:String] = [:]
             var otherCallTargets = Set<Int>()
             func optionalSDKTarget(_ index:Int) throws -> String? {
@@ -301,7 +302,7 @@ enum GISMusicDEX {
                 if otherCallTargets.contains(index) { return nil }
                 let m = methodOffset+8*index
                 let cls = types[u16(m)]
-                guard UniversalPrivacy.dependencyFamily(cls) != nil || UniversalAds.sdk(cls) != nil else {
+                guard optionalOwners.contains(cls) else {
                     otherCallTargets.insert(index); return nil
                 }
                 let target = try methodReference(index)

@@ -95,6 +95,7 @@ enum UniversalSDKInvokeReview {
     struct Index {
         var audit = UniversalSDKInvokeAudit()
         private var attemptedWords = 0
+        var inventory = UniversalSDKInvokeReconciliation.Inventory()
         mutating func add(caller:String,words:[UInt16]?,methodCount:Int,resolve:(Int)throws->String?) throws {
             audit.bodies += 1
             guard let words,words.count <= maxWords-attemptedWords else { audit.skippedBodies += 1; return }
@@ -105,6 +106,7 @@ enum UniversalSDKInvokeReview {
             for call in body.calls {
                 guard let target = try resolve(call.index),let rule = UniversalModificationRules.rule(target) else { continue }
                 total += 1; counts[rule.category.rawValue,default:0] += 1
+                if let k = UniversalSDKInvokeReconciliation.key(caller:caller,target:target,opcode:call.opcode) { inventory.add(k) }
                 // Only retain a bounded set of sample edges; count all hits.
                 let key = target+"|"+call.opcode
                 if let existing = examples[key] {

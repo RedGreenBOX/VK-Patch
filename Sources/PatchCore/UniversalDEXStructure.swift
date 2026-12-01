@@ -16,12 +16,14 @@ public struct UniversalDEXStructureAudit: Codable, Sendable {
     public let removedClasses: Int
     public var originalInvokes: UniversalSDKInvokeAudit? = nil
     public var rebuiltInvokes: UniversalSDKInvokeAudit? = nil
+    public var invokeComparison: UniversalSDKInvokeComparison? = nil
     public var lines: [String] {
         ["Итоговый DEX: проверено \(classes) классов, \(fields) полей, \(methods) методов.",
          "Подтверждён только запланированный состав объявлений: добавлено методов \(addedMethods), удалено методов \(removedMethods), удалено классов \(removedClasses). Флаги сохранённых методов, поля и наследование сверены.",
          "Структурная проверка не доказывает эквивалентность тел методов, исполнение на Android или работоспособность авторизации."] +
         (originalInvokes.map { ["Исходный APK · вызовы SDK"] + $0.lines } ?? []) +
-        (rebuiltInvokes.map { ["Подписанный APK · вызовы SDK"] + $0.lines } ?? [])
+        (rebuiltInvokes.map { ["Подписанный APK · вызовы SDK"] + $0.lines } ?? []) +
+        (invokeComparison?.lines ?? [])
     }
 }
 
@@ -44,6 +46,7 @@ enum UniversalDEXStructure {
         var shapes:[String:GISMusicMembers.Shape] = [:]
         var methods:[String:Method] = [:]
         var invokes: UniversalSDKInvokeAudit? = nil
+        var invokeCounts: [UniversalSDKInvokeDelta.Key:Int]? = nil
     }
     static func owner(_ key:String) -> String? {
         UniversalSDKDEXReview.owner(key)
@@ -119,11 +122,12 @@ enum UniversalDEXStructure {
         }
         guard !result.classes.isEmpty,Set(result.shapes.keys) == result.classes else { throw invalid }
         result.invokes = invokeIndex.audit
+        result.invokeCounts = invokeIndex.inventory.counts
         return result
     }
 
     static func verify(original:Snapshot,rebuilt:Snapshot,removedClasses:Set<String>,
-                       delta:UniversalDEXDeclarationDelta) throws -> UniversalDEXStructureAudit {
+                       delta:UniversalDEXDeclarationDelta,invokePlan:UniversalSDKInvokeDelta? = nil) throws -> UniversalDEXStructureAudit {
         let added = Set(delta.added),removed = Set(delta.removed)
         guard delta.added.count == added.count,delta.removed.count == removed.count,
               added.count+removed.count <= maxDelta,added.isDisjoint(with:removed),
@@ -150,6 +154,8 @@ enum UniversalDEXStructure {
         }
         return .init(classes:rebuilt.classes.count,fields:rebuilt.fields.count,methods:rebuilt.methods.count,
                      addedMethods:added.count,removedMethods:removed.count,removedClasses:removedClasses.count,
-                     originalInvokes:original.invokes,rebuiltInvokes:rebuilt.invokes)
+                     originalInvokes:original.invokes,rebuiltInvokes:rebuilt.invokes,
+                     invokeComparison:UniversalSDKInvokeReconciliation.compare(original:original.invokeCounts,rebuilt:rebuilt.invokeCounts,
+                         plan:invokePlan,originalComplete:original.invokes?.complete == true,rebuiltComplete:rebuilt.invokes?.complete == true))
     }
 }
