@@ -1,3 +1,8 @@
+# 0.135.0
+
+- Unify bounded sequential APK/APKS extraction with 64 KiB blocks, exact APKS sizes and pipe cleanup before waiting on errors.
+- Bound error diagnostic log reads while retaining parallel success-output capture optimization and live output. Regression fixtures added; CI deferred, performance not measured.
+
 # 0.134.0
 
 - Use source-backed method slices for body planning; reuse file metadata keys and SDK definition sets.

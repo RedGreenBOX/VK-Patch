@@ -35,30 +35,11 @@ public enum APKInspector {
         guard input.isFileURL, input.pathExtension.lowercased() == "apk" else { throw PatchError("Выберите файл APK.") }
         let values = try input.resourceValues(forKeys: [.isRegularFileKey])
         guard values.isRegularFile == true else { throw PatchError("APK должен быть обычным файлом.") }
-        let process = Process(), pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        process.arguments = ["-p", input.path, name]
-        var environment = ProcessInfo.processInfo.environment
-        environment.removeValue(forKey: "UNZIP"); environment.removeValue(forKey: "UNZIPOPT")
-        process.environment = environment
-        process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        try process.run()
-        try? pipe.fileHandleForWriting.close()
-        defer { try? pipe.fileHandleForReading.close() }
+        guard maxBytes >= 0 else { throw PatchError("Некорректный лимит записи APK.") }
         var data = Data()
-        do {
-            while let block = try pipe.fileHandleForReading.read(upToCount: 65_536), !block.isEmpty {
-                guard data.count <= maxBytes - block.count else { throw PatchError("Запись APK слишком большая: \(name).") }
-                data.append(block)
-            }
-        } catch {
-            if process.isRunning { process.terminate() }
-            process.waitUntilExit()
-            throw error
+        try APKEntryStream.extract(input,name:name,limit:UInt64(maxBytes)) { block in
+            data.append(block)
         }
-        process.waitUntilExit()
-        guard process.terminationStatus == 0, process.terminationReason == .exit else { throw PatchError("Не удалось прочитать запись APK: \(name).") }
         return data
     }
 

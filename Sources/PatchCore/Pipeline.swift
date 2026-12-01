@@ -102,7 +102,8 @@ public enum Pipeline {
         // Most build steps stream their output and ignore the returned string.
         // Only reread the log when a caller parses it or diagnostics need it.
         let succeeded = process.terminationStatus == 0 && process.terminationReason == .exit
-        let text = captureOutput || !succeeded ? ((try? String(contentsOf: log, encoding: .utf8)) ?? "") : ""
+        let text = !succeeded ? APKCommandLog.diagnostic(log) :
+            (captureOutput ? ((try? String(contentsOf:log,encoding:.utf8)) ?? "") : "")
         guard succeeded else {
             let name = URL(fileURLWithPath: path).lastPathComponent
             let reason = process.terminationReason == .uncaughtSignal ? "сигнал" : "код"

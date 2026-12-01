@@ -61,31 +61,13 @@ struct APKPackageSet {
 
     private static func extract(_ archive: URL, entry: String, size: UInt64, to file: URL) throws {
         let invalid = PatchError("Не удалось прочитать запись APKS: \(entry).")
-        let pipe = Pipe(), process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        process.arguments = ["-p", archive.path, entry]
-        process.environment = ProcessInfo.processInfo.environment.filter { !["UNZIP", "UNZIPOPT"].contains($0.key) }
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        guard FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+        guard FileManager.default.createFile(atPath:file.path,contents:nil,attributes:[.posixPermissions:0o600]) else {
             throw invalid
         }
-        let writer = try FileHandle(forWritingTo: file)
+        let writer = try FileHandle(forWritingTo:file)
         defer { try? writer.close() }
-        try process.run()
-        try? pipe.fileHandleForWriting.close()
-        defer {
-            try? pipe.fileHandleForReading.close()
-            if process.isRunning { process.terminate(); process.waitUntilExit() }
+        try APKEntryStream.extract(archive,name:entry,limit:size,exactSize:size) { block in
+            try writer.write(contentsOf:block)
         }
-        var total: UInt64 = 0
-        while let block = try pipe.fileHandleForReading.read(upToCount: 65_536), !block.isEmpty {
-            total += UInt64(block.count)
-            guard total <= size else { throw invalid }
-            try writer.write(contentsOf: block)
-        }
-        process.waitUntilExit()
-        guard process.terminationReason == .exit, process.terminationStatus == 0, total == size else { throw invalid }
     }
 }
