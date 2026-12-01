@@ -102,14 +102,16 @@ enum UniversalSDKMemberReview {
             if annotated { annotationClasses += 1 }
             if UniversalPrivacy.dependencyFamily(owner) != nil {
                 for raw in source.split(whereSeparator:\.isNewline) {
+                    guard SmaliDirectiveScan.mayBeDirective(raw) else { continue }
                     let text = raw.split(separator:"#",maxSplits:1,omittingEmptySubsequences:false).first ?? raw
-                    let words = text.split(whereSeparator:\.isWhitespace).map(String.init)
+                    let words = text.split(whereSeparator:\.isWhitespace)
                     guard let first = words.first,first == ".method" || first == ".field" else { continue }
                     let isMethod = first == ".method"
                     let declaration = isMethod ? words : Array(words.prefix(while:{$0 != "="}))
-                    guard declaration.count >= 2,let signature = declaration.last,
-                          fullMatch(isMethod ? method : field,signature) else { stop(); return }
-                    let modifiers = Set(declaration.dropFirst().dropLast())
+                    guard declaration.count >= 2,let token = declaration.last else { stop(); return }
+                    let signature = String(token)
+                    guard fullMatch(isMethod ? method : field,signature) else { stop(); return }
+                    let modifiers = Set(declaration.dropFirst().dropLast().map(String.init))
                     let key = owner+"->"+signature
                     let priv = modifiers.contains("private")
                     let allowed: Set<String> = isMethod ? ["private","static","final"] : ["private","static","final","volatile","transient"]

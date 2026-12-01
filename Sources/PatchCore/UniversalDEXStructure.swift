@@ -63,10 +63,10 @@ enum UniversalDEXStructure {
     /// Full declaration keys, including signatures, avoid overload confusion.
     static func declarations(_ source:String) throws -> Set<String> {
         var cls:String?, keys = Set<String>()
-        for raw in source.split(whereSeparator:\.isNewline) {
+        try SmaliDirectiveScan.forEach(source) { raw in
             let text = raw.trimmingCharacters(in:.whitespacesAndNewlines)
             let words = text.split(whereSeparator:\.isWhitespace)
-            guard let first = words.first else { continue }
+            guard let first = words.first else { return }
             if first == ".class" {
                 guard cls == nil,let last = words.last,last.hasPrefix("L"),last.hasSuffix(";") else { throw invalid }
                 cls = String(last)

@@ -50,6 +50,8 @@ enum UniversalDEXBodyReview {
         while cursor < source.endIndex {
             let end = source[cursor...].firstIndex(where:\.isNewline) ?? source.endIndex
             let raw = source[cursor..<end]
+            defer { cursor = end == source.endIndex ? end : source.index(after:end) }
+            guard SmaliDirectiveScan.mayBeDirective(raw) else { continue }
             let line = raw.trimmingCharacters(in:.whitespacesAndNewlines)
             let tokens = line.split(whereSeparator:\.isWhitespace)
             if tokens.first == ".class" {
@@ -66,7 +68,6 @@ enum UniversalDEXBodyReview {
                 result[key] = source[begin..<end]
                 current = nil; start = nil
             }
-            cursor = end == source.endIndex ? end : source.index(after:end)
         }
         guard owner != nil,current == nil else { return nil }
         return result
@@ -88,7 +89,11 @@ enum UniversalDEXBodyReview {
                 complete = false; changed.removeAll(); return
             }
             bytes += cost
-            for key in Set(a.keys).intersection(b.keys).sorted() where a[key] != b[key] {
+            let changedKeys = a.keys.filter { key in
+                guard let updated = b[key] else { return false }
+                return a[key] != updated
+            }.sorted()
+            for key in changedKeys {
                 changed.insert(key)
                 if !localLimited,let old = a[key],let new = b[key],
                    let edit = UniversalDEXLocalEditReview.plan(method:key,before:String(old),after:String(new)) {

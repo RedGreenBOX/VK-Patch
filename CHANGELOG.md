@@ -1,3 +1,8 @@
+# 0.138.0
+
+- Skip definite non-directive ASCII lines before declaration tokenization, retaining Unicode fallback and original parsers.
+- Traverse declaration lines without a full line array and sort only changed common methods. Reduce transient member token allocations. Regression fixtures added; existing matching and modification rules unchanged; CI deferred, performance not measured.
+
 # 0.137.0
 
 - Route six specialized DEX inventory, resource-reference and verification passes through the common exact-size DEX reader with file-backed large entries.

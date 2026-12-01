@@ -11,6 +11,35 @@ final class UniversalDEXBodyReviewTests:XCTestCase {
         XCTAssertNil(UniversalDEXBodyReview.methods(source+".method public c()V"))
     }
 
+    func testDirectivePrefilterPreservesReferenceParsing() throws {
+        let lines = ["", "  ", "    return-void", "\t# comment", "\t.class public Lexample/Main;",
+                     " \t.method public a()V", "\u{00a0}.end method", "\u{2003}.field private x:I",
+                     "const-string v0, \".method fake()V\"", "é", " .end method "]
+        for line in lines {
+            let original = line.trimmingCharacters(in:.whitespacesAndNewlines)
+            if original.hasPrefix(".") {
+                XCTAssertTrue(SmaliDirectiveScan.mayBeDirective(Substring(line)),line)
+            }
+        }
+        XCTAssertFalse(SmaliDirectiveScan.mayBeDirective("    return-void"))
+        XCTAssertFalse(SmaliDirectiveScan.mayBeDirective("    # comment"))
+        let source = ".class public Lexample/Main;\r\n\t.method public a()V\r\n    return-void\r\n\u{00a0}.end method\r\n"
+        XCTAssertEqual(try UniversalDEXStructure.declarations(source),["Lexample/Main;->a()V"])
+        XCTAssertEqual(UniversalDEXBodyReview.methods(source)?.count,1)
+        var collected:[String] = []
+        SmaliDirectiveScan.forEach(source) { collected.append(String($0)) }
+        XCTAssertEqual(collected.count,3)
+    }
+
+    func testPlannerSortsOnlyChangedCommonMethods() {
+        let before = ".class public Lexample/Main;\n.method public z()V\n.locals 0\nreturn-void\n.end method\n.method public a()V\n.locals 0\nreturn-void\n.end method\n.method public removed()V\n.locals 0\nreturn-void\n.end method\n"
+        let after = before.replacingOccurrences(of:".locals 0",with:".locals 1")
+            .replacingOccurrences(of:"removed()V",with:"added()V")
+        var planner = UniversalDEXBodyReview.Planner()
+        planner.add(before:before,after:after)
+        XCTAssertEqual(planner.finish().changed,["Lexample/Main;->a()V","Lexample/Main;->z()V"])
+    }
+
     func testPlanDistinguishesMethods() {
         let before = ".class public Lexample/Main;\n.method public a()V\n.locals 0\nreturn-void\n.end method\n.method public b()V\n.locals 0\nreturn-void\n.end method\n"
         let after = before.replacingOccurrences(of:".method public a()V\n.locals 0",with:".method public a()V\n.locals 1")
