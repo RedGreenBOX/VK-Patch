@@ -8,6 +8,7 @@ enum MAXPartialDEX {
         var words: [UInt16]
         var reference: String? = nil
         var branch: Int? = nil
+        var payload: [Int] = []
     }
     struct Body {
         let registers: Int
@@ -17,6 +18,7 @@ enum MAXPartialDEX {
         let units: Int
         let ops: [Op]
         var exceptionRegions: [MAXExceptionDEX.Region] = []
+        var payloadIndices: Set<Int> = []
     }
     struct Spec {
         let registers: Int
@@ -47,14 +49,24 @@ enum MAXPartialDEX {
                        resolve: (Ref, Int) throws -> String) throws -> Body? {
         if shortBody {
             guard !words.isEmpty, words.count <= MAXShortBody.maxUnits,
-                  (0...32).contains(registers), (0...registers).contains(incoming), tries == 0 else { return nil }
+                  (0...32).contains(registers), (0...registers).contains(incoming), (0...8).contains(tries) else { return nil }
         } else {
             guard !words.isEmpty, words.count <= 1024, registers > 0, registers <= 32,
                   incoming == 1, (0...8).contains(tries) else { return nil }
         }
         var offsets: [Int] = [], ops: [Op] = [], i = 0
+        var tables: [Int: MAXDEXPayload.Table] = [:]
+        var tableRefs: [Int: Int] = [:]
         while i < words.count {
             let first = words[i], opcode = Int(first & 0xff)
+            if opcode == 0 && first != 0 {
+                guard shortBody, let table = MAXDEXPayload.read(words, at: i) else { return nil }
+                tables[i] = table
+                offsets.append(i)
+                ops.append(.init(words: table.kind == 0x0300 ? table.dataWords : [0x0100]))
+                i += table.width
+                continue
+            }
             let width: Int
             switch opcode {
             case 0x00: guard first == 0 else { return nil }; width = 1
@@ -63,7 +75,7 @@ enum MAXPartialDEX {
                  0x29,0x2d...0x3d,0x44...0x6d,0x90...0xaf,0xd0...0xe2: width = 2
             case 0x03,0x06,0x09,0x14,0x17,0x1b,0x2a,0x6e...0x72,0x74...0x78: width = 3
             case 0x21: guard shortBody else { return nil }; width = 1
-            case 0x24,0x25: guard shortBody else { return nil }; width = 3
+            case 0x24,0x25,0x26,0x2b,0x2c: guard shortBody else { return nil }; width = 3
             case 0x18: width = 5
             case 0x7b...0x8f,0xb0...0xcf: width = 1
             default: return nil
@@ -87,6 +99,10 @@ enum MAXPartialDEX {
             case 0x6e...0x72,0x74...0x78:
                 op.reference = try resolve(.method,Int(words[i+1]))
                 op.words = [first,words[i+2]]
+            case 0x26,0x2b,0x2c:
+                guard Int(first >> 8) < registers else { return nil }
+                tableRefs[ops.count] = i + MAXDEXPayload.signed32(words[i+1], words[i+2])
+                op.words = [(first & 0xff00) | (opcode == 0x26 ? 0x26 : 0x2b)]
             case 0x28,0x29,0x2a:
                 let delta: Int
                 if opcode == 0x28 { delta = Int(Int8(bitPattern:UInt8(first >> 8))) }
@@ -102,11 +118,32 @@ enum MAXPartialDEX {
         let indices = Dictionary(uniqueKeysWithValues:offsets.enumerated().map { ($0.element,$0.offset) })
         for i in ops.indices {
             if let target = ops[i].branch {
-                guard let index = indices[target] else { return nil }
+                guard let index = indices[target], tables[target] == nil else { return nil }
                 ops[i].branch = index
             }
         }
-        return .init(registers:registers,incoming:incoming,tries:tries,offsets:offsets,units:words.count,ops:ops)
+        var used = Set<Int>(), payloadIndices = Set<Int>()
+        for (index, address) in tableRefs {
+            guard let table = tables[address], let payloadIndex = indices[address],
+                  used.insert(address).inserted, index+1 < ops.count,
+                  tables[offsets[index+1]] == nil else { return nil }
+            let opcode = words[offsets[index]] & 0xff
+            let expected: UInt16 = opcode == 0x26 ? 0x0300 : (opcode == 0x2b ? 0x0100 : 0x0200)
+            guard table.kind == expected else { return nil }
+            var values = [payloadIndex]
+            for (key, delta) in zip(table.keys,table.relativeTargets) {
+                let target = offsets[index] + delta
+                guard let destination = indices[target], tables[target] == nil else { return nil }
+                values += [key,destination]
+            }
+            ops[index].payload = values
+            payloadIndices.insert(payloadIndex)
+        }
+        guard used.count == tables.count else { return nil }
+        // Payload placement is retained in the comparison. Do not normalize
+        // alignment NOPs or infer equivalence of arbitrary control-flow.
+        return .init(registers:registers,incoming:incoming,tries:tries,offsets:offsets,units:words.count,
+                     ops:ops,payloadIndices:payloadIndices)
     }
 
     static func expectedBody(id: String, original: Body) -> [Op]? {

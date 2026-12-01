@@ -21,35 +21,47 @@ public struct MAXShortBodyAudit: Codable, Sendable {
 enum MAXShortBody {
     static let maxUnits = 128
     static let maxBodies = 100_000
-    static let maxOps = 1_250_000
+    static let maxOps = 1_500_000
+    static let maxPayloadItems = 1_000_000
     static let maxReferenceBytes = 64 * 1024 * 1024
     struct Body: Equatable {
         let registers: Int
         let incoming: Int
         let ops: [MAXPartialDEX.Op]
+        let exceptionRegions: [MAXExceptionDEX.Region]
     }
     struct Inventory {
         private(set) var bodies: [String: Body] = [:]
         private(set) var budgetLimited = false
         private var ops = 0
         private var bytes = 0
+        private var payloadItems = 0
 
         mutating func add(_ id: String, _ body: Body) throws {
             guard bodies[id] == nil else { throw PatchError("MAX: повторное объявление короткого метода.") }
-            let cost = id.utf8.count + body.ops.reduce(0) { $0 + ($1.reference?.utf8.count ?? 0) }
+            let cost = id.utf8.count + body.ops.reduce(0) { $0 + ($1.reference?.utf8.count ?? 0) } +
+                body.exceptionRegions.reduce(0) { sum, region in
+                    sum + region.handlers.reduce(0) { $0 + ($1.type?.utf8.count ?? 0) }
+                }
+            let extra = body.ops.reduce(0) { sum, op in
+                sum + op.payload.count + (op.words.first == 0x0300 ? op.words.count : 0)
+            } + body.exceptionRegions.reduce(0) { $0 + 2 + 2 * $1.handlers.count }
             guard !budgetLimited, bodies.count < MAXShortBody.maxBodies,
                   body.ops.count <= MAXShortBody.maxOps - ops,
-                  cost <= MAXShortBody.maxReferenceBytes - bytes else {
+                  cost <= MAXShortBody.maxReferenceBytes - bytes,
+                  extra <= MAXShortBody.maxPayloadItems - payloadItems else {
                 budgetLimited = true
                 return
             }
             bodies[id] = body
             ops += body.ops.count
             bytes += cost
+            payloadItems += extra
         }
     }
 
     static func decode(registers: Int, incoming: Int, tries: Int, words: [UInt16],
+                       readExceptions: ((MAXPartialDEX.Body) throws -> [MAXExceptionDEX.Region])? = nil,
                        resolve: (MAXPartialDEX.Ref, Int) throws -> String) throws -> Body? {
         var supported = true
         guard let decoded = try MAXPartialDEX.decode(registers: registers, incoming: incoming,
@@ -72,7 +84,21 @@ enum MAXShortBody {
             guard let normalized = normalize(op, registers: registers) else { return nil }
             ops.append(normalized)
         }
-        return .init(registers: decoded.registers, incoming: decoded.incoming, ops: ops)
+        var regions: [MAXExceptionDEX.Region] = []
+        if tries > 0 {
+            guard let readExceptions, let parsed = try? readExceptions(decoded), parsed.count == tries,
+                  parsed.allSatisfy({ region in
+                      region.start >= 0 && region.start < region.end && region.end <= ops.count &&
+                      !decoded.payloadIndices.contains(where: { $0 >= region.start && $0 < region.end }) &&
+                      region.handlers.allSatisfy { handler in
+                          handler.target >= 0 && handler.target < ops.count &&
+                          !decoded.payloadIndices.contains(handler.target) &&
+                          (handler.type?.utf8.allSatisfy { (0x21...0x7e).contains($0) } ?? true)
+                      }
+                  }) else { return nil }
+            regions = parsed
+        }
+        return .init(registers: decoded.registers, incoming: decoded.incoming, ops: ops, exceptionRegions: regions)
     }
 
     // Normalize only equivalent encoding forms in diagnostic bodies.

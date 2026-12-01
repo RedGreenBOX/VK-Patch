@@ -1,3 +1,8 @@
+# 0.116.0
+
+- Extend non-target MAX diagnostics with bounded packed/sparse switch payloads, array data and up to eight exception regions; compare normalized keys/targets and handler types, reject malformed or ambiguous tables.
+- Preserve strict target verification; account payload and exception inventory separately. Add four synthetic regression tests. Independently estimate preliminary source coverage; no rebuilt APK or runtime validation. CI deferred.
+
 # 0.115.0
 
 - Add bounded DEX class-hierarchy dispatch review with exact method descriptors, interface receivers, possible inherited/overridden SDK declarations and abstract/nonabstract distinction. Resolve symbolic invoke targets outside the optional SDK catalog in this diagnostic path only.

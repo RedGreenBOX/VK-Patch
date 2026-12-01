@@ -387,10 +387,20 @@ enum GISMusicDEX {
                             try visitMAXSetter(key, state)
                         }
                         if let visitMAXShortBody, !MAXDEXVerification.targetIDs.contains(key),
-                           code != 0, units <= MAXShortBody.maxUnits, u16(code+6) == 0 {
+                           code != 0, units <= MAXShortBody.maxUnits, u16(code+6) <= 8 {
                             let words = (0..<units).map { UInt16(u16(code+16+2*$0)) }
                             if let body = try MAXShortBody.decode(registers: u16(code), incoming: u16(code+2),
-                                tries: u16(code+6), words: words, resolve: { kind, index in
+                                tries: u16(code+6), words: words, readExceptions: { body in
+                                    let end = code + 16 + 2 * units
+                                    let start = end + (units % 2 == 0 ? 0 : 2)
+                                    guard start <= data.count, start % 4 == 0,
+                                          units % 2 == 0 || u16(end) == 0 else { throw invalid }
+                                    let limit = min(data.count, start + 4096)
+                                    return try MAXExceptionDEX.parse(Array(b[start..<limit]), body: body) { index in
+                                        guard index >= 0, index < types.count else { throw invalid }
+                                        return types[index]
+                                    }
+                                }, resolve: { kind, index in
                                     switch kind {
                                     case .string: return try shortExactString(index)
                                     case .type:

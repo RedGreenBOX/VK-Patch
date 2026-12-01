@@ -27,7 +27,7 @@ enum MAXExceptionDEX {
         let indices = Dictionary(uniqueKeysWithValues: body.offsets.enumerated().map { ($0.element, $0.offset) })
         func instruction(_ offset: Int, end: Bool = false) throws -> Int {
             if end && offset == body.units { return body.ops.count }
-            guard let i = indices[offset] else { throw invalid }
+            guard let i = indices[offset], end || !body.payloadIndices.contains(i) else { throw invalid }
             return i
         }
         func u16(_ i: Int) -> Int { Int(bytes[i]) | (Int(bytes[i+1]) << 8) }
