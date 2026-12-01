@@ -1,3 +1,8 @@
+# 0.124.0
+
+- Compare normalized bodies for narrowly scoped existing optional SDK call-to-nop edits at exact instruction positions; preserve all other normalized instructions in the comparison.
+- Report matches, mismatches and unsupported cases using existing bounded storage. No new modification rules or publication gates. Regression fixtures added; CI deferred.
+
 # 0.123.0
 
 - Extend isolated SDK class pruning to a bounded allowlist of compiled XML resources and a validated resource table. Protect candidate groups on simple-name matches and incomplete evidence; keep raw/assets/native and other payloads blocked.

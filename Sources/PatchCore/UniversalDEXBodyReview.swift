@@ -3,6 +3,8 @@ import Foundation
 public struct UniversalDEXBodyPlan: Codable, Sendable {
     public var changed: [String] = []
     public var complete = true
+    public var localEdits: [UniversalDEXLocalEdit]? = nil
+    public var localLimited: Bool? = nil
 }
 
 public struct UniversalDEXBodyAudit: Codable, Sendable {
@@ -18,12 +20,13 @@ public struct UniversalDEXBodyAudit: Codable, Sendable {
     public var rebuiltStoredBytes: Int? = nil
     public var originalAttemptedWords: Int? = nil
     public var rebuiltAttemptedWords: Int? = nil
+    public var localAudit: UniversalDEXLocalEditAudit? = nil
     public var lines: [String] {
         ["Неизменённые тела DEX: совпало \(equal)/\(compared), отличаются \(different), нет сопоставления \(unavailable); исключено по плану \(excluded).",
          "Покрытие: \(compared)/\(unchangedMethods) методов с кодом; " + (limited ? "лимит или неполный план" : "лимит хранения не достигнут") + ".",
          "Диагностика поддерживаемых тел до 2048 кодовых слов. Различия могут возникать при ассемблировании; аргументы в изменённых методах и исполнение на Android не проверены. Публикацию этот отчёт не блокирует."] +
         (originalStoredBytes.map { ["Компактные записи: исходник \($0) байт, результат \(rebuiltStoredBytes ?? 0) байт; обработано кодовых слов \(originalAttemptedWords ?? 0)/\(rebuiltAttemptedWords ?? 0)."] } ?? []) +
-        examples.prefix(24).map { "  Отличается: " + $0 }
+        examples.prefix(24).map { "  Отличается: " + $0 } + (localAudit?.lines ?? [])
     }
 }
 
@@ -45,7 +48,7 @@ enum UniversalDEXBodyReview {
         var result:[String:String] = [:]
         var cursor = source.startIndex
         while cursor < source.endIndex {
-            let end = source[cursor...].firstIndex(of:"\n") ?? source.endIndex
+            let end = source[cursor...].firstIndex(where:\.isNewline) ?? source.endIndex
             let raw = source[cursor..<end]
             let line = raw.trimmingCharacters(in:.whitespacesAndNewlines)
             let tokens = line.split(whereSeparator:\.isWhitespace)
@@ -73,6 +76,9 @@ enum UniversalDEXBodyReview {
         private var changed = Set<String>()
         private var bytes = 0
         private var complete = true
+        private var localEdits:[UniversalDEXLocalEdit] = []
+        private var localSites = 0
+        private var localLimited = false
         mutating func add(before:String,after:String) {
             guard complete else { return }
             let cost = before.utf8.count+after.utf8.count
@@ -81,13 +87,20 @@ enum UniversalDEXBodyReview {
                 complete = false; changed.removeAll(); return
             }
             bytes += cost
-            for key in Set(a.keys).intersection(b.keys) where a[key] != b[key] {
+            for key in Set(a.keys).intersection(b.keys).sorted() where a[key] != b[key] {
                 changed.insert(key)
+                if !localLimited,let old = a[key],let new = b[key],
+                   let edit = UniversalDEXLocalEditReview.plan(method:key,before:old,after:new) {
+                    if localEdits.count < UniversalDEXLocalEditReview.maxMethods,
+                       edit.sites.count <= UniversalDEXLocalEditReview.maxSites-localSites {
+                        localEdits.append(edit); localSites += edit.sites.count
+                    } else { localLimited = true }
+                }
                 if changed.count > maxChanged { complete = false; changed.removeAll(); return }
             }
         }
         func finish() -> UniversalDEXBodyPlan {
-            .init(changed:changed.sorted(),complete:complete)
+            .init(changed:changed.sorted(),complete:complete,localEdits:complete ? localEdits : nil,localLimited:localLimited)
         }
     }
 

@@ -427,7 +427,7 @@ public enum Pipeline {
             }
         }
         let markerRemoved = Set(report.universalAds?.markerPruning?.removed ?? [])
-        let universalOriginal = universalAds && markerRemoved.isEmpty ? try UniversalDEXStructure.snapshot(apk:input,archive:inventory) : nil
+        let universalOriginal = universalAds && markerRemoved.isEmpty ? try UniversalDEXStructure.snapshot(apk:input,archive:inventory,bodyPlan:report.universalAds?.bodyPlan,projectLocalEdits:true) : nil
         if !markerRemoved.isEmpty {
             guard let delta = report.universalAds?.declarationDelta,delta.added.isEmpty,delta.removed.isEmpty else {
                 throw PatchError("Очистка SDK не может совмещаться с изменением членов сохранённых классов.")
@@ -529,7 +529,7 @@ public enum Pipeline {
             guard let delta = report.universalAds?.declarationDelta else {
                 throw PatchError("Универсальный режим: отсутствует план изменений объявлений.")
             }
-            let rebuilt = try UniversalDEXStructure.snapshot(apk:signed,archive:APKArchive.read(signed,requireCaseInsensitivePaths:false))
+            let rebuilt = try UniversalDEXStructure.snapshot(apk:signed,archive:APKArchive.read(signed,requireCaseInsensitivePaths:false),bodyPlan:report.universalAds?.bodyPlan)
             let invokePlan = report.universalAds?.invokePlan
             let bodyPlan = report.universalAds?.bodyPlan
             let verifiedStructure = try UniversalDEXStructure.verify(original:original,rebuilt:rebuilt,

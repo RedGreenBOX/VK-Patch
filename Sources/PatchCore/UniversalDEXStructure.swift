@@ -83,12 +83,14 @@ enum UniversalDEXStructure {
         return .init(added:new.subtracting(old).sorted(),removed:old.subtracting(new).sorted())
     }
 
-    static func snapshot(apk:URL,archive:APKArchive) throws -> Snapshot {
+    static func snapshot(apk:URL,archive:APKArchive,bodyPlan:UniversalDEXBodyPlan? = nil,
+                         projectLocalEdits:Bool = false) throws -> Snapshot {
         var result = Snapshot()
         let names = archive.dex.sorted()
         guard !names.isEmpty,names.count <= UniversalSDKDEXReview.maxDEX else { throw invalid }
         var bytes:UInt64 = 0, descriptorBytes = 0
         var invokeIndex = UniversalSDKInvokeReview.Index()
+        let localEdits = UniversalDEXLocalEditReview.index(bodyPlan)
         func account(_ key:String) throws {
             guard key.utf8.count <= maxDescriptorBytes-descriptorBytes else { throw invalid }
             descriptorBytes += key.utf8.count
@@ -123,7 +125,11 @@ enum UniversalDEXStructure {
                 for name in value.interfaces { try account(name) }
                 result.shapes[key] = value
             },visitMAXShortBody:{ key,body in
-                result.shortBodies.add(key,body)
+                if projectLocalEdits,let edit = localEdits[key] {
+                    if let expected = UniversalDEXLocalEditReview.project(body,edit:edit) {
+                        result.shortBodies.add(key,expected)
+                    }
+                } else { result.shortBodies.add(key,body) }
             },visitAllShapes:true,memberOwnerFilter:{ _ in true },visitSDKCode:{ caller,words,count,resolve in
                 try invokeIndex.add(caller:caller,words:words,methodCount:count,resolve:resolve)
             },visitPrivacyHelper:{ key,verified in
@@ -179,7 +185,9 @@ enum UniversalDEXStructure {
         let commonCode = Set(original.methods.compactMap { key,value in
             value.hasCode && rebuilt.methods[key]?.hasCode == true ? key : nil
         })
-        let bodyAudit = UniversalDEXBodyReview.compare(original:original.shortBodies,rebuilt:rebuilt.shortBodies,
+        var bodyAudit = UniversalDEXBodyReview.compare(original:original.shortBodies,rebuilt:rebuilt.shortBodies,
+            commonCode:commonCode,plan:bodyPlan)
+        bodyAudit.localAudit = UniversalDEXLocalEditReview.compare(original:original.shortBodies,rebuilt:rebuilt.shortBodies,
             commonCode:commonCode,plan:bodyPlan)
         return .init(classes:rebuilt.classes.count,fields:rebuilt.fields.count,methods:rebuilt.methods.count,
                      addedMethods:added.count,removedMethods:removed.count,removedClasses:removedClasses.count,
