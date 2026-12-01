@@ -31,7 +31,7 @@ final class YandexBrowserProfileTests: XCTestCase {
         }
         XCTAssertEqual(FeatureManifest.rules.filter { $0.patch == .yandexAliceSystemAssistant }.count, 3)
         XCTAssertTrue(profile.recommended.contains(.yandexCrashlyticsAutoEnable))
-        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 78)
+        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 80)
         try RuleCatalog.validate()
     }
 
