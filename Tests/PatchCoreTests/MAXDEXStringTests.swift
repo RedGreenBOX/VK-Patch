@@ -23,6 +23,19 @@ final class MAXDEXStringTests: XCTestCase {
             words:[0x001b,9,0,0x0011]) { _,_ in a })
     }
 
+    func testNonZeroBasedSliceMatchesArrayWithoutCopy() {
+        let bytes: [UInt8] = [9, 8, 0x41, 0xc0, 0x80, 0xed, 0xa0, 0x80, 0, 7]
+        let payload = bytes[2..<9]
+        XCTAssertEqual(MAXDEXString.canonical(payload, utf16Length: 3), "u16:00410000d800")
+        XCTAssertEqual(MAXDEXString.canonical(payload, utf16Length: 3),
+                       MAXDEXString.canonical(Array(payload), utf16Length: 3))
+        XCTAssertNil(MAXDEXString.canonical(bytes[2..<8], utf16Length: 3))
+        XCTAssertNil(MAXDEXString.canonical(bytes[2..<2], utf16Length: 0))
+        bytes.withUnsafeBytes { raw in
+            XCTAssertEqual(MAXDEXString.canonical(raw[2..<9], utf16Length: 3), "u16:00410000d800")
+        }
+    }
+
     func testMalformedAndOversizedStringsExcluded() {
         for bytes: [UInt8] in [[0xc1,0x81,0],[0xc0,0x81,0],[0xe0,0x80,0x80,0],
                               [0xf0,0x9f,0x98,0x80,0],[0xd0,0],[0x41],[0],[0x41,0x42,0]] {

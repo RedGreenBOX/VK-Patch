@@ -151,7 +151,7 @@ enum GISMusicDEX {
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
             func u32(_ i: Int) -> Int { Int(UInt32(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt32.self))) }
             func u16(_ i: Int) -> Int { Int(UInt16(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt16.self))) }
-            guard Array(b[0..<4]) == [0x64,0x65,0x78,0x0a],
+            guard b[0] == 0x64, b[1] == 0x65, b[2] == 0x78, b[3] == 0x0a,
                   ["035","037","038","039","040"].contains(String(decoding: b[4..<7], as: UTF8.self)),
                   b[7] == 0, u32(32) == data.count, u32(36) == 112, u32(40) == 0x12345678 else { throw invalid }
             func table(_ header: Int, stride: Int, max: Int) throws -> (Int, Int) {
@@ -189,10 +189,13 @@ enum GISMusicDEX {
                 types.append(descriptor)
                 visitType?(descriptor)
             }
-            func isSDKType(_ index: Int) -> Bool {
-                types[index].drop(while: { $0 == "[" }).hasPrefix(sdkPrefix)
-            }
+            // Classify each type once, rather than repeatedly parsing its
+            // descriptor for every field, method and prototype reference.
+            let sdkTypes = types.map { $0.drop(while: { $0 == "[" }).hasPrefix(sdkPrefix) }
+            let sdkTypeCount = sdkTypes.reduce(0) { $0 + ($1 ? 1 : 0) }
+            func isSDKType(_ index: Int) -> Bool { sdkTypes[index] }
             var sdkPrototypes: [Bool] = []
+            sdkPrototypes.reserveCapacity(protoCount)
             var cachedParameters: [Int: Bool] = [:]
             var parameterBudget = 2_000_000
             for i in 0..<protoCount {
@@ -231,7 +234,7 @@ enum GISMusicDEX {
                 if isSDKType(owner) { sdkFields += 1 }
                 else if isSDKType(type) { externalFields += 1 }
             }
-            let members = GISMusicInventory.MemberReferences(sdkTypeIDs: types.indices.filter(isSDKType).count,
+            let members = GISMusicInventory.MemberReferences(sdkTypeIDs: sdkTypeCount,
                 sdkMethodIDs: sdkMethods, sdkFieldIDs: sdkFields, externalMethodSignatures: externalMethods,
                 externalFieldSignatures: externalFields)
             // The optional declaration pass decodes class_data_item, not the
@@ -267,7 +270,7 @@ enum GISMusicDEX {
                 let length = try leb(&pos)
                 guard length <= MAXDEXString.maxUnits, pos < data.count else { return "\u{fffd}" }
                 let end = min(data.count, pos + 3 * length + 1)
-                return MAXDEXString.canonical(Array(b[pos..<end]), utf16Length: length) ?? "\u{fffd}"
+                return MAXDEXString.canonical(b[pos..<end], utf16Length: length) ?? "\u{fffd}"
             }
             // IDs include both declarations and references in every DEX.
             // Compare owner/name (overloads conservatively protected).
@@ -530,11 +533,13 @@ enum GISMusicDEX {
                         interfaces: interfaceNames))
                 }
                 if !isSDK {
-                    let external = links.sorted().filter { types[$0].hasPrefix(sdkPrefix) }
+                    let external = links.filter { types[$0].hasPrefix(sdkPrefix) }
                     if !external.isEmpty { owners += 1 }
                     edges += external.count
-                    for t in external where examples.count < 64 {
-                        examples.append(owner + " → " + types[t])
+                    if examples.count < 64 {
+                        for t in external.sorted().prefix(64 - examples.count) {
+                            examples.append(owner + " → " + types[t])
+                        }
                     }
                 }
             }

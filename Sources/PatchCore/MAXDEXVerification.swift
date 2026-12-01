@@ -114,9 +114,14 @@ enum MAXDEXVerification {
             guard let entry = archive.entries[name], entry.size <= UInt64(GISMusicDEX.maxDexBytes) else { throw invalid }
             let data = try APKInspector.readEntry(apk, name: name, maxBytes: GISMusicDEX.maxDexBytes)
             guard UInt64(data.count) == entry.size else { throw invalid }
-            var classes: [String] = []
+            var classError = false
             _ = try GISMusicDEX.inspect(data, name: name, visitClass: { owner in
-                if fullInventory || owners.contains(owner) { classes.append(owner) }
+                if fullInventory || owners.contains(owner) {
+                    guard !classError, result.classes.count < 100_000,
+                          result.classes.insert(owner).inserted else { classError = true; return }
+                    if owner.utf8.count > 128 * 1024 * 1024 - descriptorBytes { classError = true }
+                    else { descriptorBytes += owner.utf8.count }
+                }
             }, visitMethod: { key, method in
                 guard result.methods[key] == nil, result.methods.count < (fullInventory ? 500_000 : 4096) else { throw invalid }
                 try account(key)
@@ -140,10 +145,7 @@ enum MAXDEXVerification {
             }, visitMAXShortBody: fullInventory ? { key, body in
                 try result.shortBodies.add(key, body)
             } : nil, visitAllShapes: fullInventory, memberOwnerFilter: { fullInventory || owners.contains($0) })
-            for owner in classes {
-                guard result.classes.count < 100_000, result.classes.insert(owner).inserted else { throw invalid }
-                try account(owner)
-            }
+            guard !classError else { throw invalid }
         }
         if fullInventory {
             guard !result.classes.isEmpty, Set(result.shapes.keys) == result.classes else { throw invalid }

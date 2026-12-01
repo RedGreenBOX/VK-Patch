@@ -250,9 +250,11 @@ enum UniversalAds {
     }
 
     static func expected(apk: URL, archive: APKArchive) throws -> [String: Int] {
-        guard !archive.dex.isEmpty, archive.dex.count <= 64 else { throw invalid }
+        let names = archive.dex.sorted()
+        guard !names.isEmpty, names.count <= 64 else { throw invalid }
         var result: [String: Int] = [:]
-        for name in archive.dex.sorted() {
+        result.reserveCapacity(names.count)
+        for name in names {
             let data = try APKInspector.readEntry(apk, name: name, maxBytes: 128 * 1024 * 1024)
             guard UInt64(data.count) == archive.entries[name]?.size, data.count >= 112,
                   data.prefix(4).elementsEqual([0x64,0x65,0x78,0x0a]),
