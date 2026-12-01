@@ -1,3 +1,8 @@
+# 0.123.0
+
+- Extend isolated SDK class pruning to a bounded allowlist of compiled XML resources and a validated resource table. Protect candidate groups on simple-name matches and incomplete evidence; keep raw/assets/native and other payloads blocked.
+- Verify exact payload inventory and byte equality of retained resources after rebuild and signing. Add regression fixtures; CI deferred.
+
 # 0.122.0
 
 - Extend universal normalized DEX body review to 2048 words per body without changing the existing MAX default.

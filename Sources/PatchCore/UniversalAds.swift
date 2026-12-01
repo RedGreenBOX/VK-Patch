@@ -312,7 +312,7 @@ enum UniversalAds {
         var members = UniversalSDKMemberReview.Index()
         var markerFiles: [String:URL] = [:]
         var markerOverflow = false
-        let reviewMarkers = (!apply || categories.contains(.sdkEmptyMarkers)) && UniversalSDKMarkerPruning.eligibleArchive(archive)
+        let reviewMarkers = (!apply || categories.contains(.sdkEmptyMarkers)) && UniversalSDKResourcePruning.eligibleArchive(archive)
         var flowFiles: [(url:URL,relative:String,size:Int)] = []
         let total = expected.values.reduce(0,+)
         for dir in dirs.sorted(by: { $0.path < $1.path }) {
@@ -451,9 +451,16 @@ enum UniversalAds {
             }
         }
         let memberAudit = members.finish(expected:total,archive:archive)
+        let resourcePruning = archive.flatMap { inventory in
+            sourceAPK.flatMap { apk in
+                reviewMarkers && !markerOverflow && !markerFiles.isEmpty &&
+                !UniversalSDKMarkerPruning.eligibleArchive(inventory) ?
+                    UniversalSDKResourcePruning.inspect(apk:apk,archive:inventory,owners:Set(markerFiles.keys),resourceAudit:resourceAudit) : nil
+            }
+        }
         let cleanupDecision = UniversalSDKCleanupCoordinator.evaluate(dependencies:dependencyAudit,dex:dexAudit,
             members:memberAudit,resources:resourceAudit,archiveEligible:UniversalSDKMarkerPruning.eligibleArchive(archive),
-            markerOwners:Set(markerFiles.keys),overflow:markerOverflow)
+            markerOwners:Set(markerFiles.keys),overflow:markerOverflow,resourceEvidence:resourcePruning)
         var markerPlan = UniversalSDKMarkerPruning.Plan()
         if reviewMarkers && !cleanupDecision.allowedOwners.isEmpty {
             markerPlan = try UniversalSDKMarkerPruning.plan(root:root,manifest:manifest,files:flowFiles.map(\.url),

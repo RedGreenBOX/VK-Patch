@@ -8,10 +8,11 @@ public struct UniversalSDKCleanupDecision: Codable, Sendable {
     public var blockedGroups = 0
     public var allowedGroups = 0
     public var allowedOwners:[String] = []
+    public var resourceEvidence: UniversalSDKResourcePruningAudit? = nil
     public var reasons:[String] = []
     public var lines:[String] {
         ["Единый допуск очистки SDK: проверено групп \(reviewedGroups), заблокировано \(blockedGroups), допущено к повторной проверке \(allowedGroups), классов \(allowedOwners.count)."] +
-        reasons.map { "  " + $0 } +
+        reasons.map { "  " + $0 } + (resourceEvidence?.lines ?? []) +
         ["Это предварительный допуск, не разрешение на удаление. Сохраняются повторная проверка оригинального Smali, манифеста, DEX и подписанного APK. Ресурсы и отдельные члены не удаляются этим режимом."]
     }
 }
@@ -19,12 +20,16 @@ public struct UniversalSDKCleanupDecision: Codable, Sendable {
 enum UniversalSDKCleanupCoordinator {
     static func evaluate(dependencies:UniversalSDKDependencyAudit,dex:UniversalSDKDEXAudit?,
                          members:UniversalSDKMemberAudit,resources:UniversalSDKResourceAudit?,
-                         archiveEligible:Bool,markerOwners:Set<String>,overflow:Bool) -> UniversalSDKCleanupDecision {
+                         archiveEligible:Bool,markerOwners:Set<String>,overflow:Bool,resourceEvidence:UniversalSDKResourcePruningAudit? = nil) -> UniversalSDKCleanupDecision {
         var result = UniversalSDKCleanupDecision()
         let batches = dependencies.cleanup?.batches ?? []
         result.reviewedGroups = batches.count
         func block(_ reason:String) { result.reasons.append(reason) }
-        if !archiveEligible { block("APK содержит ресурсы, native или дополнительные файлы; режим очистки недоступен.") }
+        result.resourceEvidence = resourceEvidence
+        let resourceMode = resourceEvidence?.complete == true &&
+            Set(resourceEvidence?.checkedOwners ?? []) == markerOwners &&
+            Set(resourceEvidence?.referencedOwners ?? []).isSubset(of:markerOwners)
+        if !archiveEligible && !resourceMode { block("Не подтверждён допустимый состав APK и полный анализ ресурсов; очистка недоступна.") }
         if overflow { block("Превышен лимит кандидатов.") }
         if dependencies.limited || dependencies.cleanup?.limited != false || dependencies.binary?.complete != true {
             block("Неполный граф классов или бинарное покрытие.")
@@ -38,7 +43,7 @@ enum UniversalSDKCleanupCoordinator {
         // Resource audit is diagnostic only. An absent table is expected in
         // the eligible DEX-only archive; any actual resource inventory is
         // incompatible with this narrow mode.
-        if let resources,resources.tableIDs > 0 { block("Обнаружена таблица ресурсов.") }
+        if let resources,resources.tableIDs > 0 && !resourceMode { block("Таблица ресурсов не прошла отдельный допуск.") }
         guard let dex,dex.complete,dex.scannedClasses == dependencies.expectedClasses,
               let dispatch = dex.dispatch,dispatch.complete,dispatch.dynamicInvokes == 0,
               let access = dispatch.memberAccess,access.complete,
@@ -50,9 +55,9 @@ enum UniversalSDKCleanupCoordinator {
         if access.unresolvedSuperSites > 0 || access.unresolvedSDKFields > 0 {
             block("Остались неоднозначные обращения к полям SDK или invoke-super.")
         }
-        let watchSet = Set(watched),protected = Set(referenced)
+        let watchSet = Set(watched),protected = Set(referenced).union(resourceEvidence?.referencedOwners ?? [])
         let expected = Set(batches.flatMap(\.members))
-        if watchSet != expected || !protected.isSubset(of:watchSet) { block("Не совпадают классы, проверенные в разных графах.") }
+        if watchSet != expected || !Set(referenced).isSubset(of:watchSet) { block("Не совпадают классы, проверенные в разных графах.") }
         if !result.reasons.isEmpty {
             result.blockedGroups = result.reviewedGroups
             return result

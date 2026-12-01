@@ -443,6 +443,8 @@ public enum Pipeline {
         if let original = markerOriginal {
             let rebuilt = try UniversalSDKUtilityClass.snapshot(apk:unsigned,archive:APKArchive.read(unsigned,requireCaseInsensitivePaths:false))
             try UniversalSDKUtilityClass.verify(original:original,rebuilt:rebuilt,removed:markerRemoved)
+            try UniversalSDKResourcePruning.verifyPreserved(original:input,rebuilt:unsigned,archive:inventory)
+
             activity("SDK: проверен точный состав DEX и отсутствие удалённых типов (unsigned).")
         }
         if let result = report.gisMusicPruning, let original = pruneSource {
@@ -502,6 +504,8 @@ public enum Pipeline {
         if let original = markerOriginal {
             let rebuilt = try UniversalSDKUtilityClass.snapshot(apk:signed,archive:APKArchive.read(signed,requireCaseInsensitivePaths:false))
             try UniversalSDKUtilityClass.verify(original:original,rebuilt:rebuilt,removed:markerRemoved)
+            try UniversalSDKResourcePruning.verifyPreserved(original:input,rebuilt:signed,archive:inventory)
+
             report.universalAds?.finalDEXStructure = .init(classes:rebuilt.classes.count,fields:rebuilt.fields.count,
                 methods:rebuilt.methods.count,addedMethods:0,removedMethods:original.methods.count-rebuilt.methods.count,
                 removedClasses:markerRemoved.count)

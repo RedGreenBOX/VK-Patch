@@ -14,7 +14,7 @@ public struct UniversalSDKMarkerAudit: Codable, Sendable {
         if let utilityCandidates { result.append("Простых классов: кандидатов \(utilityCandidates), удалено \(utilityRemoved ?? 0).") }
         if let blocker { result.append("Очистка SDK заблокирована: " + blocker) }
         result += examples.prefix(16).map { "  " + $0 }
-        result.append("Эксперимент: APK без дополнительных файлов и обнаруженной динамической загрузки. Работа на Android не подтверждена.")
+        result.append("Эксперимент: APK без динамической загрузки и с ограниченным составом ресурсов. Работа на Android не подтверждена.")
         return result
     }
 }
