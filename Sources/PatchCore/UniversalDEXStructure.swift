@@ -14,10 +14,14 @@ public struct UniversalDEXStructureAudit: Codable, Sendable {
     public let addedMethods: Int
     public let removedMethods: Int
     public let removedClasses: Int
+    public var originalInvokes: UniversalSDKInvokeAudit? = nil
+    public var rebuiltInvokes: UniversalSDKInvokeAudit? = nil
     public var lines: [String] {
         ["Итоговый DEX: проверено \(classes) классов, \(fields) полей, \(methods) методов.",
          "Подтверждён только запланированный состав объявлений: добавлено методов \(addedMethods), удалено методов \(removedMethods), удалено классов \(removedClasses). Флаги сохранённых методов, поля и наследование сверены.",
-         "Структурная проверка не доказывает эквивалентность тел методов, исполнение на Android или работоспособность авторизации."]
+         "Структурная проверка не доказывает эквивалентность тел методов, исполнение на Android или работоспособность авторизации."] +
+        (originalInvokes.map { ["Исходный APK · вызовы SDK"] + $0.lines } ?? []) +
+        (rebuiltInvokes.map { ["Подписанный APK · вызовы SDK"] + $0.lines } ?? [])
     }
 }
 
@@ -39,6 +43,7 @@ enum UniversalDEXStructure {
         var fields:[String:GISMusicMembers.Field] = [:]
         var shapes:[String:GISMusicMembers.Shape] = [:]
         var methods:[String:Method] = [:]
+        var invokes: UniversalSDKInvokeAudit? = nil
     }
     static func owner(_ key:String) -> String? {
         UniversalSDKDEXReview.owner(key)
@@ -73,6 +78,7 @@ enum UniversalDEXStructure {
         let names = archive.dex.sorted()
         guard !names.isEmpty,names.count <= UniversalSDKDEXReview.maxDEX else { throw invalid }
         var bytes:UInt64 = 0, descriptorBytes = 0
+        var invokeIndex = UniversalSDKInvokeReview.Index()
         func account(_ key:String) throws {
             guard key.utf8.count <= maxDescriptorBytes-descriptorBytes else { throw invalid }
             descriptorBytes += key.utf8.count
@@ -106,10 +112,13 @@ enum UniversalDEXStructure {
                 if let superclass = value.superclass { try account(superclass) }
                 for name in value.interfaces { try account(name) }
                 result.shapes[key] = value
-            },visitAllShapes:true,memberOwnerFilter:{ _ in true })
+            },visitAllShapes:true,memberOwnerFilter:{ _ in true },visitSDKCode:{ caller,words,count,resolve in
+                try invokeIndex.add(caller:caller,words:words,methodCount:count,resolve:resolve)
+            })
             guard !duplicate,!overflow else { throw invalid }
         }
         guard !result.classes.isEmpty,Set(result.shapes.keys) == result.classes else { throw invalid }
+        result.invokes = invokeIndex.audit
         return result
     }
 
@@ -140,6 +149,7 @@ enum UniversalDEXStructure {
                   rebuilt.methods[key] == Method(flags:10,hasCode:true),key.hasSuffix(")V") else { throw invalid }
         }
         return .init(classes:rebuilt.classes.count,fields:rebuilt.fields.count,methods:rebuilt.methods.count,
-                     addedMethods:added.count,removedMethods:removed.count,removedClasses:removedClasses.count)
+                     addedMethods:added.count,removedMethods:removed.count,removedClasses:removedClasses.count,
+                     originalInvokes:original.invokes,rebuiltInvokes:rebuilt.invokes)
     }
 }

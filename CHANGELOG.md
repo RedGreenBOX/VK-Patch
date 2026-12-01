@@ -1,3 +1,8 @@
+# 0.112.0
+
+- Decode standard DEX instruction boundaries and report exact catalogued optional SDK invoke edges, including range forms and payload skipping; track unsupported bodies and dynamic invokes.
+- Attach original and signed APK call diagnostics to declaration verification. No new modification rules; regression fixtures added, CI deferred.
+
 # 0.111.0
 
 - Extend non-target MAX diagnostics to 128 code units and 1.25 million retained instructions. Decode bounded DEX MUTF-8 losslessly to exact UTF-16 tokens, including Java NUL and surrogate code units, without exporting strings.

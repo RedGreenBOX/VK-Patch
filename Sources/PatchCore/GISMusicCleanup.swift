@@ -139,7 +139,8 @@ enum GISMusicDEX {
                         visitMAXShortBody: ((String, MAXShortBody.Body) throws -> Void)? = nil,
                         visitAllShapes: Bool = false,
                         memberOwnerFilter: ((String) -> Bool)? = nil,
-                        memberIDOwnerFilter: ((String) -> Bool)? = nil) throws -> GISMusicInventory.Dex {
+                        memberIDOwnerFilter: ((String) -> Bool)? = nil,
+                        visitSDKCode: ((String, [UInt16]?, Int, (Int) throws -> String?) throws -> Void)? = nil) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
             func u32(_ i: Int) -> Int { Int(UInt32(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt32.self))) }
@@ -290,6 +291,24 @@ enum GISMusicDEX {
                 }
                 return signature + ")" + types[u32(proto+4)]
             }
+            // Restrict resolution to exact catalogued optional SDK calls.
+            // Cache positive and negative results per DEX.
+            var sdkCallTargets: [Int:String] = [:]
+            var otherCallTargets = Set<Int>()
+            func optionalSDKTarget(_ index:Int) throws -> String? {
+                guard index >= 0,index < methodCount else { throw invalid }
+                if let known = sdkCallTargets[index] { return known }
+                if otherCallTargets.contains(index) { return nil }
+                let m = methodOffset+8*index
+                let cls = types[u16(m)]
+                guard UniversalPrivacy.dependencyFamily(cls) != nil || UniversalAds.sdk(cls) != nil else {
+                    otherCallTargets.insert(index); return nil
+                }
+                let target = try methodReference(index)
+                guard UniversalModificationRules.rule(target) != nil else { otherCallTargets.insert(index); return nil }
+                sdkCallTargets[index] = target
+                return target
+            }
             func declaredMethods(_ owner: Int, at start: Int,
                                  visit: ((String, GISMusicCompaction.Method) throws -> Void)?,
                                  fieldVisitor: ((String, GISMusicMembers.Field) throws -> Void)?) throws {
@@ -341,6 +360,11 @@ enum GISMusicDEX {
                         } else { guard flags & 0x500 != 0 else { throw invalid } }
                         let key = types[owner] + "->" + signature
                         try visit?(key, .init(flags: flags, codeUnits: units, returnVoidOnly: stub))
+                        if let visitSDKCode,code != 0 {
+                            let words = units <= UniversalSDKInvokeReview.maxBodyWords ?
+                                (0..<units).map { UInt16(u16(code+16+2*$0)) } : nil
+                            try visitSDKCode(key,words,methodCount,optionalSDKTarget)
+                        }
                         if let visitMAXSetter, MAXSetterDEX.specs[key] != nil {
                             // Only read the five/six words of the exact setter.
                             // The code_item extent was validated above.
@@ -418,7 +442,7 @@ enum GISMusicDEX {
                 guard index < types.count, seen.insert(index).inserted else { throw invalid }
                 let owner = types[index]
                 visitClass?(owner)
-                if (memberOwnerFilter?(owner) ?? GISMusicGroupPruning.allowed(owner)), visitMethod != nil || visitField != nil || visitMAXSetter != nil || visitMAXPartial != nil {
+                if (memberOwnerFilter?(owner) ?? GISMusicGroupPruning.allowed(owner)), visitMethod != nil || visitField != nil || visitMAXSetter != nil || visitMAXPartial != nil || visitSDKCode != nil {
                     try declaredMethods(index, at: u32(p+24), visit: visitMethod, fieldVisitor: visitField)
                 }
                 guard owner.hasPrefix("L"), owner.hasSuffix(";") else { throw invalid }
