@@ -1,36 +1,26 @@
 #if os(macOS)
 import SwiftUI
+import Combine
 import AppKit
 import UniformTypeIdentifiers
 import PatchCore
 
-struct GISAndroidSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var adb = Self.findADB()
-    @State private var devices: [GISAndroidDevice] = []
-    @State private var serial = ""
-    @State private var profile: ApplicationProfile = .gis
-    @State private var label = "candidate"
-    @State private var original: GISAndroidReport?
-    @State private var candidate: GISAndroidReport?
-    @State private var installAPK: URL?
-    @State private var confirmInstall = false
-    @State private var installed: AndroidInstallReceipt?
-    @State private var installing = false
-    @State private var duration = 30
-    @State private var measurePerformance = true
-    @State private var exerciseLifecycle = false
-    @State private var measureNetwork = false
-    @State private var elapsed = 0
-    @State private var busy = false
-    @State private var error: String?
-    @State private var report: GISAndroidReport?
+@MainActor private final class AndroidDiagnosticsModel: AndroidDiagnosticsSession, ObservableObject {
+    let objectWillChange = ObservableObjectPublisher()
+    init() { super.init(adb: Self.findADB()) }
+    override func stateWillChange() { objectWillChange.send() }
 
     private static func findADB() -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return [home + "/Library/Android/sdk/platform-tools/adb", "/opt/homebrew/bin/adb", "/usr/local/bin/adb"]
             .first { FileManager.default.isExecutableFile(atPath: $0) } ?? ""
     }
+}
+
+struct GISAndroidSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var model = AndroidDiagnosticsModel()
+    @State private var confirmInstall = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -41,81 +31,81 @@ struct GISAndroidSheet: View {
                     Text("Проверка установленных приложений").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Закрыть") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+                Button("Закрыть") { dismiss() }.keyboardShortcut(.cancelAction).disabled(model.busy)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Подключение").font(.headline)
                         HStack {
-                            TextField("Путь к adb", text: $adb)
+                            TextField("Путь к adb", text: $model.adb)
                                 .textFieldStyle(.roundedBorder)
-                                .onChange(of: adb) { _ in devices = []; serial = ""; resetReports(); error = nil }
+                                .onChange(of: model.adb) { _ in model.adbChanged() }
                             Button("Выбрать…") {
                                 let panel = NSOpenPanel()
                                 panel.canChooseDirectories = false
                                 panel.allowsMultipleSelection = false
-                                if panel.runModal() == .OK, let url = panel.url { adb = url.path }
+                                if panel.runModal() == .OK, let url = panel.url { model.adb = url.path }
                             }
-                            Button("Обновить") { refresh() }.disabled(adb.isEmpty)
+                            Button("Обновить") { model.refresh() }.disabled(model.adb.isEmpty)
                         }
-                        Picker("Устройство", selection: $serial) {
+                        Picker("Устройство", selection: $model.serial) {
                             Text("Не выбрано").tag("")
-                            ForEach(devices) { device in Text(device.id).tag(device.id) }
+                            ForEach(model.devices) { device in Text(device.id).tag(device.id) }
                         }
-                        .onChange(of: serial) { _ in resetReports() }
-                        Picker("Приложение", selection: $profile) {
+                        .onChange(of: model.serial) { _ in model.serialChanged() }
+                        Picker("Приложение", selection: $model.profile) {
                             ForEach(ApplicationProfile.allCases) { app in Text(app.title).tag(app) }
                         }
-                        .onChange(of: profile) { _ in resetReports(); installAPK = nil }
+                        .onChange(of: model.profile) { _ in model.profileChanged() }
                         Text("Разрешите USB-отладку на устройстве. ADB устанавливается отдельно (Android Platform Tools).")
                             .font(.caption).foregroundStyle(.secondary)
-                        Picker("Установленная версия", selection: $label) {
+                        Picker("Установленная версия", selection: $model.label) {
                             Text("Модифицированная").tag("candidate")
                             Text("Оригинальная").tag("original")
                         }.pickerStyle(.segmented)
-                        Picker("Наблюдение", selection: $duration) {
+                        Picker("Наблюдение", selection: $model.duration) {
                             ForEach([10,30,60,120], id: \.self) { Text("\($0) сек").tag($0) }
                         }.pickerStyle(.segmented)
-                        Toggle("Измерять время запуска, память и CPU", isOn: $measurePerformance).toggleStyle(StudioRowToggleStyle())
-                        Toggle("Проверить сворачивание и возврат", isOn: $exerciseLifecycle).toggleStyle(StudioRowToggleStyle())
-                        Toggle("Измерять трафик и сокеты по UID", isOn: $measureNetwork).toggleStyle(StudioRowToggleStyle())
+                        Toggle("Измерять время запуска, память и CPU", isOn: $model.measurePerformance).toggleStyle(StudioRowToggleStyle())
+                        Toggle("Проверить сворачивание и возврат", isOn: $model.exerciseLifecycle).toggleStyle(StudioRowToggleStyle())
+                        Toggle("Измерять трафик и сокеты по UID", isOn: $model.measureNetwork).toggleStyle(StudioRowToggleStyle())
                         Text("Сетевой замер опрашивает системную статистику. Вместе с проверкой сворачивания добавляет 10 секунд фонового наблюдения.")
                             .font(.caption).foregroundStyle(.secondary)
                         Text("Дополнительный сценарий отправит HOME и повторно откроет приложение. Замеры увеличивают нагрузку; используйте одинаковые условия.")
                             .font(.caption).foregroundStyle(.secondary)
-                    }.padding(12).modifier(GlassPanel()).disabled(busy)
+                    }.padding(12).modifier(GlassPanel()).disabled(model.busy)
                     VStack(alignment: .leading, spacing: 9) {
                         Text("Установка APK").font(.headline)
                         HStack {
-                            Text(installAPK?.lastPathComponent ?? "Файл не выбран").lineLimit(1).truncationMode(.middle)
+                            Text(model.installAPK?.lastPathComponent ?? "Файл не выбран").lineLimit(1).truncationMode(.middle)
                             Spacer()
                             Button("Выбрать APK…") { chooseAPK() }
                             Button("Установить…") { confirmInstall = true }
-                                .disabled(serial.isEmpty || adb.isEmpty || installAPK == nil)
+                                .disabled(model.serial.isEmpty || model.adb.isEmpty || model.installAPK == nil)
                         }
                         Text("Устанавливается только APK выбранного приложения. Android проверяет подпись и версию; при конфликте установка прекращается. Приложение и данные не удаляются.")
                             .font(.caption).foregroundStyle(.secondary)
-                        if let installed {
+                        if let installed = model.installed {
                             Text("ADB подтвердил установку · сборка \(installed.versionCode)").font(.caption)
                         }
-                    }.padding(12).modifier(GlassPanel()).disabled(busy)
-                    if installing {
+                    }.padding(12).modifier(GlassPanel()).disabled(model.busy)
+                    if model.installing {
                         ProgressView("Проверка APK и установка…").padding(12)
-                    } else if busy {
+                    } else if model.busy {
                         VStack(alignment: .leading, spacing: 5) {
-                            ProgressView(value: Double(elapsed), total: Double(duration))
-                            Text("Наблюдение: \(elapsed)/\(duration) сек · осталось \(max(0,duration-elapsed)) сек")
+                            ProgressView(value: Double(model.elapsed), total: Double(model.duration))
+                            Text("Наблюдение: \(model.elapsed)/\(model.duration) сек · осталось \(max(0,model.duration-model.elapsed)) сек")
                                 .font(.caption.monospacedDigit())
                             Text("Подключение и сбор журналов могут занимать дополнительное время.")
                                 .font(.caption2).foregroundStyle(.secondary)
                         }.padding(12).modifier(GlassPanel())
                     }
-                    if let error {
+                    if let error = model.error {
                         Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
                     }
-                    if let report { results(report) }
-                    if let original, let candidate, let comparison = try? AndroidRunComparison.compare(original: original, candidate: candidate) {
+                    if let report = model.report { results(report) }
+                    if let comparison = model.comparison {
                         comparisonView(comparison)
                     }
                 }
@@ -125,20 +115,20 @@ struct GISAndroidSheet: View {
                 Text("Проверка откроет выбранное приложение. Данные не очищаются.")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                if let report { Button("Сохранить JSON") { save(report) }.disabled(busy) }
-                Button("Запустить проверку") { run() }
+                if let report = model.report { Button("Сохранить JSON") { save(report) }.disabled(model.busy) }
+                Button("Запустить проверку") { model.run() }
                     .buttonStyle(.borderedProminent)
-                    .disabled(busy || serial.isEmpty || adb.isEmpty)
+                    .disabled(model.busy || model.serial.isEmpty || model.adb.isEmpty)
             }
         }
         .padding(20).frame(width: 650, height: 610)
         .background { StudioBackdrop() }
-        .interactiveDismissDisabled(busy)
+        .interactiveDismissDisabled(model.busy)
         .confirmationDialog("Установить APK на выбранное устройство?", isPresented: $confirmInstall, titleVisibility: .visible) {
-            Button("Установить") { install() }
+            Button("Установить") { model.install() }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Будет установлено или обновлено \(profile.title): \(installAPK?.lastPathComponent ?? ""). Android может отклонить несовместимую подпись. Перед обновлением сделайте резервную копию важных данных.")
+            Text("Будет установлено или обновлено \(model.profile.title): \(model.installAPK?.lastPathComponent ?? ""). Android может отклонить несовместимую подпись. Перед обновлением сделайте резервную копию важных данных.")
         }
     }
 
@@ -232,73 +222,12 @@ struct GISAndroidSheet: View {
         ["class_not_found":"Загрузка классов","verification":"Проверка DEX","member_linkage":"Методы и поля","jni_linkage":"JNI","resource_not_found":"Ресурсы","native_crash":"Нативные сбои","java_fatal":"Java-сбои"][key] ?? key
     }
 
-    private func refresh() {
-        guard !busy else { return }
-        busy = true; error = nil; report = nil; elapsed = 0
-        let path = adb
-        Task {
-            defer { busy = false }
-            do {
-                devices = try await Task.detached(priority: .utility) { try GISAndroidCheck.devices(adb: path) }.value
-                if !devices.contains(where: { $0.id == serial }) { serial = devices.count == 1 ? devices[0].id : "" }
-                if devices.isEmpty { error = "Нет авторизованных устройств." }
-            } catch {
-                devices = []; serial = ""; self.error = error.localizedDescription
-            }
-        }
-    }
-
-    private func run() {
-        guard !busy, !serial.isEmpty else { return }
-        busy = true; error = nil; report = nil; elapsed = 0
-        let path = adb, device = serial, mode = label, seconds = duration, app = profile
-        let performance = measurePerformance, lifecycle = exerciseLifecycle, network = measureNetwork
-        if mode == "original" { original = nil } else { candidate = nil }
-        let (updates, continuation) = AsyncStream<Int>.makeStream()
-        Task {
-            let consume = Task { for await value in updates { elapsed = value } }
-            defer { busy = false }
-            do {
-                let value = try await Task.detached(priority: .utility) {
-                    defer { continuation.finish() }
-                    return try GISAndroidCheck.run(adb: path, serial: device, label: mode, seconds: seconds, profile: app, measurePerformance: performance, exerciseLifecycle: lifecycle, measureNetwork: network) { value in
-                        continuation.yield(value)
-                    }
-                }.value
-                await consume.value
-                report = value
-                if mode == "original" { original = value } else { candidate = value }
-            } catch { await consume.value; self.error = error.localizedDescription }
-        }
-    }
-
-    private func resetReports() {
-        report = nil; original = nil; candidate = nil; installed = nil
-    }
-
     private func chooseAPK() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK { installAPK = panel.url; installed = nil }
-    }
-
-    private func install() {
-        guard !busy, let apk = installAPK, !serial.isEmpty else { return }
-        busy = true; installing = true; error = nil; installed = nil; report = nil; candidate = nil
-        let path = adb, device = serial, app = profile
-        Task {
-            defer { busy = false; installing = false }
-            do {
-                installed = try await Task.detached(priority: .utility) {
-                    try AndroidAPKInstall.install(adb: path, serial: device, apk: apk, profile: app)
-                }.value
-                report = nil
-                candidate = nil
-                label = "candidate"
-            } catch { self.error = error.localizedDescription }
-        }
+        if panel.runModal() == .OK, let url = panel.url { model.selectAPK(url) }
     }
 
     private func comparisonView(_ value: AndroidRunComparison) -> some View {
@@ -360,11 +289,7 @@ struct GISAndroidSheet: View {
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = name
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
-            try encoder.encode(value).write(to: url, options: .atomic)
-        } catch { self.error = error.localizedDescription }
+        model.export(value, to: url)
     }
 }
 #endif
