@@ -387,6 +387,7 @@ public enum Engine {
             if VKDesignProfile.mode(selected) != nil { identities.formUnion(VKDesignProfile.sites) }
             if selected.contains(.localMusicLimit) {
                 identities.insert(MusicLimitProfile.owner + "->" + MusicLimitProfile.signature)
+                identities.insert(MusicLimitProfile.alternateOwner + "->" + MusicLimitProfile.signature)
             }
             if selected.contains(.banners) {
                 identities.formUnion(structuralOnly ? CompatibilityCatalog.sdkRules : Engine.sdk)

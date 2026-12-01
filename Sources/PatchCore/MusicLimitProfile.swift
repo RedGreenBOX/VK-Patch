@@ -5,10 +5,11 @@ import Foundation
 /// The value -1 is observed in this branch, not assumed to mean unlimited playback.
 enum MusicLimitProfile {
     static let owner = "Lxsna/dq61;"
+    static let alternateOwner = "Lxsna/r971;"
     static let signature = "j(Lorg/json/JSONObject;)V"
     static let ruleID = owner + "->" + signature + "#audio_background_limit"
     static func transform(cls: String, signature: String, modifiers: [String], body: [String]) -> [String]? {
-        guard cls == owner, signature == self.signature,
+        guard (cls == owner || cls == alternateOwner), signature == self.signature,
               !modifiers.contains("static"), !modifiers.contains("abstract"),
               !modifiers.contains("native"), !modifiers.contains("synchronized"),
               !modifiers.contains("declared-synchronized"),
@@ -25,9 +26,11 @@ enum MusicLimitProfile {
         let marker = #"const-string v14, "audio_background_limit""#
         let boolCall = "invoke-virtual {v8, v10, v12}, Lorg/json/JSONObject;->optBoolean(Ljava/lang/String;Z)Z"
         let intCall = "invoke-virtual {v8, v11, v12}, Lorg/json/JSONObject;->optInt(Ljava/lang/String;I)I"
-        let setting = "sget-object v9, Lxsna/dq61;->S:Lxsna/nax;"
+        let setting = cls == owner ? "sget-object v9, Lxsna/dq61;->S:Lxsna/nax;" :
+            "sget-object v9, Lxsna/r971;->S:Lxsna/efx;"
         let box = "invoke-static {v8}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;"
-        let store = "invoke-virtual {v0, v9, v8}, Lxsna/ton;->f(Lxsna/gax;Ljava/lang/Object;)V"
+        let store = cls == owner ? "invoke-virtual {v0, v9, v8}, Lxsna/ton;->f(Lxsna/gax;Ljava/lang/Object;)V" :
+            "invoke-virtual {v0, v9, v8}, Lxsna/wun;->f(Lxsna/xex;Ljava/lang/Object;)V"
         var matches: [(Int, String)] = []
         for i in lines.indices where lines[i].1 == boolCall {
             guard i + 12 < lines.count, i >= 1 else { continue }

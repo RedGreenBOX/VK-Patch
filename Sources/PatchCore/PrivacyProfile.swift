@@ -197,7 +197,7 @@ enum PrivacyProfile {
                       calls: calls, literals: literals, result: result) else { return nil }
             replacement = ["    .locals 1"] + parsed.metadata + code
         case .sakWrite, .sakRead:
-            guard !isStatic, let prefix = SAKDatabaseProfile.prefix(rule: rule, registers: parsed.registers, code: instructions) else { return nil }
+            guard !isStatic, let prefix = SAKDatabaseProfile.prefix(rule: rule, registers: parsed.registers, code: instructions, actualOwner: cls) else { return nil }
             replacement = [parsed.registers] + parsed.metadata + prefix + parsed.code
         case .videoEmptyAdResponse, .videoEmptyAdTracking:
             guard let body = VKVideoNetworkProfile.replacement(rule: rule, isStatic: isStatic, instructions: instructions) else { return nil }
@@ -257,6 +257,7 @@ enum PrivacyProfile {
                       guard line.hasPrefix("invoke-"), let range = line.range(of: "}, ") else { return false }
                       let reference = String(line[range.upperBound...])
                       if marker.hasSuffix("(") ? reference.hasPrefix(marker) : reference == marker { return true }
+                      if rule.patch == .contactStats && cls == "Lxsna/lpn;" && VK62293Aliases.contactMarkers[marker] == reference { return true }
                       if rule.patch == .videoMyTracker && MAX6936Profile.eventAlternatives[rule.id]?[marker] == reference { return true }
                       return rule.patch == .measurementTelemetry &&
                           cls == NativeTelemetryProfile.measurement &&

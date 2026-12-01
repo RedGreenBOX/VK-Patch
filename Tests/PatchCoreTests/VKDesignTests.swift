@@ -24,6 +24,19 @@ final class VKDesignTests: XCTestCase {
         let unrelated = input.replacingOccurrences(of: VKDesignProfile.flag, with: "Lfoo;->OTHER:Lfoo;")
         XCTAssertEqual(Engine.transformSmali(unrelated, selected: [.vkOldDesign], file: "x", structuralOnly: true).0, unrelated)
     }
+    func testContactAliasesKeepExactEventMarkers() {
+        let source = [".class public final Lxsna/lpn;", ".super Ljava/lang/Object;",
+            ".method public static a()V", "    .locals 11",
+            "    invoke-direct {v0, v1}, Lcom/vk/stat/scheme/MobileOfficialAppsCallsStat$TypeVoipSyncContactsModalClick;-><init>(Lcom/vk/stat/scheme/MobileOfficialAppsCallsStat$TypeVoipSyncContactsModalClick$EventType;)V",
+            "    invoke-direct {v0, v1, v2}, Lxsna/wkf;-><init>(Lcom/vk/stat/scheme/MobileOfficialAppsCoreNavStat$EventScreen;Lcom/vk/stat/scheme/SchemeStat$TypeClick;)V",
+            "    invoke-static {}, Lxsna/qu7;->n()Lxsna/a6z0;",
+            "    return-void", ".end method", ""].joined(separator: "\n")
+        let (_, hits) = Engine.transformSmali(source, selected: [.contactStats], file: "x", structuralOnly: true)
+        XCTAssertEqual(hits.map(\.ruleID), ["Lxsna/ojn;->a()V"])
+        let wrong = source.replacingOccurrences(of: "Lxsna/wkf;", with: "Lxsna/unknown;")
+        XCTAssertEqual(Engine.transformSmali(wrong, selected: [.contactStats], file: "x", structuralOnly: true).0, wrong)
+    }
+
     func testAliasesRetainCatalogIdentity() {
         for (alternative, original) in VK62293Aliases.canonical {
             XCTAssertEqual(PrivacyProfile.resolve(alternative)?.id, original)

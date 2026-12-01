@@ -49,10 +49,19 @@ enum SAKDatabaseProfile {
                  line.hasSuffix(", \"" + value.replacingOccurrences(of: "'", with: "\\'") + "\""))
         }
     }
-    static func prefix(rule: PrivacyProfile.Rule, registers: String, code: [String]) -> [String]? {
+    static func prefix(rule: PrivacyProfile.Rule, registers: String, code: [String], actualOwner: String? = nil) -> [String]? {
         guard rule.owner == database, !code.contains(where: { $0.contains("vkpatch_sak_privacy_") }) else { return nil }
         let reg = registers.trimmingCharacters(in: .whitespacesAndNewlines)
         let references = refs(code)
+        let actual = actualOwner ?? rule.owner
+        guard actual == database || actual == "Lxsna/stp;" else { return nil }
+        let actualBatch = actual == database ? batch : "Lxsna/szz0;"
+        let actualEmpty = actualBatch + "-><init>(ILjava/util/ArrayList;Ljava/util/ArrayList;)V"
+        let actualReaderCalls = readerCalls.map { reference in
+            if actual == database { return reference }
+            return reference.replacingOccurrences(of: database + "->m(", with: actual + "->n(")
+                .replacingOccurrences(of: batch, with: actualBatch)
+        }
         let blocked: [String]
         switch rule.action {
         case .sakWrite:
@@ -66,16 +75,16 @@ enum SAKDatabaseProfile {
         case .sakRead:
             guard rule.signature == rules[1].signature,
                   [".locals 17", ".registers 20"].contains(reg),
-                  Set(readerCalls).isSubset(of: references),
+                  Set(actualReaderCalls).isSubset(of: references),
                   readLiterals.allSatisfy({ containsLiteral(code, $0) }),
                   code.contains(where: { $0.hasPrefix("return-object ") }) else { return nil }
             // The original no-row path uses this constructor with mask 15
             // and null arguments. The resulting batch has an empty event map.
             blocked = [
-                "    new-instance v0, \(batch)",
+                "    new-instance v0, \(actualBatch)",
                 "    const/16 v1, 0xf",
                 "    const/4 v2, 0x0",
-                "    invoke-direct {v0, v1, v2, v2}, \(emptyConstructor)",
+                "    invoke-direct {v0, v1, v2, v2}, \(actualEmpty)",
                 "    return-object v0"
             ]
         default: return nil
