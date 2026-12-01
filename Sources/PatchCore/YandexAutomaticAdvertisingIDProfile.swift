@@ -89,10 +89,73 @@ enum YandexAutomaticAdvertisingIDProfile {
             }
         }
         let expected = (isAmazon ? amazonOps : oaidOps).split(separator: " ").map(String.init)
-        let zero = isAmazon ? "v1" : "v5"
         guard ops == expected, refs == (isAmazon ? amazonRefs : oaidRefs),
-              instructions.contains("const/4 " + zero + ", 0x0"),
-              instructions.last == "return-object " + zero else { return nil }
+              AdvertisingIDStructure.matches(lines, amazon: isAmazon) else { return nil }
         return ["    const/4 v0, 0x0", "    return-object v0"]
+    }
+}
+
+/// Additional exact operand and control-flow checks for the two collectors.
+/// Instruction indices are independent of smali label spelling.
+enum AdvertisingIDStructure {
+    private static let registerToken = try! NSRegularExpression(pattern: #"(?:^|[ {,])([pv])([0-9]+)(?=[ ,}]|$)"#)
+    private static let amazonRegisters = "0|1|0|0|0|0||1|4|1||0|0,0|0|0|2|0,2|0|0|0|2|0,2|0|0|0|2|4,0,2|0|3|0|4,3|4|0|1|0,4,1|0|0,2|1|4,3|4||4|0|1|2|0,1,2,4|4|0|1|0,4,1|0|1"
+    private static let oaidRegisters = "|0|0,0|0|0|1|2|3|1|4,3||4,2|5|4|6,5||1|1|1|1|1||6,5|1,6||1|1,6|6,0|6|6|0|0|0|6,0|2,3|1,2|1|6|6|6|0|6|6|1,0||1,0||1,5|6|0|2|6,0,2||1|0|0,1,6|4|6|6,0|0|5"
+    private static let amazonBranches = "2:8 5:7 6:8 8:10 18:51 23:51 29:36 36:38 40:47"
+    private static let oaidBranches = "8:11 10:12 13:16 15:53 17:25 20:22 21:25 24:53 33:35 38:22 44:53 46:48 52:14 53:60"
+
+    static func matches(_ lines: [String], amazon: Bool) -> Bool {
+        let locals = amazon ? 4 : 6
+        var labels: [String: Int] = [:], instructions: [String] = [], catches: [String] = []
+        for line in lines {
+            if line.hasPrefix(":") {
+                guard labels.updateValue(instructions.count, forKey: line) == nil else { return false }
+            } else if line.hasPrefix(".catch") {
+                catches.append(line)
+            } else if !line.isEmpty && !line.hasPrefix("#") && !line.hasPrefix(".") {
+                instructions.append(line)
+            }
+        }
+        var vectors: [String] = [], branches: [String] = [], constants: [String] = []
+        for (index, line) in instructions.enumerated() {
+            let op = String(line.prefix(while: { !$0.isWhitespace }))
+            // Actual collectors have no range invokes. Do not silently drop
+            // interior registers of a range or normalize arbitrary encodings.
+            guard !op.hasSuffix("/range") else { return false }
+            let boundaries = [", L", ", \"", ", :"].compactMap { line.range(of: $0)?.lowerBound }
+            let prefix = String(line[..<(boundaries.min() ?? line.endIndex)])
+            let ns = prefix as NSString
+            var regs: [String] = []
+            for match in registerToken.matches(in: prefix, range: NSRange(location: 0, length: ns.length)) {
+                guard let r = Int(ns.substring(with: match.range(at: 2))) else { return false }
+                let parameter = ns.substring(with: match.range(at: 1)) == "p"
+                guard parameter ? r == 0 : r <= locals else { return false }
+                regs.append(String(parameter ? locals : r))
+            }
+            vectors.append(regs.joined(separator: ","))
+            if op.hasPrefix("if-") || op.hasPrefix("goto") {
+                guard let label = line.split(whereSeparator: \.isWhitespace).last,
+                      let target = labels[String(label)], target < instructions.count else { return false }
+                branches.append("\(index):\(target)")
+            }
+            if op == "const/4" {
+                guard let literal = line.split(separator: ",").last?.trimmingCharacters(in: .whitespaces),
+                      literal.hasPrefix("0x"), let value = Int(literal.dropFirst(2), radix: 16) else { return false }
+                constants.append("\(index):\(value)")
+            }
+        }
+        var regions: [String] = []
+        for line in catches {
+            let tokens = line.replacingOccurrences(of: "{", with: " ").replacingOccurrences(of: "}", with: " ")
+                .split(whereSeparator: \.isWhitespace).map(String.init)
+            guard tokens.count == 5, tokens[0] == ".catchall", tokens[2] == "..",
+                  let start = labels[tokens[1]], let end = labels[tokens[3]],
+                  let handler = labels[tokens[4]], start < end, handler < instructions.count else { return false }
+            regions.append("\(start):\(end):\(handler)")
+        }
+        return vectors.joined(separator: "|") == (amazon ? amazonRegisters : oaidRegisters)
+            && branches.joined(separator: " ") == (amazon ? amazonBranches : oaidBranches)
+            && constants.joined(separator: " ") == (amazon ? "1:0 25:2" : "6:0 7:1 12:0")
+            && regions.sorted() == (amazon ? ["38:40:41"] : ["25:41:47", "41:43:45"])
     }
 }
