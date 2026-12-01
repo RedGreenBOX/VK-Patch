@@ -1,3 +1,8 @@
+# 0.137.0
+
+- Route six specialized DEX inventory, resource-reference and verification passes through the common exact-size DEX reader with file-backed large entries.
+- Centralize mapping threshold selection and improve temporary-file cleanup on early failure. Add boundary and invalid metadata regression fixtures. Preserve existing limits and modification rules; CI deferred, performance not measured.
+
 # 0.136.0
 
 - Use exact-size DEX entry reading in universal inventory, resource and final structure diagnostics; map larger decompressed DEX buffers read-only from private unlinked temporary files.

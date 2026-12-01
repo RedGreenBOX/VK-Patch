@@ -66,7 +66,7 @@ enum UniversalSDKUtilityClass {
         for name in names {
             guard let size = archive.entries[name]?.size,size <= UInt64(GISMusicDEX.maxDexBytes),
                   size <= 128*1024*1024-bytes else { throw invalid }
-            let data = try APKInspector.readEntry(apk,name:name,maxBytes:GISMusicDEX.maxDexBytes)
+            let data = try APKInspector.readDEX(apk,name:name,maxBytes:GISMusicDEX.maxDexBytes,expectedSize:size)
             guard UInt64(data.count) == size else { throw invalid }
             bytes += size
             var classes:[String] = [],types = Set<String>()

@@ -52,7 +52,7 @@ public enum APKInspector {
               try input.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile == true else {
             throw PatchError("Некорректный размер или путь записи DEX.")
         }
-        if size < UInt64(APKEntryMapping.threshold) {
+        if !APKEntryMapping.usesFileBacking(size:size) {
             var data = Data()
             try APKEntryStream.extract(input,name:name,limit:size,exactSize:size) { data.append($0) }
             return data

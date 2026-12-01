@@ -2,6 +2,23 @@ import Foundation
 import XCTest
 @testable import PatchCore
 final class APKEntryMappingTests:XCTestCase {
+    func testStorageSelectionBoundary() {
+        let threshold = UInt64(APKEntryMapping.threshold)
+        XCTAssertFalse(APKEntryMapping.usesFileBacking(size:0))
+        XCTAssertFalse(APKEntryMapping.usesFileBacking(size:threshold-1))
+        XCTAssertTrue(APKEntryMapping.usesFileBacking(size:threshold))
+        XCTAssertTrue(APKEntryMapping.usesFileBacking(size:threshold+1))
+    }
+
+    func testDEXReaderRejectsInvalidMetadataBeforeExtraction() {
+        let input = URL(fileURLWithPath:"/nonexistent-vkpatch-fixture.apk")
+        XCTAssertThrowsError(try APKInspector.readDEX(input,name:"resources.arsc",maxBytes:64,expectedSize:32))
+        XCTAssertThrowsError(try APKInspector.readDEX(input,name:"classes.dex",maxBytes:64,expectedSize:nil))
+        XCTAssertThrowsError(try APKInspector.readDEX(input,name:"classes.dex",maxBytes:64,expectedSize:0))
+        XCTAssertThrowsError(try APKInspector.readDEX(input,name:"classes.dex",maxBytes:64,expectedSize:65))
+        XCTAssertThrowsError(try APKInspector.readDEX(input,name:"classes.dex",maxBytes:-1,expectedSize:1))
+    }
+
     func testReadOnlyMappingOutlivesDescriptor() throws {
         let expected = Data((0..<8192).map { UInt8(truncatingIfNeeded:$0) })
         let mapped = try APKEntryMapping.materialize(size:expected.count,limit:expected.count) {

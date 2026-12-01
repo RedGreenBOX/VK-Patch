@@ -67,7 +67,7 @@ enum MAXPrivacyScanner {
                 guard let entry = archive.entries[name], entry.size <= UInt64(GISMusicDEX.maxDexBytes) else {
                     throw PatchError("Превышен предел DEX: " + name)
                 }
-                let data = try APKInspector.readEntry(apk, name: name, maxBytes: GISMusicDEX.maxDexBytes)
+                let data = try APKInspector.readDEX(apk,name:name,maxBytes:GISMusicDEX.maxDexBytes,expectedSize:entry.size)
                 guard UInt64(data.count) == entry.size else { throw PatchError("Размер DEX не совпал: " + name) }
                 var perFile = Array(repeating: 0, count: families.count)
                 _ = try GISMusicDEX.inspect(data, name: name, visitClass: { descriptor in

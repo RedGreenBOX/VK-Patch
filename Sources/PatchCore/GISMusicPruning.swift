@@ -34,7 +34,7 @@ enum GISMusicPruning {
         let names = archive.dex.sorted()
         guard !names.isEmpty, names.count <= 32 else { throw invalid }
         for name in names {
-            let data = try APKInspector.readEntry(apk, name: name, maxBytes: GISMusicDEX.maxDexBytes)
+            let data = try APKInspector.readDEX(apk,name:name,maxBytes:GISMusicDEX.maxDexBytes,expectedSize:archive.entries[name]?.size)
             guard UInt64(data.count) == archive.entries[name]?.size else { throw invalid }
             var duplicate = false
             let visitor: ((String, GISMusicCompaction.Method) throws -> Void)? = collectMethods ? { key, method in

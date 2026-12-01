@@ -158,7 +158,7 @@ enum GISResourceReferences {
             guard table.error == nil, !candidates.isEmpty, table.sdkResources.allSatisfy({ $0.references != nil }),
                   paths.count <= 100_000, archive.dex.count <= 32 else { throw invalid }
             for path in archive.dex.sorted() {
-                let data = try APKInspector.readEntry(apk, name: path, maxBytes: GISMusicDEX.maxDexBytes)
+                let data = try APKInspector.readDEX(apk,name:path,maxBytes:GISMusicDEX.maxDexBytes,expectedSize:archive.entries[path]?.size)
                 guard UInt64(data.count) == archive.entries[path]?.size, data.count >= 112,
                       data.prefix(4).elementsEqual([0x64,0x65,0x78,0x0a]) else { throw invalid }
                 let found = numericMatches(data, candidates: candidates)

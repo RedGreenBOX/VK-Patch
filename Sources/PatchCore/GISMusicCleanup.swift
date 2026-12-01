@@ -558,7 +558,7 @@ enum GISMusicDEX {
                   names.reduce(UInt64(0), { $0 + (archive.entries[$1]?.size ?? 0) }) <= 256 * 1024 * 1024 else { throw invalid }
             for name in names {
                 guard let entry = archive.entries[name], entry.size <= UInt64(maxDexBytes) else { throw invalid }
-                let data = try APKInspector.readEntry(apk, name: name, maxBytes: maxDexBytes)
+                let data = try APKInspector.readDEX(apk,name:name,maxBytes:maxDexBytes,expectedSize:entry.size)
                 guard UInt64(data.count) == entry.size else { throw invalid }
                 dex.append(try inspect(data, name: name))
             }
