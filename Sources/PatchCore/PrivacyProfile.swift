@@ -172,8 +172,11 @@ enum PrivacyProfile {
         guard !inAnnotation, !parameterAnnotated, let registers else { return nil }
         return (registers, metadata, code)
     }
+    static func resolve(_ identity: String) -> Rule? {
+        byID[identity] ?? VK62293Aliases.canonical[identity].flatMap { byID[$0] }
+    }
     static func transform(cls: String, signature: String, modifiers: [String], body: [String]) -> (Rule, [String])? {
-        guard let rule = byID[cls + "->" + signature],
+        guard let rule = resolve(cls + "->" + signature),
               !modifiers.contains("native"), !modifiers.contains("abstract"),
               !modifiers.contains("synchronized"), !modifiers.contains("declared-synchronized"),
               let parsed = parse(body) else { return nil }

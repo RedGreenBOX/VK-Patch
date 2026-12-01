@@ -123,6 +123,13 @@ final class VKNewsfeedTests: XCTestCase {
         XCTAssertNil(VKNewsfeedProfile.postAccessor(markedPost + ".method " + secondMethod.replacingOccurrences(of: "a()Z", with: "b()Z")))
     }
 
+    func testVerified62293RecommendationVariants() {
+        let actual = ["FriendsRecommendBlock", "FriendsRecommendationsGroupsBlock", "RecommendedAppBlock", "RecommendedArtistsBlock", "RecommendedAudiosBlock", "RecommendedChannelsBlock", "RecommendedChatsBlock", "RecommendedGroupsBlock", "RecommendedNarrativesBlock"].map { ListFilterProfile.news + "NewsfeedNewsfeedItemDto$NewsfeedItem" + $0 + "Dto;" }
+        let (output, hits) = Engine.transformSmali(input, selected: [.vkRecommendations], file: "x", availableClasses: Set(actual), structuralOnly: true)
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertTrue(actual.allSatisfy { output.contains($0) })
+    }
+
     func testOptionsOnlyForVK() {
         XCTAssertTrue(ApplicationProfile.vk.patches.contains(.vkRecommendations))
         XCTAssertTrue(ApplicationProfile.vk.patches.contains(.vkSmartFeed))

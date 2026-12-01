@@ -30,6 +30,8 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
             return Patch.allCases.filter { supported.contains($0) }
         }
     }
+    /// Design variants are explicit choices; bulk selection keeps the original design.
+    public var allCompatibleSelection: Set<Patch> { Set(patches).subtracting([.vkOldDesign, .vkNewDesign]) }
     public var recommended: Set<Patch> {
         switch self {
         case .vk: return [.music, .video, .feed, .clips, .banners]

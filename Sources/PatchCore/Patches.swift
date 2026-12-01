@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
-    case music, video, feed, vkRecommendations, vkSmartFeed, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips, installedApps, deviceData, maxTrackerStartup, maxTracer, maxOneLog, maxTrackerConfig, maxDailyAnalytics, maxTrackerLocation, maxTracerStorage, maxOneLogScheduling, maxProfilerUpload, yandexMetrica, yandexMetricaOptOut, yandexPushAnalytics, yandexAliceWakeup, yandexAliceSilentPush, yandexAppsFlyerEvents, yandexMetricaContext, yandexMetricaWebView, yandexAppsFlyerPrivacy, yandexAdsConsent, yandexTabletBanner, yandexAdsLocation, yandexTabletAdStats, yandexAliceAds, yandexFeedBulkAds, yandexTouchPrivacy, yandexExplicitIdentifiers
+    case music, video, feed, vkRecommendations, vkSmartFeed, vkOldDesign, vkNewDesign, clips, banners, telemetry, tracking, vpnPrivacy, musicPopup, extendedTelemetry, vkStats, vpnPayload, manifestPrivacy, localMusicLimit, reporterTelemetry, contactStats, nativeDiagnostics, measurementTelemetry, vkEventTracking, sequenceTelemetry, measurementDispatch, vkTrackerDispatch, sakDatabasePrivacy, videoSportAds, videoBannerRequests, videoMyTracker, videoMyTrackerConfig, videoVKTracker, videoNetworkAds, videoAdStats, videoUsageStats, gisAppsFlyer, gisMyTracker, gisClickstream, gisAdvertisingID, gisTracer, gisAIAnalytics, gisHuaweiAnalytics, gisAnalyticsMaster, gisAssistant, gisCrashlytics, gisNativeCrashlytics, gisClickstreamInit, gisDeviceStats, vkMarusia, vkStories, vkPopups, vkClips, installedApps, deviceData, maxTrackerStartup, maxTracer, maxOneLog, maxTrackerConfig, maxDailyAnalytics, maxTrackerLocation, maxTracerStorage, maxOneLogScheduling, maxProfilerUpload, yandexMetrica, yandexMetricaOptOut, yandexPushAnalytics, yandexAliceWakeup, yandexAliceSilentPush, yandexAppsFlyerEvents, yandexMetricaContext, yandexMetricaWebView, yandexAppsFlyerPrivacy, yandexAdsConsent, yandexTabletBanner, yandexAdsLocation, yandexTabletAdStats, yandexAliceAds, yandexFeedBulkAds, yandexTouchPrivacy, yandexExplicitIdentifiers
     public var id: String { rawValue }
     public var title: String { switch self {
     case .music: return "Реклама в музыке"
@@ -12,6 +12,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .feed: return "Рекламные посты в ленте"
     case .vkRecommendations: return "Рекомендации и рекомендуемые посты"
     case .vkSmartFeed: return "Умная лента"
+    case .vkOldDesign: return "Старый дизайн верхней панели"
+    case .vkNewDesign: return "Новый дизайн верхней панели"
     case .clips: return "Реклама в клипах"
     case .banners: return "Баннеры и рекламные SDK"
     case .telemetry: return "Телеметрия и диагностика SDK"
@@ -92,6 +94,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .feed: return "Фильтрация рекламных DTO в списке публикаций"
     case .vkRecommendations: return "Фильтрует явно выделенные типы рекомендаций в ответе новостной ленты, не удаляя обычные записи. Требует совпадения структуры APK."
     case .vkSmartFeed: return "Отключает локальный флаг умной ленты либо включает явный локальный флаг хронологии. Серверная сортировка не гарантируется."
+    case .vkOldDesign: return "Отключает Compose-версию верхней панели главной ленты и раздела обзора. Только при подтверждённых точках переключения."
+    case .vkNewDesign: return "Включает Compose-версию верхней панели главной ленты и раздела обзора. Только при подтверждённых точках переключения."
     case .clips: return "Фильтрация рекламных DTO в рекомендованных клипах"
     case .banners: return "Известные загрузчики SDK, включая myTarget, и рекламные View"
     case .telemetry: return "Известные точки отчётности AppMetrica и Crashlytics"
@@ -214,7 +218,7 @@ public struct Report: Codable, Sendable {
     public internal(set) var resultSigning: APKSigningAudit? = nil
     public var canApply: Bool {
         if let universalAds { return universalAds.canApply }
-        guard !selected.isEmpty, !hits.isEmpty else { return false }
+        guard !selected.isEmpty, !hits.isEmpty, !VKDesignProfile.conflicts(Set(selected)) else { return false }
         if !strict { return true }
         return skippedFiles == 0 &&
             compatibility.count == selected.count &&
@@ -379,6 +383,8 @@ public enum Engine {
             self.newsPostAccessor = selected.contains(.vkRecommendations) ? newsPostAccessor : nil
             self.tabbarAccessor = selected.contains(.vkClips) ? tabbarAccessor : nil
             var identities = Set(PrivacyProfile.rules.filter { selected.contains($0.patch) }.map(\.id))
+            identities.formUnion(VK62293Aliases.identities(selected: selected))
+            if VKDesignProfile.mode(selected) != nil { identities.formUnion(VKDesignProfile.sites) }
             if selected.contains(.localMusicLimit) {
                 identities.insert(MusicLimitProfile.owner + "->" + MusicLimitProfile.signature)
             }
@@ -475,6 +481,13 @@ public enum Engine {
                 i = end + 1
                 continue
             }
+            if let design = VKDesignProfile.mode(selected),
+               let replacement = VKDesignProfile.transform(cls: cls, signature: sig, body: Array(body), patch: design) {
+                out += [lines[i]] + replacement + [lines[end]]
+                hits.append(Hit(patch: design, file: file, target: cls + "->" + sig, ruleID: VKDesignProfile.id(design, cls + "->" + sig)))
+                i = end + 1
+                continue
+            }
             if let accessor = plan.tabbarAccessor, !words.contains("static"), !words.contains("synchronized"),
                !words.contains("declared-synchronized"),
                let replacement = VKFeatureRules.clipsTabFilter(owner: cls, signature: sig, body: Array(body), accessor: accessor) {
@@ -503,7 +516,7 @@ public enum Engine {
                 i = end + 1
                 continue
             }
-            if let candidate = PrivacyProfile.byID[cls + "->" + sig], selected.contains(candidate.patch),
+            if let candidate = PrivacyProfile.resolve(cls + "->" + sig), selected.contains(candidate.patch),
                let (rule, replacement) = PrivacyProfile.transform(cls: cls, signature: sig, modifiers: words, body: Array(body)) {
                 out += [lines[i]] + replacement + [lines[end]]
                 hits.append(Hit(patch: rule.patch, file: file, target: cls + "->" + sig, ruleID: rule.id))
@@ -678,7 +691,8 @@ public enum Engine {
             let build = actualIdentity?.versionCode ?? manifest?.rootElement()?.attribute(forLocalName: "versionCode", uri: android)?.stringValue
             guard build == YandexBrowser1928364978Profile.versionCode, strict else { throw PatchError("Профиль Яндекс Браузера проверен только для сборки 1928364978 в строгом режиме. Для других сборок доступен анализ.") }
         }
-        let selected = autoSelect ? Set(profile.patches) : requested
+        let selected = autoSelect ? profile.allCompatibleSelection : requested
+        guard !VKDesignProfile.conflicts(selected) else { throw PatchError("Выберите только один вариант дизайна верхней панели.") }
         guard selected.isSubset(of: Set(profile.patches)) else { throw PatchError("Выбранные модификации не относятся к \(profile.title).") }
         let scanManifest = FeatureManifest.canChangeManifest(Array(selected))
         let manifestData = scanManifest ? rawManifest : nil

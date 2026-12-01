@@ -55,6 +55,7 @@ import PatchCore
     @Published var gisNavigationAds = false
     var profile: ApplicationProfile? { identity?.profile }
     var availablePatches: [Patch] { profile?.patches ?? [] }
+    var allCompatibleSelection: Set<Patch> { profile?.allCompatibleSelection ?? [] }
     @Published var preferences = StudioPreferences.load() {
         didSet { preferences.save() }
     }
@@ -628,12 +629,12 @@ struct ContentView: View {
                 }
                 preset("Все патчи", icon: "square.stack.3d.up",
                        detail: "Расширенная обработка",
-                       active: model.selected == Set(model.availablePatches)) {
-                    model.selected = Set(model.availablePatches)
+                       active: model.selected == model.allCompatibleSelection) {
+                    model.selected = model.allCompatibleSelection
                 }
                 preset("Настроить", icon: "slider.horizontal.3",
                        detail: "Выбор отдельных правил",
-                       active: model.selected != model.profile?.recommended && model.selected != Set(model.availablePatches)) {
+                       active: model.selected != model.profile?.recommended && model.selected != model.allCompatibleSelection) {
                     showPatches = true
                 }
             }.disabled(model.busy || model.checkingTools)
@@ -880,7 +881,7 @@ struct ContentView: View {
                 Text("\(model.selected.count) / \(model.availablePatches.count)").monospacedDigit().foregroundStyle(.secondary)
             }
             HStack {
-                Button("Все") { model.selected = Set(model.availablePatches) }
+                Button("Все") { model.selected = model.allCompatibleSelection }
                 Button("Рекомендуемые") { model.selected = model.profile?.recommended ?? [] }
                 Button("Снять все") { model.selected.removeAll() }
                 Spacer()
@@ -889,7 +890,11 @@ struct ContentView: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(model.availablePatches) { patch in
                         Toggle(isOn: Binding(get: { model.selected.contains(patch) }, set: { enabled in
-                            if enabled { model.selected.insert(patch) } else { model.selected.remove(patch) }
+                            if enabled {
+                                if patch == .vkOldDesign { model.selected.remove(.vkNewDesign) }
+                                if patch == .vkNewDesign { model.selected.remove(.vkOldDesign) }
+                                model.selected.insert(patch)
+                            } else { model.selected.remove(patch) }
                         })) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(patch.title).font(.subheadline.weight(.medium))

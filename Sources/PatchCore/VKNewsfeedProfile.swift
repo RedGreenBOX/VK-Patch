@@ -15,7 +15,12 @@ enum VKNewsfeedProfile {
         "Recommendation", "Recommendations", "RecommendationsBlock",
         "RecommendedGroups", "RecommendedFriends", "RecommendedUsers",
         "SuggestedPost", "SuggestedPosts", "SuggestedPostsBlock",
-        "RecommendedPostBlock", "RecommendationBlock"
+        "RecommendedPostBlock", "RecommendationBlock",
+        // Public final DTO variants verified in VK 10.0 build 62293, classes19.dex.
+        "FriendsRecommendBlock", "FriendsRecommendationsGroupsBlock",
+        "RecommendedAppBlock", "RecommendedArtistsBlock", "RecommendedAudiosBlock",
+        "RecommendedChannelsBlock", "RecommendedChatsBlock", "RecommendedGroupsBlock",
+        "RecommendedNarrativesBlock"
     ].map { ListFilterProfile.news + "NewsfeedNewsfeedItemDto$NewsfeedItem" + $0 + "Dto;" }
 
     // Only use a public, final post DTO with one verified public boolean getter.
@@ -116,13 +121,16 @@ enum VKNewsfeedProfile {
     // Read-only inventory, separate from applied rules. Public API endpoints
     // are exact strings; internal keys are leads, never asserted semantics.
     private static let endpointMarkers: Set<String> = [
-        "newsfeed.get", "newsfeed.getRecommended", "newsfeed.getSuggestedSources"
+        "newsfeed.get", "newsfeed.getRecommended", "newsfeed.getSuggestedSources",
+        "newsfeed.getFeed", "newsfeed.getFeedExp", "newsfeed.getFollowingFeed",
+        "newsfeed.getSimilarNews", "newsfeed.getSubscribersFeed"
     ]
     private static let sortMarkers: Set<String> = [
         "smart_feed", "smart_feed_enabled", "smart_newsfeed", "newsfeed_order",
         "feed_order", "chronological", "chronological_feed", "is_recommended",
         "is_recommendation", "recommended_post", "recommendation_type",
-        "show_recommendations", "Сначала интересные", "По времени публикации"
+        "show_recommendations", "feed_remove_recommendations", "smart_feed_merge",
+        "REVERSE_CHRONOLOGICAL", "CHRONOLOGICAL", "Сначала интересные", "По времени публикации"
     ]
     private static let markers = endpointMarkers.union(sortMarkers)
 
