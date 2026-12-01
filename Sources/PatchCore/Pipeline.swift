@@ -426,12 +426,19 @@ public enum Pipeline {
                 activity("Звук: удалено \(result.removed.count)/\(result.considered) классов, сохранено \(result.retained.count); групп \(result.groups?.count ?? 0).")
             }
         }
+        let markerRemoved = Set(report.universalAds?.markerPruning?.removed ?? [])
+        let markerOriginal = markerRemoved.isEmpty ? nil : try GISMusicPruning.snapshot(apk:input,archive:inventory)
         let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
         let rawCommand = tools.bundledJavaCheck() != nil ? "--raw-build" : "b"
         _ = try run(tools.apktool, [rawCommand, "--jobs", String(jobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)
         guard try APKInspector.readManifest(unsigned) == expectedManifest else { throw PatchError("Пересборка изменила бинарный манифест.") }
         activity("Проверка сохранности файлов и DEX после пересборки…")
         try inventory.verifyRebuilt(APKArchive.read(unsigned, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true || report.universalAds?.manifestChanged == true, removedARM32: removedARM32, nativePlan: nativePlan)
+        if let original = markerOriginal {
+            let rebuilt = try GISMusicPruning.snapshot(apk:unsigned,archive:APKArchive.read(unsigned,requireCaseInsensitivePaths:false))
+            try UniversalSDKMarkerPruning.verify(original:original,rebuilt:rebuilt,removed:markerRemoved)
+            activity("SDK: проверен точный состав DEX и отсутствие удалённых типов (unsigned).")
+        }
         if let result = report.gisMusicPruning, let original = pruneSource {
             let rebuilt = try GISMusicPruning.snapshot(apk: unsigned, archive: APKArchive.read(unsigned, requireCaseInsensitivePaths: false), collectMethods: true)
             try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed), grouped: result.groups != nil)
@@ -486,6 +493,11 @@ public enum Pipeline {
         activity("Проверка CRC всех записей готового APK…")
         _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
         try inventory.verifyRebuilt(APKArchive.read(signed, requireCaseInsensitivePaths: false), preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true || report.universalAds?.manifestChanged == true, removedARM32: removedARM32, nativePlan: nativePlan)
+        if let original = markerOriginal {
+            let rebuilt = try GISMusicPruning.snapshot(apk:signed,archive:APKArchive.read(signed,requireCaseInsensitivePaths:false))
+            try UniversalSDKMarkerPruning.verify(original:original,rebuilt:rebuilt,removed:markerRemoved)
+            activity("SDK: проверен точный состав DEX и отсутствие удалённых типов (signed).")
+        }
         if let result = report.gisMusicPruning, let original = pruneSource {
             let rebuilt = try GISMusicPruning.snapshot(apk: signed, archive: APKArchive.read(signed, requireCaseInsensitivePaths: false), collectMethods: true)
             try GISMusicPruning.verify(rebuilt, original: original, removed: Set(result.removed), grouped: result.groups != nil)

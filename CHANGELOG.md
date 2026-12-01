@@ -1,3 +1,8 @@
+# 0.108.0
+
+- Add opt-in experimental removal of empty SDK marker interfaces, limited to whole DEX-reviewed groups in APKs without extra payloads, original Smali/manifest checks and dynamic API blockers.
+- Verify exact DEX class sets and absence of removed types before and after signing; preserve resources. Add regression fixtures. CI deferred; no runtime guarantee.
+
 # 0.107.0
 
 - Independently compare original DEX definitions against the Smali inventory and report type/member-name IDs, including cross-DEX records for listed SDK review batches.

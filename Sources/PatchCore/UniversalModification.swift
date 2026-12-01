@@ -1,7 +1,7 @@
 import Foundation
 
 public enum UniversalModification: String, Codable, CaseIterable, Sendable {
-    case banners, analytics, attribution, crashes, telemetry, locationSharing, sdkLocation, sdkCollection, sdkIdentifiers, sdkNetworkData, networkTelemetry, sdkStartupCollection
+    case banners, analytics, attribution, crashes, telemetry, locationSharing, sdkLocation, sdkCollection, sdkIdentifiers, sdkNetworkData, networkTelemetry, sdkStartupCollection, sdkEmptyMarkers
     public var title: String {
         switch self {
         case .banners: return "Загрузка баннеров"
@@ -16,6 +16,7 @@ public enum UniversalModification: String, Codable, CaseIterable, Sendable {
         case .sdkNetworkData: return "Сбор данных оператора связи SDK"
         case .networkTelemetry: return "Передача сетевых параметров в SDK телеметрии"
         case .sdkStartupCollection: return "Сбор Firebase при запуске (манифест)"
+        case .sdkEmptyMarkers: return "Удаление пустых интерфейсов SDK (эксперимент)"
         }
     }
     public var detail: String {
@@ -32,6 +33,7 @@ public enum UniversalModification: String, Codable, CaseIterable, Sendable {
         case .sdkNetworkData: return "AppsFlyer: штатное отключение сбора имени мобильного и SIM-оператора."
         case .networkTelemetry: return "Отдельные известные события SDK с локально прослеженным сетевым аргументом. Эти вызовы учитываются отдельно от общих категорий аналитики и диагностики. Не меняет сетевые проверки, маршрутизацию или авторизацию."
         case .sdkStartupCollection: return "Штатные флаги Firebase Analytics, Performance и Crashlytics при наличии классов SDK. Провайдеры, разрешения и общая инициализация остаются."
+        case .sdkEmptyMarkers: return "Только пустые интерфейсы известных SDK, без найденных ссылок. APK с дополнительными файлами, JNI и динамической загрузкой исключаются. Проверяется состав DEX после сборки и подписи."
         }
     }
     public var privacyCategory: PrivacyCategory {
@@ -48,6 +50,7 @@ public enum UniversalModification: String, Codable, CaseIterable, Sendable {
         case .sdkNetworkData: return .telemetry
         case .networkTelemetry: return .telemetry
         case .sdkStartupCollection: return .analytics
+        case .sdkEmptyMarkers: return .analytics
         }
     }
 }

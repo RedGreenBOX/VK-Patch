@@ -27,15 +27,16 @@ public struct UniversalAdReport: Codable, Sendable {
     public var startup: UniversalStartupAudit? = nil
     public var sdkDependencies: UniversalSDKDependencyAudit? = nil
     public var sdkResources: UniversalSDKResourceAudit? = nil
+    public var markerPruning: UniversalSDKMarkerAudit? = nil
     public var sdkDEX: UniversalSDKDEXAudit? = nil
     public var manifestChanged: Bool { (startup?.changed ?? 0) > 0 }
-    public var canApply: Bool { scannedFiles == expectedFiles && expectedFiles > 0 && (patchableCalls > 0 || (startup?.available ?? 0) > 0) }
+    public var canApply: Bool { scannedFiles == expectedFiles && expectedFiles > 0 && (patchableCalls > 0 || (startup?.available ?? 0) > 0 || (markerPruning?.available ?? 0) > 0) }
     public var lines: [String] {
         ["SDK: \(sdkNames.joined(separator: ", "))",
          "Проверено классов: \(scannedFiles)/\(expectedFiles). Точных вызовов: \(patchableCalls). Для проверки: \(reviewCalls).",
          "Отключено вызовов: \(changedCalls), изменено файлов: \(changedFiles). Удалено инструкций подготовки телеметрии: \(removedTelemetrySetup ?? 0).",
-         "До 300 примеров. Изменяются только выбранные точные вызовы. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. SDK и ресурсы не удаляются.",
-         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (sdkResources?.lines ?? []) + (sdkDEX?.lines ?? []) + (telemetryMethods?.lines ?? []) + (privacy?.lines ?? [])
+         "До 300 примеров. Изменяются только выбранные точные вызовы. Неизвестные методы, rewarded, межстраничные объявления и native-код требуют проверки. Отдельная экспериментальная категория ограничена пустыми интерфейсами SDK; ресурсы не удаляются.",
+         "SHA-256: " + sourceSHA256] + manifestComponents.map { "Манифест: " + $0 } + (modifications ?? []).map { "\($0.category.title): найдено \($0.available) · выбрано \($0.selected ? "да" : "нет") · отключено \($0.changed)" } + (startup?.lines ?? []) + (sdkDependencies?.lines ?? []) + (sdkResources?.lines ?? []) + (markerPruning?.lines ?? []) + (sdkDEX?.lines ?? []) + (telemetryMethods?.lines ?? []) + (privacy?.lines ?? [])
     }
 }
 
@@ -289,6 +290,9 @@ enum UniversalAds {
         var changes: [(url: URL, before: String, after: String)] = []
         var forwarding = UniversalForwarding.Index()
         var dependencies = UniversalSDKDependencies.Index()
+        var markerFiles: [String:URL] = [:]
+        var markerOverflow = false
+        let reviewMarkers = (!apply || categories.contains(.sdkEmptyMarkers)) && UniversalSDKMarkerPruning.eligibleArchive(archive)
         var flowFiles: [(url:URL,relative:String,size:Int)] = []
         let total = expected.values.reduce(0,+)
         for dir in dirs.sorted(by: { $0.path < $1.path }) {
@@ -313,6 +317,10 @@ enum UniversalAds {
                 let relative = String(path.dropFirst(rootPath.count + 1))
                 let result = try inspect(source, file: relative, apply: apply, findingLimit: max(0,300-findings.count), privacy: &privacy, categories: categories)
                 guard owners.insert(result.owner).inserted else { throw invalid }
+                if reviewMarkers && UniversalSDKMarkerPruning.isMarker(source,owner:result.owner) {
+                    if markerFiles.count >= UniversalSDKMarkerPruning.maxCandidates { markerOverflow = true }
+                    else { markerFiles[result.owner] = file }
+                }
                 forwarding.collect(source,owner:result.owner)
                 dependencies.add(owner:result.owner,source:apply ? result.output : source)
                 privacy?.jniIndex.collect(source,owner:result.owner,file:relative)
@@ -421,6 +429,16 @@ enum UniversalAds {
                     batches:dependencyAudit.cleanup?.batches.map(\.members) ?? [],progress:nativeProgress)
             }
         }
+        var markerPlan = UniversalSDKMarkerPruning.Plan()
+        if reviewMarkers && !markerOverflow && !markerFiles.isEmpty {
+            markerPlan = try UniversalSDKMarkerPruning.plan(root:root,manifest:manifest,files:flowFiles.map(\.url),
+                markers:markerFiles,expected:owners.count,dexAudit:dexAudit)
+        } else if markerOverflow {
+            markerPlan.audit.blocker = "Превышен лимит кандидатов."
+        } else if !UniversalSDKMarkerPruning.eligibleArchive(archive) {
+            markerPlan.audit.blocker = "APK содержит дополнительные файлы, ресурсы или native."
+        }
+        available[.sdkEmptyMarkers] = markerPlan.audit.available
         available[.sdkStartupCollection] = startupPlan.audit.available
         if apply {
             guard !categories.isEmpty, categories.allSatisfy({ (available[$0] ?? 0) > 0 }) else {
@@ -430,6 +448,9 @@ enum UniversalAds {
                 guard try Data(contentsOf:manifestURL) == manifest else { throw invalid }
                 try updated.write(to:manifestURL,options:.atomic)
             }
+            if categories.contains(.sdkEmptyMarkers) {
+                markerPlan.audit.removed = try UniversalSDKMarkerPruning.apply(markerPlan)
+            }
             for change in changes {
                 guard try String(contentsOf: change.url, encoding: .utf8) == change.before else { throw invalid }
                 try change.after.write(to: change.url, atomically: true, encoding: .utf8)
@@ -438,11 +459,11 @@ enum UniversalAds {
         return .init(sourceSHA256: sha, scannedFiles: scanned, expectedFiles: total,
                      sdkNames: names.sorted(), manifestComponents: components.sorted(),
                      patchableCalls: patchable, reviewCalls: review, changedCalls: apply ? patchable : 0,
-                     changedFiles: changes.count + (startupPlan.updated == nil ? 0 : 1), findings: findings, privacy: privacy?.report(),
+                     changedFiles: changes.count + (startupPlan.updated == nil ? 0 : 1) + markerPlan.audit.removed.count, findings: findings, privacy: privacy?.report(),
                      modifications: UniversalModification.allCases.map { category in
                          let count = available[category] ?? 0
                          return .init(category:category,available:count,selected:apply && categories.contains(category),
                                       changed:apply && categories.contains(category) ? count : 0)
-                     },removedTelemetrySetup:removedTelemetrySetup,telemetryMethods:methodAudit,startup:startupPlan.audit,sdkDependencies:dependencyAudit,sdkResources:resourceAudit,sdkDEX:dexAudit)
+                     },removedTelemetrySetup:removedTelemetrySetup,telemetryMethods:methodAudit,startup:startupPlan.audit,sdkDependencies:dependencyAudit,sdkResources:resourceAudit,markerPruning:markerPlan.audit,sdkDEX:dexAudit)
     }
 }

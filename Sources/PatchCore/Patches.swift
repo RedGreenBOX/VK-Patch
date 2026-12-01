@@ -243,7 +243,9 @@ public struct Report: Codable, Sendable {
                 universalAds.changedCalls == universalAds.patchableCalls &&
                 selected.allSatisfy { $0.available > 0 && $0.changed == $0.available } &&
                 (!selected.contains { $0.category == .sdkStartupCollection } ||
-                    (universalAds.startup?.changed ?? 0) > 0)
+                    (universalAds.startup?.changed ?? 0) > 0) &&
+                (!selected.contains { $0.category == .sdkEmptyMarkers } ||
+                    (universalAds.markerPruning?.removed.count ?? 0) == (universalAds.markerPruning?.available ?? -1))
         }
         guard !analysisOnly, let appliedPatches, !appliedPatches.isEmpty,
               Set(appliedPatches).count == appliedPatches.count else { return false }
