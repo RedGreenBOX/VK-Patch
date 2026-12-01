@@ -32,6 +32,7 @@ enum PrivacyProfile {
         case yandexQuarkSpotter(String)
         case yandexSDKPrivacy
         case yandexTabletBanner
+        case yandexTabletAdStats
     }
     struct Rule {
         let patch: Patch
@@ -198,6 +199,9 @@ enum PrivacyProfile {
         case .sequenceQueue, .sequenceSender:
             guard !isStatic, let instructions = SequenceTelemetryProfile.replacement(rule: rule, code: instructions) else { return nil }
             replacement = Array(instructions.prefix(1)) + parsed.metadata + Array(instructions.dropFirst())
+        case .yandexTabletAdStats:
+            guard !isStatic, let body = YandexTabletBannerProfile.statsBody(owner: cls, signature: signature, registers: parsed.registers, code: parsed.code) else { return nil }
+            replacement = [parsed.registers] + parsed.metadata + body
         case .yandexTabletBanner:
             guard !isStatic, let body = YandexTabletBannerProfile.replacement(signature: signature, registers: parsed.registers, code: parsed.code) else { return nil }
             replacement = ["    .locals 0"] + parsed.metadata + body

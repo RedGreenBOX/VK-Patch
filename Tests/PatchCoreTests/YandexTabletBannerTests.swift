@@ -28,6 +28,31 @@ final class YandexTabletBannerTests: XCTestCase {
         XCTAssertNil(YandexTabletBannerProfile.replacement(signature: "h(IZ)V", registers: ".locals 10", code: body + [".catchall {:try_start .. :try_end} :catch"]))
     }
 
+    func testAdStatsPreserveCleanup() throws {
+        let cls = YandexTabletBannerProfile.owner
+        let dispatch = "invoke-static {v2, v4, v0, v1, v3}, " + YandexTabletBannerProfile.eventDispatch
+        let body = [
+            "invoke-virtual {v0, v1}, Lron;->d(Ljava/util/concurrent/CancellationException;)V",
+            "invoke-static {}, Ljava/lang/System;->currentTimeMillis()J",
+            "move-result-wide v4",
+            "invoke-virtual {v0, v2}, Lqx50;->k(Landroid/view/View;)I",
+            "move-result v0", "const-string v3, \"duration\"",
+            "const-string v4, \"visibility_percentage\"",
+            "const-string v4, \"a_morda_exists_on_ntp\"", dispatch,
+            "iput-object v1, p0, " + cls + "->o:Ljava/lang/Long;",
+            "iput-object v1, p0, " + cls + "->p:Ljava/lang/Integer;",
+            "return-void"
+        ]
+        let patched = try XCTUnwrap(YandexTabletBannerProfile.statsBody(owner: cls, signature: "a()V", registers: ".locals 6", code: body))
+        var expected = body
+        expected[8] = "    nop"
+        XCTAssertEqual(patched, expected)
+        XCTAssertNil(YandexTabletBannerProfile.statsBody(owner: cls, signature: "a()V", registers: ".locals 6", code: expected))
+        var changed = body
+        changed[7] = "const-string v4, \"other_event\""
+        XCTAssertNil(YandexTabletBannerProfile.statsBody(owner: cls, signature: "a()V", registers: ".locals 6", code: changed))
+    }
+
     func testLocationRuleIsSeparateFromConsent() throws {
         let rule = try XCTUnwrap(YandexSDKPrivacyProfile.rules.first { $0.signature == "setLocationTracking(Z)V" })
         XCTAssertEqual(rule.patch, .yandexAdsLocation)

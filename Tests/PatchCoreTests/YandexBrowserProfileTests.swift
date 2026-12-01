@@ -5,7 +5,7 @@ final class YandexBrowserProfileTests: XCTestCase {
     func testIsolationAndCatalog() throws {
         let profile = ApplicationProfile.yandexBrowser
         XCTAssertEqual(profile.rawValue, "com.yandex.browser")
-        XCTAssertEqual(Set(profile.patches), [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .yandexAliceSilentPush, .yandexAppsFlyerEvents, .yandexMetricaContext, .yandexMetricaWebView, .yandexAppsFlyerPrivacy, .yandexAdsConsent, .yandexTabletBanner, .yandexAdsLocation, .manifestPrivacy])
+        XCTAssertEqual(Set(profile.patches), [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .yandexAliceSilentPush, .yandexAppsFlyerEvents, .yandexMetricaContext, .yandexMetricaWebView, .yandexAppsFlyerPrivacy, .yandexAdsConsent, .yandexTabletBanner, .yandexAdsLocation, .yandexTabletAdStats, .manifestPrivacy])
         XCTAssertFalse(profile.recommended.contains(.yandexAliceWakeup))
         for other in ApplicationProfile.allCases where other != profile {
             XCTAssertFalse(other.patches.contains(.yandexMetrica))
@@ -19,7 +19,8 @@ final class YandexBrowserProfileTests: XCTestCase {
         XCTAssertFalse(profile.recommended.contains(.yandexAdsConsent))
         XCTAssertFalse(profile.recommended.contains(.yandexTabletBanner))
         XCTAssertFalse(profile.recommended.contains(.yandexAdsLocation))
-        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 56)
+        XCTAssertFalse(profile.recommended.contains(.yandexTabletAdStats))
+        XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 58)
         try RuleCatalog.validate()
     }
 
