@@ -114,10 +114,21 @@ internal object AndroidZipAlign {
         require(end-start >= 32) { "Неизвестный промежуток ZIP" }
         val footer = read(f,end-24,24)
         require(footer.copyOfRange(8,24).contentEquals("APK Sig Block 42".toByteArray(Charsets.US_ASCII)))
-        val length = end-start-8
-        require(u32(footer,0) == length && u32(footer,4) == 0L)
-        val head = read(f,start,8)
+        // apksig can prepend zero padding before the signing block (verity).
+        // Derive the actual block start from the footer rather than assuming
+        // it immediately follows the last local ZIP entry.
+        val length = u32(footer,0)
+        require(u32(footer,4) == 0L && length >= 24 && length <= end-start-8)
+        val blockStart = end-length-8
+        val head = read(f,blockStart,8)
         require(u32(head,0) == length && u32(head,4) == 0L)
+        val padding = blockStart-start
+        require(padding in 0..16383L) { "Слишком большой промежуток перед подписью APK" }
+        if (padding != 0L) {
+            require(blockStart % 4096L == 0L && read(f,start,padding.toInt()).all { it == 0.toByte() }) {
+                "Некорректное заполнение перед подписью APK"
+            }
+        }
     }
 
     private fun validated(f: RandomAccessFile, d: Directory): List<Pair<Entry,Local>> {

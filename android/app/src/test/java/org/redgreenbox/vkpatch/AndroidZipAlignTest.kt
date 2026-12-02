@@ -108,9 +108,12 @@ class AndroidZipAlignTest {
         val block = ByteArray(32)
         block[0] = 24; block[8] = 24
         "APK Sig Block 42".encodeToByteArray().copyInto(block,16)
-        signedLayout.writeBytes(bytes.copyOfRange(0,cd)+block+bytes.copyOfRange(cd,bytes.size))
+        val padding = (4096 - cd % 4096) % 4096
+        assertTrue(padding > 0)
+        val inserted = ByteArray(padding)+block
+        signedLayout.writeBytes(bytes.copyOfRange(0,cd)+inserted+bytes.copyOfRange(cd,bytes.size))
         RandomAccessFile(signedLayout,"rw").use { f ->
-            f.seek(end+block.size+16L); put32(f,cd.toLong()+block.size)
+            f.seek(end+inserted.size+16L); put32(f,cd.toLong()+inserted.size)
         }
         val original = signedLayout.readBytes()
         assertEquals(2,AndroidZipAlign.check(signedLayout))
@@ -118,5 +121,9 @@ class AndroidZipAlignTest {
         val unsigned = File(root,"unsigned.apk")
         AndroidZipAlign.align(signedLayout,unsigned)
         assertArrayEquals(aligned.readBytes(),unsigned.readBytes())
+        RandomAccessFile(signedLayout,"rw").use { f ->
+            f.seek(cd.toLong()); f.write(1)
+        }
+        assertThrows(IllegalArgumentException::class.java) { AndroidZipAlign.check(signedLayout) }
     }
 }
