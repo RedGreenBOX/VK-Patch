@@ -5,7 +5,6 @@ import com.android.apksig.ApkVerifier
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
-import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
@@ -45,20 +44,8 @@ internal object AndroidApkSigner {
             result.isVerifiedUsingV2Scheme, result.isVerifiedUsingV3Scheme)
     }
 
-    private fun readKey(store: File): KeyStore.PrivateKeyEntry {
-        require(store.isFile && store.length() in 1..1024L*1024)
-        val password = "android".toCharArray()
-        try {
-            val keys = KeyStore.getInstance("PKCS12")
-            store.inputStream().use { keys.load(it,password) }
-            val entry = keys.getEntry(ALIAS,KeyStore.PasswordProtection(password))
-            require(entry is KeyStore.PrivateKeyEntry) { "Не найден закрытый ключ vkpatch" }
-            return entry
-        } finally { password.fill('\u0000') }
-    }
-
     fun sign(input: File, output: File, store: File): Verified {
-        val key = readKey(store)
+        val key = AndroidSigningKeys.read(store)
         return signWithKey(input,output,key.privateKey,key.certificateChain.map {
             it as? X509Certificate ?: error("Ожидается сертификат X.509")
         })

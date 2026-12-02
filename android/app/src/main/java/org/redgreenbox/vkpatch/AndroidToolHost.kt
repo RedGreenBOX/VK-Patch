@@ -9,7 +9,7 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
     private val cacheRoot = cache.canonicalFile
     private val filesRoot = files.canonicalFile
     private val dexTools = AndroidDexTools()
-    private val available = setOf("zip", "unzip", "apktool", "zipalign", "apksigner")
+    private val available = setOf("zip", "unzip", "apktool", "zipalign", "apksigner", "keytool")
 
     fun configuration(): JSONObject = JSONObject()
         .put("cacheDirectory", cacheRoot.path)
@@ -73,6 +73,22 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                             log.appendText("Zipalign: проверено записей: " + count + "\n")
                         }
                         else -> error("Неподдерживаемая команда Zipalign")
+                    }
+                }
+                "keytool" -> {
+                    when {
+                        args == listOf("-help") -> log.appendText("Local RSA/PKCS12 signing key adapter\n")
+                        args.size == 19 && args.take(2) == listOf("-genkeypair", "-keystore") &&
+                            args.drop(3) == listOf("-storetype", "PKCS12", "-storepass", "android", "-keypass", "android",
+                                "-alias", "vkpatch", "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000", "-dname", "CN=Local APK Test") -> {
+                            val target = File(args[2]).canonicalFile
+                            val dir = File(filesRoot, "signing").absoluteFile
+                            require(target.parentFile == dir && target.name.matches(Regex("[0-9A-Fa-f-]{36}\\.p12")))
+                            require(dir.isDirectory && !target.exists())
+                            AndroidSigningKeys.generate(target)
+                            log.appendText("Создан локальный ключ RSA-2048 в PKCS12.\n")
+                        }
+                        else -> error("Неподдерживаемая команда Keytool")
                     }
                 }
                 "apksigner" -> {

@@ -39,8 +39,7 @@ release and an assembled APK is not proof of on-device execution.
 The new Android host ABI invokes only explicitly advertised tools. ZIP verification
 checks every entry's decompressed size and CRC, and split packaging uses stored
 entries. No desktop process, shell, or third-party ZIP binary is needed. The
-CRC action is not an APK signature or safety check. Keytool is not advertised or enabled yet; full modification stays
-unavailable until these tools have real implementations and integration tests.
+CRC action is not an APK signature or safety check. All six tool IDs have mobile implementations. Full modification remains experimental until integration tests and device verification pass.
 
 ## Experimental mobile DEX adapter
 
@@ -78,5 +77,15 @@ signs a new output with schemes v1/v2/v3 and verifies the output against the
 signing certificate, CRC and ZIP alignment. Verification derives minimum SDK
 from the real manifest and requires a cryptographically verified result.
 Certificate SHA-256 lines match the common core's existing audit contract.
-The signing key generation stage is not implemented yet; modification stays
-unavailable. The local certificate is not the original developer certificate.
+The local certificate is not the original developer certificate.
+
+## Local signing key
+
+The host generates an RSA-2048 key using JCA and a self-signed X.509 certificate
+using Bouncy Castle certificate builders, without registering a replacement
+security provider. PKCS12 files are created exclusively with owner-only
+permissions; the shared pipeline publishes the temporary key to its fixed
+private location. Existing keys are reused, never silently replaced. The
+fixed compatibility password is not a security boundary: isolation relies on
+Android app-private storage (backup disabled), not hardware-backed KeyStore.
+Clearing app data or uninstalling can permanently remove the local key.
