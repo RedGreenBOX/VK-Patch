@@ -62,6 +62,9 @@ public enum GISAndroidCheck {
     /// No PATH shell invocation, no raw ADB output in shared reports.
     /// Temporary files are private and removed even after timeout.
     public static func command(_ executable: String, _ args: [String]) throws -> String {
+        #if os(Android)
+        throw PatchError("ADB diagnostics require a host-provided runner on Android")
+        #else
         guard executable.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: executable) else {
             throw PatchError("Укажите исполняемый файл adb из Android Platform Tools.")
         }
@@ -98,6 +101,7 @@ public enum GISAndroidCheck {
         let data = try Data(contentsOf: file)
         guard data.count <= limit, let output = String(data: data, encoding: .utf8) else { throw invalid }
         return output
+        #endif
     }
 
     public static func devices(adb: String, runner: Runner = command) throws -> [GISAndroidDevice] {

@@ -28,7 +28,7 @@ public struct JavaToolRunner: PatchCommandRunner {
         guard let tool = jars[id] else { return nativeAvailable(id) }
         guard !id.isEmpty, nativeAvailable(java), tool.jar.isFileURL,
               tool.jar.pathExtension.lowercased() == "jar",
-              (try? tool.jar.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return false }
+              (try? FileManager.default.attributesOfItem(atPath: tool.jar.path)[.type] as? FileAttributeType) == .typeRegular else { return false }
         return true
     }
 

@@ -44,6 +44,9 @@ Next stages:
   default desktop runtime; host-injected toolchains are currently a Swift API.
 - Still required: native Android/Windows runners and secure workspace implementations,
   tool discovery, update/install adapters, JNI and C# wrappers.
-- Validate Android and Windows builds before implementing their native interfaces.
+- The separate core-portability workflow attempts Android ARM64 cross-compilation
+  with Swift 6.4.3 / NDK r30 and Windows x64 DLL compilation and C ABI smoke test.
+  These checks are independent of macOS DMG publication. They do not prove
+  Android on-device execution or APK patching on either new platform.
 
 The macOS DMG pipeline and visual layout are intentionally unchanged.

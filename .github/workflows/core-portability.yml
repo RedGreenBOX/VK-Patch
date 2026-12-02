@@ -1,0 +1,99 @@
+name: Core portability (Android ARM64 / Windows x64)
+on:
+  push:
+    branches: [main]
+    paths:
+      - Package.swift
+      - Sources/**
+      - Tests/**
+      - include/**
+      - .github/workflows/core-portability.yml
+      - scripts/core-abi-smoke.py
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: core-portability-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.4.3'
+      - name: Install matching Swift SDK
+        run: |
+          swift --version
+          swift sdk install https://download.swift.org/swift-6.4.3-release/android-sdk/swift-6.4.3-RELEASE/swift-6.4.3-RELEASE_android.artifactbundle.tar.gz --checksum a78839edf4ec161e03b9f1e22a0ef94e565ece3f3ce5c03e3c79246c6b71f0a9
+          swift sdk list
+      - name: Install NDK r30
+        run: |
+          curl -fSL --retry 3 https://dl.google.com/android/repository/android-ndk-r30-linux.zip -o "$RUNNER_TEMP/ndk.zip"
+          unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP"
+          echo "ANDROID_NDK_HOME=$RUNNER_TEMP/android-ndk-r30" >> "$GITHUB_ENV"
+      - name: Compile Android shared library
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p diagnostics
+          # Never use host zlib pkg-config flags in an Android target.
+          PKG_CONFIG_LIBDIR=/nonexistent PKG_CONFIG_PATH= swift build --product VKPatchCoreABI --swift-sdk swift-6.4.3-RELEASE_android --triple aarch64-unknown-linux-android28 2>&1 | tee diagnostics/build.log
+          lib="$(find .build -type f -name libVKPatchCoreABI.so -print -quit)"
+          test -n "$lib"
+          readelf -h "$lib" | tee diagnostics/elf.txt
+          grep -q AArch64 diagnostics/elf.txt
+          readelf -Ws "$lib" > diagnostics/symbols.txt
+          grep -q 'vkpatch_core_execute' diagnostics/symbols.txt
+          cp "$lib" diagnostics/
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: android-arm64-core-diagnostics
+          path: diagnostics/
+          if-no-files-found: ignore
+          retention-days: 7
+  windows-x64:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: compnerd/gha-setup-swift@main
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+      - name: Install native zlib
+        shell: pwsh
+        run: |
+          swift --version
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install zlib:x64-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $root = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows"
+          # The portable CZlib module links against z; vcpkg calls it zlib.
+          Copy-Item "$root/lib/zlib.lib" "$root/lib/z.lib" -Force
+          "VKPATCH_ZLIB=$root" >> $env:GITHUB_ENV
+          "$root/bin" >> $env:GITHUB_PATH
+      - name: Compile Windows DLL
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force diagnostics | Out-Null
+          swift build --product VKPatchCoreABI -Xcc "-I$env:VKPATCH_ZLIB/include" -Xlinker "-LIBPATH:$env:VKPATCH_ZLIB/lib" 2>&1 | Tee-Object diagnostics/build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dll = Get-ChildItem .build -Recurse -Filter VKPatchCoreABI.dll | Select-Object -First 1
+          if (!$dll) { throw "Core DLL missing" }
+          Copy-Item $dll.FullName diagnostics/
+          python scripts/core-abi-smoke.py $dll.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: windows-x64-core-diagnostics
+          path: diagnostics/
+          if-no-files-found: ignore
+          retention-days: 7
