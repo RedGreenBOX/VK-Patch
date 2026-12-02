@@ -11,6 +11,7 @@ public struct CoreRunRequest: Codable, Sendable {
     public var scanWorkers: Int?
     public var arm64Only: Bool?
     public var nativeOptions: GISNativeOptions?
+    public var nativeOptionIDs: Set<String>?
     public var dynamicNativeSHA: String?
     public var musicCleanup: Bool?
     public var musicIsolation: Bool?
@@ -55,6 +56,7 @@ public enum CoreAPI {
         public var cleanup: Cleanup? = nil
         public var summary: ReportSummary? = nil
         public var checks: [ToolCheck]? = nil
+        public var knownBuild: Bool? = nil
     }
 
     /// Display-ready values computed by the same policy as the macOS studio.
@@ -67,6 +69,7 @@ public enum CoreAPI {
         public let signingLines: [String]
         public let diagnosticLines: [String]
         public let universal: UniversalSummary?
+        public let gisDynamicSHA: String?
         public init(_ report: Report) {
             analysisSummary = report.analysisSummary
             canApply = report.canApply
@@ -76,6 +79,7 @@ public enum CoreAPI {
             signingLines = report.signingLines
             diagnosticLines = Array(report.diagnosticLines.prefix(500))
             universal = report.universalAds.map { UniversalSummary($0, analysisOnly: report.analysisOnly) }
+            gisDynamicSHA = report.analysisOnly && report.gisNativeAudit?.dynamicEligible == true ? report.gisNativeAudit?.sha256 : nil
         }
     }
 
@@ -175,15 +179,31 @@ public enum CoreAPI {
         }
     }
 
+    static func nativeOptions(ids: Set<String>?) throws -> GISNativeOptions {
+        let options: [String: GISNativeOptions] = [
+            "adStories": .adStories, "saluteFlag": .saluteFlag,
+            "brandedBanners": .brandedBanners, "zvukFlags": .zvukFlags,
+            "commercialMarkers": .commercialMarkers, "navigationAds": .navigationAds
+        ]
+        var result: GISNativeOptions = []
+        for id in ids ?? [] {
+            guard let option = options[id] else { throw PatchError("Unknown native option: " + id) }
+            result.insert(option)
+        }
+        return result
+    }
+
     public static func run(_ r: CoreRunRequest, runtime: PatchRuntime = .desktop,
                            progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         guard !r.input.isEmpty, !r.input.contains("\0"), r.output.map({ !$0.isEmpty && !$0.contains("\0") }) ?? true else {
             throw PatchError("Invalid input or output path")
         }
+        guard r.nativeOptions == nil || r.nativeOptionIDs == nil else { throw PatchError("Use one native options representation") }
+        let requestedNative = try r.nativeOptions ?? nativeOptions(ids: r.nativeOptionIDs)
         return try Pipeline.run(input: URL(fileURLWithPath: r.input), output: r.output.map { URL(fileURLWithPath: $0) },
             selected: r.selected, tools: r.tools, autoSelect: r.autoSelect ?? false,
             compatibleOnly: r.compatibleOnly ?? false, scanWorkers: r.scanWorkers, arm64Only: r.arm64Only ?? false,
-            nativeOptions: r.nativeOptions ?? [], dynamicNativeSHA: r.dynamicNativeSHA,
+            nativeOptions: requestedNative, dynamicNativeSHA: r.dynamicNativeSHA,
             musicCleanup: r.musicCleanup ?? false, musicIsolation: r.musicIsolation ?? false,
             musicBlockStartup: r.musicBlockStartup ?? false, musicPruning: r.musicPruning ?? false,
             musicGroupPruning: r.musicGroupPruning ?? false, musicCompactOnly: r.musicCompactOnly ?? false,
@@ -271,7 +291,7 @@ public enum CoreAPI {
             report = try run(runRequest, runtime: runtime) { progress(Progress($0)) }
         default: throw PatchError("Unknown core API operation")
         }
-        return Response(version: version, ok: true, error: nil, identity: identity, report: report, profiles: profiles, tools: tools, selected: selected, preview: preview, cleanup: cleanup, summary: report.map(ReportSummary.init), checks: checks)
+        return Response(version: version, ok: true, error: nil, identity: identity, report: report, profiles: profiles, tools: tools, selected: selected, preview: preview, cleanup: cleanup, summary: report.map(ReportSummary.init), checks: checks, knownBuild: identity?.knownBuild)
     }
 
     public static func executeJSON(_ data: Data, runtime: PatchRuntime = .desktop,

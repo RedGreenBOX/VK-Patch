@@ -108,6 +108,12 @@ final class CoreAPITests: XCTestCase {
         XCTAssertEqual(decoded.checks?.map(\.id), checks.map(\.id))
     }
 
+    func testNativeOptionIDsAreValidated() throws {
+        XCTAssertEqual(try CoreAPI.nativeOptions(ids: ["adStories", "zvukFlags"]).rawValue, 9)
+        XCTAssertEqual(try CoreAPI.nativeOptions(ids: []).rawValue, 0)
+        XCTAssertThrowsError(try CoreAPI.nativeOptions(ids: ["invalid"]))
+    }
+
     func testPrivateSessionPreferences() async {
         await MainActor.run {
             var preferences = StudioPreferences()

@@ -49,3 +49,10 @@ Category labels and descriptions come from the core's catalog, not the frontend.
 `approvedSHA` is present only for a complete applicable analysis. A subsequent
 modification must explicitly choose available categories and pass this digest
 as `approvedAdSHA`; the pipeline revalidates the input and selected rules.
+
+Android can request native categories by `nativeOptionIDs` (adStories,
+saluteFlag, brandedBanners, zvukFlags, commercialMarkers, navigationAds).
+Unknown IDs and mixed raw/ID representations are rejected. Identity responses
+include `knownBuild`; an analysis summary exposes `gisDynamicSHA` only when
+the existing native audit is dynamically eligible. All prerequisites and exact
+source validation remain enforced by the pipeline.
