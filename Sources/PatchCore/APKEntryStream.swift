@@ -1,4 +1,5 @@
 import Foundation
+import CZlib
 
 /// Sequential bounded extraction shared by APK and APKS readers.
 enum APKEntryStream {
@@ -18,36 +19,75 @@ enum APKEntryStream {
         guard exactSize.map({ $0 == total }) ?? true else { throw invalid }
     }
 
+    /// Extract exactly one literal ZIP entry, never interpreting names as globs.
+    /// No subprocess or temporary compressed copy is needed.
     static func extract(_ archive:URL,name:String,limit:UInt64,exactSize:UInt64? = nil,
                         write:(Data)throws->Void) throws {
         let invalid = PatchError("Не удалось прочитать запись архива: \(name).")
         guard exactSize.map({ $0 <= limit }) ?? true else { throw invalid }
-        let process = Process(),pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath:"/usr/bin/unzip")
-        process.arguments = ["-p",archive.path,name]
-        var environment = ProcessInfo.processInfo.environment
-        environment.removeValue(forKey:"UNZIP")
-        environment.removeValue(forKey:"UNZIPOPT")
-        process.environment = environment
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        let reader = pipe.fileHandleForReading
-        defer { try? reader.close(); try? pipe.fileHandleForWriting.close() }
-        try process.run()
-        try? pipe.fileHandleForWriting.close()
-        do {
-            try consume(limit:limit,exactSize:exactSize,read:{
-                try reader.read(upToCount:blockSize)
-            },write:write)
-        } catch {
-            // Close the read side before waiting on a blocked writer.
-            try? reader.close()
-            if process.isRunning { process.terminate() }
-            process.waitUntilExit()
-            throw error
+        let reader = try FileHandle(forReadingFrom: archive)
+        defer { try? reader.close() }
+        let entry = try ZIPEntryLocator.locate(reader, name: name)
+        guard entry.size <= limit, exactSize.map({ $0 == entry.size }) ?? true else { throw invalid }
+        try reader.seek(toOffset: entry.offset)
+        var remaining = entry.compressed, total: UInt64 = 0
+        var crc = crc32(0, nil, 0)
+        func deliver(_ bytes: Data) throws {
+            guard UInt64(bytes.count) <= entry.size - total else { throw invalid }
+            crc = bytes.withUnsafeBytes { raw in
+                crc32(crc, raw.bindMemory(to: Bytef.self).baseAddress, uInt(raw.count))
+            }
+            total += UInt64(bytes.count)
+            try write(bytes)
         }
-        process.waitUntilExit()
-        guard process.terminationReason == .exit,process.terminationStatus == 0 else { throw invalid }
+        func next() throws -> Data {
+            let count = Int(min(remaining, UInt64(blockSize)))
+            guard count > 0 else { return Data() }
+            let bytes = try reader.read(upToCount: count) ?? Data()
+            guard bytes.count == count else { throw invalid }
+            remaining -= UInt64(count)
+            return bytes
+        }
+        if entry.method == 0 {
+            guard entry.compressed == entry.size else { throw invalid }
+            while remaining > 0 { try deliver(next()) }
+        } else {
+            var z = z_stream()
+            guard inflateInit2_(&z, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw invalid }
+            defer { inflateEnd(&z) }
+            var output = [UInt8](repeating: 0, count: blockSize)
+            var ended = false
+            while !ended {
+                let input = try next()
+                try input.withUnsafeBytes { raw in
+                    z.next_in = UnsafeMutablePointer(mutating: raw.bindMemory(to: Bytef.self).baseAddress)
+                    z.avail_in = uInt(raw.count)
+                    defer { z.next_in = nil; z.avail_in = 0 }
+                    repeat {
+                        let before = z.avail_in
+                        let result = output.withUnsafeMutableBufferPointer { buffer -> Int32 in
+                            z.next_out = buffer.baseAddress
+                            z.avail_out = uInt(buffer.count)
+                            let code = inflate(&z, Z_NO_FLUSH)
+                            z.next_out = nil
+                            return code
+                        }
+                        let count = blockSize - Int(z.avail_out)
+                        if count > 0 { try deliver(Data(output.prefix(count))) }
+                        if result == Z_STREAM_END {
+                            guard z.avail_in == 0, remaining == 0 else { throw invalid }
+                            ended = true
+                            break
+                        }
+                        // A full output buffer may need another call even with
+                        // no input left. Z_BUF_ERROR with no input is harmless
+                        // only when there is another compressed block to read.
+                        if result == Z_BUF_ERROR, z.avail_in == 0, remaining > 0, count == 0 { break }
+                        guard result == Z_OK, count > 0 || before != z.avail_in else { throw invalid }
+                    } while z.avail_in > 0 || z.avail_out == 0 || remaining == 0
+                }
+            }
+        }
+        guard total == entry.size, UInt32(truncatingIfNeeded: crc) == entry.crc else { throw invalid }
     }
 }

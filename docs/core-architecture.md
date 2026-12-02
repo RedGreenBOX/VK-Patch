@@ -29,8 +29,11 @@ Next stages:
   fail closed unless a secure provider is supplied.
 - Cooperative cancellation is available through PatchCancellation and the
   optional cancellable C ABI entry point. The current GUI is unchanged.
+- APKEntryStream reads ZIP32 stored/deflated entries directly via zlib with
+  bounded blocks, literal name lookup, local-header validation and CRC32.
+  The full pipeline still uses external ZIP tools for archive-wide checks and packing.
 - Still required: native Android/Windows runners and secure workspace implementations,
-  removal of direct unzip subprocess usage in the archive reader, portable file mapping,
+  portable file mapping,
   tool discovery, update/install adapters, JNI and C# wrappers.
 - Validate Android and Windows builds before implementing their native interfaces.
 
