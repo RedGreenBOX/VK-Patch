@@ -48,6 +48,7 @@ public enum CoreAPI {
         public let identity: APKIdentity?
         public let report: Report?
         public let profiles: [Profile]?
+        public var tools: Tools? = nil
     }
 
     public struct Profile: Codable, Sendable {
@@ -104,8 +105,10 @@ public enum CoreAPI {
                                progress: @escaping @Sendable (Progress) -> Void = { _ in }) throws -> Response {
         try runtime.checkCancellation()
         guard request.version == version else { throw PatchError("Unsupported core API version") }
-        var identity: APKIdentity?, report: Report?, profiles: [Profile]?
+        var identity: APKIdentity?, report: Report?, profiles: [Profile]?, tools: Tools?
         switch request.operation {
+        case "tools":
+            tools = runtime.toolchain.discover()
         case "identify":
             guard let input = request.input, !input.isEmpty, !input.contains("\0") else { throw PatchError("Missing or invalid input path") }
             let url = URL(fileURLWithPath: input)
@@ -124,7 +127,7 @@ public enum CoreAPI {
             report = try run(runRequest, runtime: runtime) { progress(Progress($0)) }
         default: throw PatchError("Unknown core API operation")
         }
-        return Response(version: version, ok: true, error: nil, identity: identity, report: report, profiles: profiles)
+        return Response(version: version, ok: true, error: nil, identity: identity, report: report, profiles: profiles, tools: tools)
     }
 
     public static func executeJSON(_ data: Data, runtime: PatchRuntime = .desktop,

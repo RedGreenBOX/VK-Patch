@@ -39,7 +39,9 @@ Next stages:
 - PatchToolchain centralizes discovery, Java preflight, AAPT2 lookup and rebuild
   command selection. ConfiguredToolchain supports app-defined identifiers and a
   matching injected runner. Windows discovery accepts real executable launchers;
-  JAR-based tools need an explicit Java adapter. Android has no default subprocess runner.
+  JavaToolRunner supplies explicit JAR routing for desktop Java without invoking
+  a shell. Android has no default subprocess runner. The C ABI still uses the
+  default desktop runtime; host-injected toolchains are currently a Swift API.
 - Still required: native Android/Windows runners and secure workspace implementations,
   tool discovery, update/install adapters, JNI and C# wrappers.
 - Validate Android and Windows builds before implementing their native interfaces.
