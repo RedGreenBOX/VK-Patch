@@ -1,4 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="com.vkontakte.android"/>
+        <package android:name="com.vk.vkvideo"/>
+        <package android:name="ru.dublgis.dgismobile"/>
+        <package android:name="ru.oneme.app"/>
+        <package android:name="com.yandex.browser"/>
+    </queries>
     <application android:label="VK Patch Studio" android:allowBackup="false" android:supportsRtl="true" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

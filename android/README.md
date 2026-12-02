@@ -139,3 +139,13 @@ filtering and search within bounded previews. Full JSON export remains available
 The fixed footer shows the completed/remaining stages and percentage; the journal
 shows file/match counts, elapsed monotonic time and provides copy/export actions.
 Large journals are exported rather than truncated to fit clipboard IPC limits.
+
+## Android diagnostics on the phone
+
+The native diagnostics dialog reads installed version and signing-certificate
+metadata for the five supported packages using scoped package visibility.
+It can open the installed app and record explicit manual test outcomes, compare
+original/candidate snapshots and export JSON. It never uninstalls or replaces
+apps. Results are in-memory for the dialog session. This is not the desktop ADB
+report format: other processes' logcat, CPU, PSS, ANR and traffic are unavailable
+without additional privileges and are not fabricated.

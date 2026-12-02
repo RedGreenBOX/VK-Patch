@@ -13,6 +13,9 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +52,7 @@ private fun Studio(model: StudioModel) {
                  else lightColorScheme(primary = Blue, secondary = Violet, surface = Color(0xFFF9F9FD))
     MaterialTheme(colorScheme = colors) {
         var settings by rememberSaveable { mutableStateOf(false) }
+        var diagnostics by rememberSaveable { mutableStateOf(false) }
         var rules by rememberSaveable { mutableStateOf(false) }
         var confirmModify by remember { mutableStateOf(false) }
         var confirmCompatible by remember { mutableStateOf(false) }
@@ -65,7 +69,12 @@ private fun Studio(model: StudioModel) {
                     verticalAlignment = Alignment.CenterVertically) {
                     Wordmark()
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { settings = true }) { Text("Настройки") }
+                    IconButton(onClick = { diagnostics = true },enabled = !model.locked) {
+                        Icon(androidx.compose.material.icons.Icons.Default.Info,contentDescription = "Диагностика Android")
+                    }
+                    IconButton(onClick = { settings = true }) {
+                        Icon(androidx.compose.material.icons.Icons.Default.Settings,contentDescription = "Настройки")
+                    }
                 }
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).clip(RoundedCornerShape(22.dp))
                     .background(colors.surface.copy(alpha = .87f)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -213,6 +222,7 @@ private fun Studio(model: StudioModel) {
                 }
             }
         }
+        if (diagnostics) AndroidDiagnostics(model.profiles) { diagnostics = false }
         if (settings) StudioSettings(model) { settings = false }
     }
 }
