@@ -176,3 +176,13 @@ The private key must never be committed. A fresh key is not generated in CI.
 Use the same signing identity for all updates; debug APKs cannot migrate in
 place to a different signing certificate. This is separate from the local key
 used for patching third-party APKs.
+
+The update dialog supports a user-initiated check and download of `android-dev`
+through GitHub REST. Private repositories require a fine-grained token scoped
+to this repository with Contents read permission (entered locally in the app,
+not chat). No token is committed, persisted or forwarded to redirected hosts.
+The shared Swift parser verifies the tag, unique uploaded asset, build, size and
+matching SHA-256 metadata; the download checks actual byte count and hash. The
+system installer still requires explicit confirmation after package, version and
+certificate checks. Manual file selection remains available. Network access is
+only needed for this optional update feature, not patch processing.

@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -29,9 +30,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 
-/** An explicitly selected update from the user's authenticated release download.
- * This is intentionally not an automatic download from the private repository.
- */
+/** Stage a selected or downloaded APK and verify it against the installed identity. */
 internal object AndroidUpdateFiles {
     data class Candidate(val file: File,val version: String,val build: Long,val sha256: String)
 
@@ -91,10 +90,13 @@ internal fun StudioUpdates(close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val installed = remember { runCatching { InstalledDiagnostics.read(context,context.packageName) }.getOrNull() }
     var candidate by remember { mutableStateOf<AndroidUpdateFiles.Candidate?>(null) }
+    var release by remember { mutableStateOf<AndroidReleaseTransport.Release?>(null) }
+    var token by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && !busy) {
+            candidate?.file?.delete()
             candidate = null
             busy = true
             message = ""
@@ -115,8 +117,52 @@ internal fun StudioUpdates(close: () -> Unit) {
                 Column(Modifier.weight(1f,fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Установлено: "+(installed?.let { it.version+" · сборка "+it.build } ?: "неизвестно"))
-                    Text("Репозиторий закрытый. Откройте релизы в браузере с авторизованным GitHub и выберите скачанный APK. Токен в приложении не хранится.",
+                    Text("Репозиторий закрытый. Для проверки и загрузки можно использовать временный GitHub-токен только для этого репозитория (Contents: Read). Токен не сохраняется.",
                         style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(token,{ token = it; release = null },modifier = Modifier.fillMaxWidth(),singleLine = true,
+                        enabled = !busy,label = { Text("GitHub-токен (необязательно для открытого релиза)") },
+                        visualTransformation = PasswordVisualTransformation())
+                    OutlinedButton(onClick = {
+                        busy = true
+                        release = null
+                        message = ""
+                        scope.launch {
+                            try {
+                                val found = AndroidReleaseTransport.check(context.cacheDir,token.trim())
+                                if (installed == null) error("Не удалось определить установленную сборку")
+                                if (found.build > installed.build) {
+                                    release = found
+                                    message = "Доступно обновление: сборка "+found.build
+                                } else message = "Установлена актуальная сборка."
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { message = "Не удалось проверить релиз. Проверьте доступ и подключение." }
+                            finally { busy = false }
+                        }
+                    },enabled = !busy) { Text("Проверить обновления") }
+                    release?.let { available ->
+                        Text("Доступна сборка "+available.build+" · "+(available.size/1048576)+" МиБ")
+                        Button(onClick = {
+                            busy = true
+                            candidate?.file?.delete()
+                            candidate = null
+                            scope.launch {
+                                var downloaded: File? = null
+                                try {
+                                    downloaded = AndroidReleaseTransport.download(context.cacheDir,available,token.trim())
+                                    val verified = AndroidUpdateFiles.stage(context,Uri.fromFile(downloaded))
+                                    if (verified.build != available.build || verified.sha256 != available.sha256) {
+                                        verified.file.delete()
+                                        error("Метаданные APK не совпадают с релизом")
+                                    }
+                                    candidate = verified
+                                    message = "Размер, SHA-256, версия и сертификат проверены."
+                                    release = null
+                                } catch (e: CancellationException) { throw e }
+                                catch (e: Exception) { message = "Обновление не прошло загрузку или проверку." }
+                                finally { downloaded?.delete(); token = ""; busy = false }
+                            }
+                        },enabled = !busy) { Text("Загрузить обновление") }
+                    }
                     OutlinedButton(onClick = {
                         try {
                             context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/RedGreenBOX/VK-Patch/releases")))
@@ -140,7 +186,7 @@ internal fun StudioUpdates(close: () -> Unit) {
                         },enabled = !busy) { Text("Установить обновление…") }
                     }
                     if (message.isNotBlank()) Text(message,style = MaterialTheme.typography.bodySmall)
-                    Text("Для обновлений необходим постоянный сертификат сборки. APK, подписанные разными отладочными ключами, отклоняются. Автоматическая загрузка пока недоступна.",
+                    Text("Для обновлений необходим постоянный сертификат сборки. APK, подписанные разными отладочными ключами, отклоняются. Установка требует подтверждения пользователя.",
                         style = MaterialTheme.typography.bodySmall)
                 }
                 TextButton(onClick = close,enabled = !busy,modifier = Modifier.align(androidx.compose.ui.Alignment.End)) { Text("Закрыть") }
