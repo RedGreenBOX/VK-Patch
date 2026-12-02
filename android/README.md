@@ -39,8 +39,7 @@ release and an assembled APK is not proof of on-device execution.
 The new Android host ABI invokes only explicitly advertised tools. ZIP verification
 checks every entry's decompressed size and CRC, and split packaging uses stored
 entries. No desktop process, shell, or third-party ZIP binary is needed. The
-CRC action is not an APK signature or safety check. Zipalign, APKSigner
-and Keytool are not advertised or enabled yet; full modification stays
+CRC action is not an APK signature or safety check. APKSigner and Keytool are not advertised or enabled yet; full modification stays
 unavailable until these tools have real implementations and integration tests.
 
 ## Experimental mobile DEX adapter
@@ -58,3 +57,15 @@ APK; the existing core verification and signing stages remain required.
 The experimental Analyze APK action calls the shared Swift pipeline with no
 output path, receives actual stage/progress events, and exports its JSON report.
 No APK is modified. Runtime/CI and device compatibility have not yet been verified.
+
+## Mobile ZIP alignment
+
+The host implements `zipalign -P 16 -f 4 input output` and read-only
+`zipalign -c -P 16 4 input`. Stored .so entries align to 16384 bytes; other
+stored entries to 4 bytes. Compressed payloads and descriptors are copied
+verbatim, local padding is added as an Android alignment extra field, and
+central-directory offsets are rewritten. ZIP64, ambiguous headers and
+unsupported gaps fail closed. An existing recognized APK signing block is
+removed only when producing a new unsigned output for the later signing stage;
+verification never modifies a file. CRC and alignment are checked on output.
+This does not change ELF segment alignment inside shared libraries.

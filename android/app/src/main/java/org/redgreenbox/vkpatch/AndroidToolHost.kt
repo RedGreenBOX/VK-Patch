@@ -9,7 +9,7 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
     private val cacheRoot = cache.canonicalFile
     private val filesRoot = files.canonicalFile
     private val dexTools = AndroidDexTools()
-    private val available = setOf("zip", "unzip", "apktool")
+    private val available = setOf("zip", "unzip", "apktool", "zipalign")
 
     fun configuration(): JSONObject = JSONObject()
         .put("cacheDirectory", cacheRoot.path)
@@ -52,6 +52,19 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                             }
                         }
                         else -> error("Неподдерживаемая команда мобильного Smali-адаптера")
+                    }
+                }
+                "zipalign" -> {
+                    when {
+                        args.size == 6 && args.take(4) == listOf("-P", "16", "-f", "4") -> {
+                            val count = AndroidZipAlign.align(privateFile(args[4]), privateFile(args[5]))
+                            log.appendText("Zipalign: выровнено записей: " + count + "\n")
+                        }
+                        args.size == 5 && args.take(4) == listOf("-c", "-P", "16", "4") -> {
+                            val count = AndroidZipAlign.check(privateFile(args[4]))
+                            log.appendText("Zipalign: проверено записей: " + count + "\n")
+                        }
+                        else -> error("Неподдерживаемая команда Zipalign")
                     }
                 }
                 "unzip" -> {
