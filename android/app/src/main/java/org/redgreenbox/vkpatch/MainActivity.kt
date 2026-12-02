@@ -1,0 +1,185 @@
+package org.redgreenbox.vkpatch
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.ViewModelProvider
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+
+private val Blue = Color(0xFF2E6EF0)
+private val Violet = Color(0xFF6E47E0)
+private val Cyan = Color(0xFF1FADD9)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val model = ViewModelProvider(this)[StudioModel::class.java]
+        setContent { Studio(model) }
+    }
+}
+
+@Composable
+private fun Studio(model: StudioModel) {
+    val dark = when (model.appearance) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+    val colors = if (dark) darkColorScheme(primary = Color(0xFF91B7FF), secondary = Violet, surface = Color(0xFF1F202B))
+                 else lightColorScheme(primary = Blue, secondary = Violet, surface = Color(0xFFF9F9FD))
+    MaterialTheme(colorScheme = colors) {
+        var settings by remember { mutableStateOf(false) }
+        var rules by remember { mutableStateOf(false) }
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(model::open) }
+        Box(Modifier.fillMaxSize().background(if (dark) Color(0xFF141620) else Color(0xFFECF1FC))) {
+            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Blue.copy(alpha = .23f), Color.Transparent, Violet.copy(alpha = .22f)))))
+            Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Cyan.copy(alpha = .13f), Color.Transparent), radius = 800f)))
+            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Wordmark()
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { settings = true }) { Text("Настройки") }
+                }
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).clip(RoundedCornerShape(22.dp))
+                    .background(colors.surface.copy(alpha = .87f)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val source = model.source
+                    if (source == null) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Wordmark()
+                            Spacer(Modifier.height(12.dp))
+                            Text("Выберите APK или APKS", fontWeight = FontWeight.SemiBold)
+                            Text("ВКонтакте, VK Видео, 2ГИС, MAX и Яндекс Браузер", style = MaterialTheme.typography.bodySmall)
+                            Spacer(Modifier.height(12.dp))
+                            Primary("Открыть файл…", model.ready && !model.busy) { pick.launch(arrayOf("*/*")) }
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Glyph("APK")
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(model.profile?.title ?: source.identity.optString("package"), fontWeight = FontWeight.SemiBold)
+                                Text(listOf(source.identity.optString("versionName", ""), source.identity.optString("versionCode", ""), source.name).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, enabled = model.ready && !model.busy) { Text("Заменить файл…") }
+                    }
+                    HorizontalDivider(color = colors.onSurface.copy(alpha = .09f))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (model.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else Glyph(if (model.ready) "✓" else "!")
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (model.busy) "Распознавание…" else if (model.ready) "Ядро подключено" else "Ядро недоступно")
+                    }
+                    model.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
+                    if (!model.ready && !model.busy) OutlinedButton(onClick = model::loadCatalog) { Text("Повторить") }
+                    HorizontalDivider(color = colors.onSurface.copy(alpha = .09f))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Модификации", fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.weight(1f))
+                        Text("${model.selected.size} из ${model.profile?.rules?.size ?: 0} выбрано", style = MaterialTheme.typography.bodySmall)
+                    }
+                    val enabled = model.profile != null && !model.busy
+                    Preset("Рекомендуемые", "Подбор для этого приложения", enabled, enabled && model.selected == model.profile?.recommended, model::recommended)
+                    Preset("Все патчи", "Расширенная обработка", enabled, enabled && model.selected == model.profile?.compatible, model::allCompatible)
+                    Preset("Настроить", "Выбор отдельных правил", enabled, enabled && model.selected != model.profile?.recommended && model.selected != model.profile?.compatible) { rules = true }
+                    Text("Мобильная сборка: доступно распознавание и просмотр каталога. Обработка и подпись пока не подключены.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    HorizontalDivider(color = colors.onSurface.copy(alpha = .09f))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Журнал выполнения", fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = model::clearJournal, enabled = !model.busy) { Text("Очистить") }
+                    }
+                    if (model.journal.isEmpty()) Text("Журнал пуст", style = MaterialTheme.typography.bodySmall)
+                    model.journal.forEach { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.weight(1f)) { Text("Анализ APK") }
+                    Box(Modifier.weight(1f)) { Primary("Модифицировать", false) {} }
+                }
+            }
+        }
+        if (rules) Dialog(onDismissRequest = { rules = false }) {
+            Surface(shape = RoundedCornerShape(22.dp)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Модификации", fontWeight = FontWeight.Bold)
+                    Column(Modifier.weight(1f, fill = false).heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+                        model.profile?.rules.orEmpty().forEach { rule ->
+                            Row(Modifier.fillMaxWidth().clickable { model.toggle(rule.id) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(rule.id in model.selected, onCheckedChange = null)
+                                Spacer(Modifier.width(12.dp))
+                                Column { Text(rule.title, fontWeight = FontWeight.Medium); Text(rule.detail, style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
+                    }
+                    TextButton(onClick = { rules = false }, modifier = Modifier.align(Alignment.End)) { Text("Готово") }
+                }
+            }
+        }
+        if (settings) Dialog(onDismissRequest = { settings = false }) {
+            Surface(shape = RoundedCornerShape(22.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Настройки", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    Text("Внешний вид", fontWeight = FontWeight.SemiBold)
+                    listOf("system" to "Системная", "light" to "Светлая", "dark" to "Тёмная").forEach { (id, label) ->
+                        Row(Modifier.fillMaxWidth().clickable { model.setAppearance(id) }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = model.appearance == id, onClick = { model.setAppearance(id) })
+                            Text(label)
+                        }
+                    }
+                    HorizontalDivider()
+                    Text("Основные · Производительность · Компоненты · Дополнительно", style = MaterialTheme.typography.bodySmall)
+                    Text("Остальные разделы будут доступны после подключения мобильного инструментария.", style = MaterialTheme.typography.bodySmall)
+                    Text("ARM64 · Dev", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    TextButton(onClick = { settings = false }, modifier = Modifier.align(Alignment.End)) { Text("Готово") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Wordmark() {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("VK", style = TextStyle(brush = Brush.linearGradient(listOf(Blue, Violet)), fontWeight = FontWeight.Black, fontSize = 25.sp, letterSpacing = (-1.6).sp))
+        Text("Patch", fontWeight = FontWeight.SemiBold, fontSize = 25.sp, letterSpacing = (-1.2).sp)
+        Text("STUDIO", fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 2.1.sp)
+    }
+}
+@Composable
+private fun Glyph(text: String) {
+    Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(Brush.linearGradient(listOf(Blue, Violet))), contentAlignment = Alignment.Center) {
+        Text(text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+    }
+}
+@Composable
+private fun Primary(title: String, enabled: Boolean, action: () -> Unit) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
+        .background(Brush.linearGradient(listOf(Blue.copy(alpha = if (enabled) 1f else .4f), Violet.copy(alpha = if (enabled) 1f else .4f))))
+        .clickable(enabled = enabled, onClick = action).heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+        Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+    }
+}
+@Composable
+private fun Preset(title: String, detail: String, enabled: Boolean, active: Boolean, action: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
+        .background(if (active) Blue.copy(alpha = .13f) else MaterialTheme.colorScheme.onSurface.copy(alpha = .04f))
+        .clickable(enabled = enabled, onClick = action).heightIn(min = 56.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(active, onClick = null, enabled = enabled)
+        Spacer(Modifier.width(12.dp))
+        Column { Text(title, fontWeight = FontWeight.SemiBold); Text(detail, style = MaterialTheme.typography.bodySmall) }
+    }
+}
