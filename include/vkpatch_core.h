@@ -23,6 +23,11 @@ char *vkpatch_core_execute_cancellable(const char *request_json, vkpatch_progres
 #ifdef __ANDROID__
 /* Read-only profiles/identify with caller-owned app-private cache path. */
 char *vkpatch_core_android_read(const char *request_json, const char *cache_directory);
+/* Tool callback receives borrowed UTF-8 JSON, writes the requested log, and returns status.
+ * It must finish synchronously. Context must remain alive through all callbacks. */
+typedef int32_t (*vkpatch_tool_callback)(const char *command_json, void *context);
+char *vkpatch_core_android_execute(const char *request_json, const char *configuration_json,
+    vkpatch_tool_callback tool, vkpatch_progress_callback progress, void *context);
 #endif
 #ifdef __cplusplus
 }

@@ -59,6 +59,28 @@ final class CoreAPITests: XCTestCase {
         let preset = CoreAPI.SelectionRequest(package: ApplicationProfile.vk.rawValue, action: "recommended")
         XCTAssertEqual(Set(try CoreAPI.execute(.init(operation: "selection", selection: preset)).selected ?? []), ApplicationProfile.vk.recommended)
     }
+    func testHostCommandRunner() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let log = root.appendingPathComponent("command.log")
+        let runner = HostCommandRunner(available: ["unzip"]) { bytes in
+            guard let command = try? JSONDecoder().decode(HostCommandRunner.Command.self, from: bytes),
+                  command.tool == "unzip", command.arguments == ["-tq", "APK with spaces.apk"],
+                  command.log == log.path else { return 1 }
+            do { try Data("Проверено\\n".utf8).write(to: URL(fileURLWithPath: command.log)); return 0 }
+            catch { return 2 }
+        }
+        var output = ""
+        let result = try runner.execute("unzip", ["-tq", "APK with spaces.apk"], log: log,
+            temporaryDirectory: root, captureOutput: true) { output += $0 }
+        XCTAssertEqual(result, "Проверено\\n")
+        XCTAssertEqual(output, result)
+        XCTAssertThrowsError(try runner.execute("apktool", [], log: log, temporaryDirectory: nil,
+            captureOutput: false) { _ in })
+        XCTAssertThrowsError(try runner.execute("unzip", ["bad"], log: log, temporaryDirectory: nil,
+            captureOutput: false) { _ in })
+    }
     func testPrivateSessionPreferences() async {
         await MainActor.run {
             var preferences = StudioPreferences()

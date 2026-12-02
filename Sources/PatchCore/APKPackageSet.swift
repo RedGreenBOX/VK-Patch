@@ -30,7 +30,7 @@ struct APKPackageSet {
               }), names.allSatisfy({ $0.rangeOfCharacter(from: CharacterSet(charactersIn: "*?[]")) == nil }) else {
             throw invalid
         }
-        try APKArchive.checkSpace(FileManager.default.temporaryDirectory, required: archive.expandedSize)
+        try APKArchive.checkSpace(workspaceBase.deletingLastPathComponent(), required: archive.expandedSize)
         let workspace = try workspaces.create(base: workspaceBase)
         defer { _ = workspace.cleanup() }
         var members: [Member] = []

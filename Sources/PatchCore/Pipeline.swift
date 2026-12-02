@@ -160,7 +160,7 @@ public enum Pipeline {
             progress(Event(step: completed, total: total, message: message, kind: .activity, scanned: scanned, matches: matches))
         }
         let required = analysis ? inventory.estimatedWorkspaceBytes - inventory.archiveSize * 3 : inventory.estimatedWorkspaceBytes
-        try APKArchive.checkSpace(fm.temporaryDirectory, required: required)
+        try APKArchive.checkSpace(runtime.workspaceBase.deletingLastPathComponent(), required: required)
         if let output {
             let folder = output.deletingLastPathComponent()
             guard fm.isWritableFile(atPath: folder.path),

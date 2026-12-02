@@ -171,6 +171,21 @@ public enum CoreAPI {
         case "cleanup":
             let result = Pipeline.cleanupStaleWorkspaces(runtime: runtime)
             cleanup = Cleanup(removed: result.removed, failed: result.failed)
+        case "archiveCheck":
+            guard let input = request.input, !input.isEmpty, !input.contains("\0"),
+                  runtime.isToolAvailable(runtime.unzip) else { throw PatchError("ZIP verification tool unavailable") }
+            let url = URL(fileURLWithPath: input)
+            _ = try APKArchive.read(url, requireCaseInsensitivePaths: false,
+                content: url.pathExtension.lowercased() == "apks" ? .packageSet : .resourceSplit)
+            let workspace = try runtime.workspaces.create(base: runtime.workspaceBase)
+            defer { _ = workspace.cleanup() }
+            _ = try runtime.runner.execute(runtime.unzip, ["-tq", url.path],
+                log: workspace.root.appendingPathComponent("archive-check.log"), temporaryDirectory: workspace.root,
+                captureOutput: false) { text in
+                    progress(Progress(Event(step: 0, total: 1, message: text, kind: .output)))
+                }
+            try runtime.checkCancellation()
+            progress(Progress(Event(step: 1, total: 1, message: "Проверка CRC завершена.")))
         case "tools":
             tools = runtime.toolchain.discover()
         case "identify":

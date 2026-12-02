@@ -92,4 +92,73 @@ public func vkpatch_core_android_read(_ request: UnsafePointer<CChar>?,
         toolchain: ConfiguredToolchain(tools: empty), isToolAvailable: { _ in false })
     return execute(request, nil, nil, runtime: runtime)
 }
+public typealias CoreToolCallback = @convention(c) (UnsafePointer<CChar>?, UnsafeMutableRawPointer?) -> Int32
+
+/// Context is retained by the caller until the synchronous execute returns.
+private final class HostToolBridge: @unchecked Sendable {
+    let callback: CoreToolCallback
+    let context: UnsafeMutableRawPointer?
+    private let lock = NSLock()
+    init(_ callback: CoreToolCallback, _ context: UnsafeMutableRawPointer?) {
+        self.callback = callback; self.context = context
+    }
+    func invoke(_ bytes: Data) -> Int32 {
+        guard let json = String(data: bytes, encoding: .utf8) else { return -1 }
+        lock.lock()
+        defer { lock.unlock() }
+        return json.withCString { callback($0, context) }
+    }
+}
+
+private struct AndroidHostConfiguration: Decodable {
+    let cacheDirectory: String
+    let filesDirectory: String
+    let available: Set<String>
+}
+
+@_cdecl("vkpatch_core_android_execute")
+public func vkpatch_core_android_execute(_ request: UnsafePointer<CChar>?,
+                                         _ configuration: UnsafePointer<CChar>?,
+                                         _ toolCallback: CoreToolCallback?,
+                                         _ progressCallback: CoreProgressCallback?,
+                                         _ context: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>? {
+    guard let request, let json = String(validatingUTF8: request),
+          let configuration, let configJSON = String(validatingUTF8: configuration),
+          let config = try? JSONDecoder().decode(AndroidHostConfiguration.self, from: Data(configJSON.utf8)),
+          config.cacheDirectory.hasPrefix("/"), config.filesDirectory.hasPrefix("/"),
+          let toolCallback,
+          var parsed = try? JSONDecoder().decode(CoreAPI.Request.self, from: Data(json.utf8)),
+          ["archiveCheck", "run", "tools"].contains(parsed.operation) else { return nil }
+
+    let supported: Set<String> = ["apktool", "zipalign", "apksigner", "keytool", "zip", "unzip"]
+    guard config.available.isSubset(of: supported) else { return nil }
+    let cache = URL(fileURLWithPath: config.cacheDirectory, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+    let files = URL(fileURLWithPath: config.filesDirectory, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+    func privatePath(_ path: String) -> Bool {
+        guard path.hasPrefix("/"), !path.contains("\0") else { return false }
+        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
+        return url.path.hasPrefix(cache.path + "/")
+    }
+    let tools = Tools(apktool: "apktool", zipalign: "zipalign", apksigner: "apksigner", keytool: "keytool")
+    if parsed.operation == "archiveCheck" {
+        guard let input = parsed.input, privatePath(input) else { return nil }
+    }
+    if parsed.operation == "run" {
+        guard var run = parsed.run, privatePath(run.input),
+              run.output.map(privatePath) ?? true else { return nil }
+        // Never allow JSON requests to select a different executable.
+        run.tools = tools
+        parsed.run = run
+    }
+    let bridge = HostToolBridge(toolCallback, context)
+    let available = config.available
+    let runtime = PatchRuntime(runner: HostCommandRunner(available: available, invoke: { bridge.invoke($0) }),
+        zip: "zip", unzip: "unzip",
+        signingKey: { files.appendingPathComponent("signing/local-test.p12") },
+        workspaceBase: cache.appendingPathComponent("core-workspaces", isDirectory: true),
+        toolchain: ConfiguredToolchain(tools: tools), isToolAvailable: { available.contains($0) })
+    guard let encoded = try? JSONEncoder().encode(parsed),
+          let normalized = String(data: encoded, encoding: .utf8) else { return nil }
+    return normalized.withCString { execute($0, progressCallback, context, runtime: runtime) }
+}
 #endif
