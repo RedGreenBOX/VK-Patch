@@ -1,6 +1,9 @@
 package org.redgreenbox.vkpatch
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.SystemClock
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
@@ -44,8 +47,8 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     var ready by mutableStateOf(false)
         private set
-    var journal by mutableStateOf<List<JournalEntry>>(emptyList())
-        private set
+    private val journalEntries = mutableStateListOf<JournalEntry>()
+    val journal: List<JournalEntry> get() = journalEntries
     var error by mutableStateOf<String?>(null)
         private set
     var report by mutableStateOf<JSONObject?>(null)
@@ -68,6 +71,20 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     val canModifyCompatible get() = !universalMode && canModify && report?.optBoolean("analysisOnly") == true &&
         reportSummary?.optBoolean("canApply") == false &&
         (reportSummary?.optJSONArray("compatiblePatches")?.length() ?: 0) > 0
+    var scanned by mutableStateOf<Int?>(null)
+        private set
+    var matches by mutableStateOf<Int?>(null)
+        private set
+    var activity by mutableStateOf("")
+        private set
+    var startedAt by mutableStateOf<Long?>(null)
+        private set
+    var endedAt by mutableStateOf<Long?>(null)
+        private set
+    private fun resetProgress() {
+        step = 0; total = 0; scanned = null; matches = null
+        activity = ""; startedAt = null; endedAt = null
+    }
     var step by mutableIntStateOf(0)
         private set
     var total by mutableIntStateOf(0)
@@ -104,7 +121,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         gisOptions = value
         discardOutput()
         if (report?.optBoolean("analysisOnly") != true) {
-            report = null; reportSummary = null; step = 0; total = 0; status = ""
+            report = null; reportSummary = null; resetProgress(); status = ""
         }
     }
     val canAnalyze get() = ready && !locked && (if (universalMode) canUseUniversal else profile != null && selected.isNotEmpty())
@@ -118,7 +135,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         gisOptions = GisOptions()
         universalCategories = emptySet()
         discardOutput()
-        report = null; reportSummary = null; step = 0; total = 0; status = ""
+        report = null; reportSummary = null; resetProgress(); status = ""
     }
     fun toggleUniversal(id: String) {
         if (locked || !universalMode || report?.optBoolean("analysisOnly") != true || id !in availableUniversal) return
@@ -159,7 +176,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     }
     private fun log(message: String) {
         val time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
-        journal = journal + JournalEntry(time, message)
+        journalEntries.add(JournalEntry(time, message))
     }
     fun setJournalOption(key: String, value: Boolean) {
         when (key) {
@@ -234,7 +251,23 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
-    fun clearJournal() { journal = emptyList() }
+    fun clearJournal() { if (!locked) journalEntries.clear() }
+    fun copyJournal() {
+        if (journal.isEmpty()) return
+        // Binder clipboard transactions are bounded. Do not silently truncate.
+        val chars = journal.sumOf { it.text.length.toLong() + it.timestamp.length + 2 }
+        if (chars > 120_000L) {
+            log("Журнал слишком большой для буфера обмена. Сохраните полный файл.")
+            return
+        }
+        try {
+            val text = journal.joinToString("\n") { it.timestamp + " " + it.text } + "\n"
+            val clipboard = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("VK Patch Studio",text))
+        } catch (e: Exception) {
+            log("Не удалось скопировать журнал. Используйте сохранение в файл.")
+        }
+    }
     fun loadCatalog() {
         if (locked) return
         busy = true
@@ -320,7 +353,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                 sourceUri = uri
                 next = null
                 source = result
-                report = null; reportSummary = null; step = 0; total = 0; status = "Исходный файл распознан."
+                report = null; reportSummary = null; resetProgress(); status = "Исходный файл распознан."
                 selected = profile?.recommended.orEmpty()
                 universalCategories = emptySet()
                 gisOptions = GisOptions()
@@ -351,7 +384,10 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         discardOutput()
         report = null
         reportSummary = null
-        step = 0; total = 0; status = if (modify) "Подготовка модификации…" else "Подготовка анализа…"
+        resetProgress()
+        journalEntries.clear()
+        startedAt = SystemClock.elapsedRealtime()
+        status = if (modify) "Подготовка модификации…" else "Подготовка анализа…"
         log(status)
         viewModelScope.launch {
             var target: File? = null
@@ -359,10 +395,19 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             val consumer = launch {
                 for (event in events) {
                     val message = event.optString("message")
-                    if (event.optString("kind") == "stage") {
-                        total = event.optInt("total").coerceAtLeast(0)
-                        step = maxOf(step, event.optInt("step")).coerceAtMost(total)
-                        status = message
+                    when (event.optString("kind")) {
+                        "stage" -> {
+                            total = event.optInt("total").coerceAtLeast(0)
+                            step = maxOf(step, event.optInt("step")).coerceAtMost(total)
+                            status = message
+                            activity = ""
+                        }
+                        "activity" -> {
+                            activity = message
+                            if (event.has("scanned") && !event.isNull("scanned")) scanned = event.optInt("scanned")
+                            if (event.has("matches") && !event.isNull("matches")) matches = event.optInt("matches")
+                        }
+                        "output" -> activity = message.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty()
                     }
                     if (message.isNotBlank()) log(message)
                 }
@@ -409,7 +454,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                 error = e.localizedMessage ?: if (modify) "Ошибка модификации" else "Ошибка анализа"
                 status = error.orEmpty()
                 log(status)
-            } finally { target?.delete(); events.cancel(); consumer.cancel(); busy = false }
+            } finally { target?.delete(); events.cancel(); consumer.cancel(); endedAt = SystemClock.elapsedRealtime(); activity = ""; busy = false }
         }
     }
 
@@ -509,7 +554,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                     val array = NativeCore.request(cache, "selection", selection = request).getJSONArray("selected")
                     List(array.length()) { array.getString(it) }.toSet()
                 }
-                if (selected != result) { discardOutput(); report = null; reportSummary = null; step = 0; total = 0; status = "" }
+                if (selected != result) { discardOutput(); report = null; reportSummary = null; resetProgress(); status = "" }
                 selected = result
             } catch (e: Exception) {
                 if (e is CancellationException) throw e

@@ -133,3 +133,9 @@ music SDK controls. Availability is based on the shared preview and native
 audit, dynamic mode needs a confirmed digest, and the final request uses the
 core's existing strict validation. Options are transient per input. Android
 compatibility of these experimental modifications is still unverified.
+
+The smartphone report view presents expandable compatibility cards, problem
+filtering and search within bounded previews. Full JSON export remains available.
+The fixed footer shows the completed/remaining stages and percentage; the journal
+shows file/match counts, elapsed monotonic time and provides copy/export actions.
+Large journals are exported rather than truncated to fit clipboard IPC limits.
