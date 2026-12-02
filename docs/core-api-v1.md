@@ -43,3 +43,9 @@ records (id, title, state, detail). A `notChecked` result is not a successful
 execution. Run responses also include a `summary` object with the shared
 compatibility decisions, signing lines and up to 500 diagnostic lines; the
 original full structured report remains unchanged for export.
+
+The report summary includes `universal` when using the existing universal audit.
+Category labels and descriptions come from the core's catalog, not the frontend.
+`approvedSHA` is present only for a complete applicable analysis. A subsequent
+modification must explicitly choose available categories and pass this digest
+as `approvedAdSHA`; the pipeline revalidates the input and selected rules.

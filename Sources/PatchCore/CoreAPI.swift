@@ -66,6 +66,7 @@ public enum CoreAPI {
         public let excludedPatches: [Patch]
         public let signingLines: [String]
         public let diagnosticLines: [String]
+        public let universal: UniversalSummary?
         public init(_ report: Report) {
             analysisSummary = report.analysisSummary
             canApply = report.canApply
@@ -74,6 +75,32 @@ public enum CoreAPI {
             excludedPatches = report.excludedPatches
             signingLines = report.signingLines
             diagnosticLines = Array(report.diagnosticLines.prefix(500))
+            universal = report.universalAds.map { UniversalSummary($0, analysisOnly: report.analysisOnly) }
+        }
+    }
+
+    public struct UniversalSummary: Codable, Sendable {
+        public struct Category: Codable, Sendable {
+            public let id: UniversalModification
+            public let title: String
+            public let detail: String
+            public let available: Int
+            public let changed: Int
+        }
+        public let categories: [Category]
+        public let approvedSHA: String?
+        public let reviewCalls: Int
+        public let sdkNames: [String]
+        public let privacyFindings: Int?
+        init(_ ads: UniversalAdReport, analysisOnly: Bool) {
+            categories = (ads.modifications ?? []).map {
+                Category(id: $0.category, title: $0.category.title, detail: $0.category.detail,
+                    available: $0.available, changed: $0.changed)
+            }
+            approvedSHA = analysisOnly && ads.canApply ? ads.sourceSHA256 : nil
+            reviewCalls = ads.reviewCalls
+            sdkNames = ads.sdkNames
+            privacyFindings = ads.privacy?.total
         }
     }
 
