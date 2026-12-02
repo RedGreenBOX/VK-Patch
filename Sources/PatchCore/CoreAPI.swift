@@ -36,8 +36,9 @@ public enum CoreAPI {
         public var operation: String
         public var input: String?
         public var run: CoreRunRequest?
-        public init(operation: String, input: String? = nil, run: CoreRunRequest? = nil, version: Int = CoreAPI.version) {
-            self.version = version; self.operation = operation; self.input = input; self.run = run
+        public var selection: SelectionRequest?
+        public init(operation: String, input: String? = nil, run: CoreRunRequest? = nil, version: Int = CoreAPI.version, selection: SelectionRequest? = nil) {
+            self.version = version; self.operation = operation; self.input = input; self.run = run; self.selection = selection
         }
     }
 
@@ -49,6 +50,36 @@ public enum CoreAPI {
         public let report: Report?
         public let profiles: [Profile]?
         public var tools: Tools? = nil
+        public var selected: [Patch]? = nil
+        public var preview: Preview? = nil
+        public var cleanup: Cleanup? = nil
+    }
+
+    public struct SelectionRequest: Codable, Sendable {
+        public var package: String
+        public var action: String
+        public var selected: Set<Patch>
+        public var patch: Patch?
+        public var enabled: Bool?
+        public init(package: String, action: String, selected: Set<Patch> = [], patch: Patch? = nil, enabled: Bool? = nil) {
+            self.package = package; self.action = action; self.selected = selected; self.patch = patch; self.enabled = enabled
+        }
+    }
+
+    public struct Preview: Codable, Sendable {
+        public let icon: Data?
+        public let canRemoveARM32: Bool
+        public let hasSupportedNativeLibrary: Bool
+        init(_ value: APKPresentation) {
+            icon = value.icons.first { $0.count <= 2 * 1024 * 1024 }
+            canRemoveARM32 = value.canRemoveARM32
+            hasSupportedNativeLibrary = value.hasSupportedNativeLibrary
+        }
+    }
+
+    public struct Cleanup: Codable, Sendable {
+        public let removed: Int
+        public let failed: Int
     }
 
     public struct Profile: Codable, Sendable {
@@ -106,7 +137,40 @@ public enum CoreAPI {
         try runtime.checkCancellation()
         guard request.version == version else { throw PatchError("Unsupported core API version") }
         var identity: APKIdentity?, report: Report?, profiles: [Profile]?, tools: Tools?
+        var selected: [Patch]?, preview: Preview?, cleanup: Cleanup?
         switch request.operation {
+        case "selection":
+            guard let change = request.selection, let profile = ApplicationProfile(rawValue: change.package),
+                  change.selected.isSubset(of: Set(profile.patches)) else { throw PatchError("Invalid patch selection") }
+            let result: Set<Patch>
+            switch change.action {
+            case "recommended": result = profile.recommended
+            case "all": result = profile.allCompatibleSelection
+            case "clear": result = []
+            case "set":
+                guard let patch = change.patch, profile.patches.contains(patch), let enabled = change.enabled else {
+                    throw PatchError("Invalid patch selection action")
+                }
+                result = StudioPatchSelection.setting(patch, enabled: enabled, in: change.selected)
+            default: throw PatchError("Unknown patch selection action")
+            }
+            selected = result.sorted { $0.rawValue < $1.rawValue }
+        case "preview":
+            guard let input = request.input, !input.isEmpty, !input.contains("\0") else { throw PatchError("Missing or invalid input path") }
+            let url = URL(fileURLWithPath: input)
+            let tools = runtime.toolchain.discover()
+            if url.pathExtension.lowercased() == "apks" {
+                let (info, value) = try APKPresentation.preparePackageSet(url, tools: tools, runtime: runtime)
+                identity = info
+                preview = value.map(Preview.init)
+            } else {
+                let info = try APKInspector.identify(url)
+                identity = info
+                preview = try? Preview(APKPresentation(input: url, identity: info, tools: tools, runtime: runtime))
+            }
+        case "cleanup":
+            let result = Pipeline.cleanupStaleWorkspaces(runtime: runtime)
+            cleanup = Cleanup(removed: result.removed, failed: result.failed)
         case "tools":
             tools = runtime.toolchain.discover()
         case "identify":
@@ -127,7 +191,7 @@ public enum CoreAPI {
             report = try run(runRequest, runtime: runtime) { progress(Progress($0)) }
         default: throw PatchError("Unknown core API operation")
         }
-        return Response(version: version, ok: true, error: nil, identity: identity, report: report, profiles: profiles, tools: tools)
+        return Response(version: version, ok: true, error: nil, identity: identity, report: report, profiles: profiles, tools: tools, selected: selected, preview: preview, cleanup: cleanup)
     }
 
     public static func executeJSON(_ data: Data, runtime: PatchRuntime = .desktop,

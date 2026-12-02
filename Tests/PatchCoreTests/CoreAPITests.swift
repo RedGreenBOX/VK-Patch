@@ -48,6 +48,17 @@ final class CoreAPITests: XCTestCase {
         XCTAssertFalse(response.ok)
         XCTAssertNotNil(response.error)
     }
+    func testSelectionAPIUsesSharedRules() throws {
+        let request = CoreAPI.SelectionRequest(package: ApplicationProfile.vk.rawValue,
+            action: "set", selected: [.vkOldDesign], patch: .vkNewDesign, enabled: true)
+        let result = try CoreAPI.execute(.init(operation: "selection", selection: request))
+        XCTAssertEqual(result.selected, [.vkNewDesign])
+        let incompatible = CoreAPI.SelectionRequest(package: ApplicationProfile.gis.rawValue,
+            action: "set", patch: .vkNewDesign, enabled: true)
+        XCTAssertThrowsError(try CoreAPI.execute(.init(operation: "selection", selection: incompatible)))
+        let preset = CoreAPI.SelectionRequest(package: ApplicationProfile.vk.rawValue, action: "recommended")
+        XCTAssertEqual(Set(try CoreAPI.execute(.init(operation: "selection", selection: preset)).selected ?? []), ApplicationProfile.vk.recommended)
+    }
     func testPrivateSessionPreferences() async {
         await MainActor.run {
             var preferences = StudioPreferences()

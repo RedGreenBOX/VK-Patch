@@ -56,11 +56,7 @@ import Foundation
     public func selectAllCompatible() { selected = allCompatibleSelection }
     public func clearSelection() { selected.removeAll() }
     public func setPatch(_ patch: Patch, enabled: Bool) {
-        if enabled {
-            if patch == .vkOldDesign { selected.remove(.vkNewDesign) }
-            if patch == .vkNewDesign { selected.remove(.vkOldDesign) }
-            selected.insert(patch)
-        } else { selected.remove(patch) }
+        selected = StudioPatchSelection.setting(patch, enabled: enabled, in: selected)
     }
     public func setUniversalMode(_ enabled: Bool) {
         universalAdMode = enabled; universalCategories = []; report = nil; output = nil

@@ -2,14 +2,17 @@
 
 Build on an already supported desktop host: `swift build --product VKPatchCoreABI`.
 The C declarations are in `include/vkpatch_core.h`. The library is not a server.
-The current C ABI uses the desktop runtime; Android and Windows builds are not
-yet supported. The Swift API accepts a custom PatchRuntime.
+The normal C ABI uses the desktop runtime. Android has a separate restricted
+entry point with an app-private cache path; it cannot run APK modification.
+The Swift API accepts a custom PatchRuntime.
 
 Requests are UTF-8 JSON objects, e.g.:
 
 ```json
 {"version":1,"operation":"profiles"}
 {"version":1,"operation":"tools"}
+{"version":1,"operation":"preview","input":"/path/input.apk"}
+{"version":1,"operation":"selection","selection":{"package":"com.vkontakte.android","action":"recommended","selected":[]}}
 {"version":1,"operation":"identify","input":"/path/input.apk"}
 {"version":1,"operation":"run","run":{"input":"/path/input.apk","selected":["manifestPrivacy"],"tools":{"apktool":"/path/apktool","zipalign":"/path/zipalign","apksigner":"/path/apksigner","keytool":"/path/keytool"}}}
 ```
@@ -28,3 +31,9 @@ boundaries, not immediate termination of a running subprocess or scanner.
 A cancellation racing with final publication may arrive too late. Callback strings are
 borrowed and the returned response is owned by the caller until freed using
 vkpatch_core_free. Do not concurrently write the same output or signing key.
+
+Selection actions are recommended, all, clear, and set (requires patch and enabled).
+The core validates profile membership and applies the same mutually exclusive
+choices as StudioSession. Preview includes at most one raster icon (base64, up to
+2 MiB), identity and native-library availability. Cleanup sweeps only stale,
+unlocked workspaces under the configured root.
