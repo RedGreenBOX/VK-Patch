@@ -232,6 +232,7 @@ public enum Pipeline {
             let result = try runtime.runner.execute(path, args, log: root.appendingPathComponent("step-\(step).log"), temporaryDirectory: temp, captureOutput: captureOutput) { text in
                 progress(Event(step: completed, total: total, message: text, kind: .output))
             }
+            try runtime.checkCancellation()
             activity("Завершён: \(tool) · \(Int(ProcessInfo.processInfo.systemUptime - start)) с")
             return result
         }
@@ -328,6 +329,7 @@ public enum Pipeline {
         progress(Event(step: completed, total: total, message: report.diagnosticLines.joined(separator: "\n"), kind: .output))
         event(2, analysis ? "Анализ завершён · " + report.analysisSummary :
             report.canPublish ? (universalAds ? "Пересборка APK · изменено \((report.universalAds?.changedCalls ?? 0) + (report.universalAds?.startup?.changed ?? 0)) точек…" : "Пересборка APK · \(report.appliedPatches?.count ?? 0) из \(report.selected.count) категорий…") : "Совместимость не подтверждена. APK не создан.")
+        try runtime.checkCancellation()
         guard let output, report.canPublish else { return report }
         let maxOriginal = profile == .maxMessenger && !allowSplitBase && !universalAds
             ? try MAXDEXVerification.snapshot(apk: input, archive: inventory, fullInventory: true) : nil

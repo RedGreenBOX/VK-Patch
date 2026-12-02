@@ -19,6 +19,11 @@ version, ok, and either profiles, identity, report, or error. A successful
 run response may still report that an APK could not be published: inspect
 the report. Progress events contain kind, step, total, message and optional
 scanned/matches. Calls block until finished; frontends must dispatch them
-off the UI thread. Cancellation is not implemented. Callback strings are
+off the UI thread. Optional cancellation uses a one-shot token created with
+vkpatch_core_cancel_token_create and passed to vkpatch_core_execute_cancellable.
+Cancel from another thread; keep the token alive until all calls have returned,
+then free it once. Cancellation is cooperative at command and publication
+boundaries, not immediate termination of a running subprocess or scanner.
+A cancellation racing with final publication may arrive too late. Callback strings are
 borrowed and the returned response is owned by the caller until freed using
 vkpatch_core_free. Do not concurrently write the same output or signing key.

@@ -27,9 +27,14 @@ public func vkpatch_core_api_version() -> Int32 { Int32(CoreAPI.version) }
 @_cdecl("vkpatch_core_execute")
 public func vkpatch_core_execute(_ request: UnsafePointer<CChar>?, _ callback: CoreProgressCallback?,
                                  _ context: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>? {
+    execute(request, callback, context, runtime: .desktop)
+}
+
+private func execute(_ request: UnsafePointer<CChar>?, _ callback: CoreProgressCallback?,
+                     _ context: UnsafeMutableRawPointer?, runtime: PatchRuntime) -> UnsafeMutablePointer<CChar>? {
     guard let request, let json = String(validatingUTF8: request) else { return nil }
     let bridge = CallbackBridge(callback, context)
-    let result = CoreAPI.executeJSON(Data(json.utf8)) { bridge.emit($0) }
+    let result = CoreAPI.executeJSON(Data(json.utf8), runtime: runtime) { bridge.emit($0) }
     guard let string = String(data: result, encoding: .utf8) else { return nil }
     let bytes = string.utf8CString
     let out = UnsafeMutablePointer<CChar>.allocate(capacity: bytes.count)
@@ -39,3 +44,31 @@ public func vkpatch_core_execute(_ request: UnsafePointer<CChar>?, _ callback: C
 
 @_cdecl("vkpatch_core_free")
 public func vkpatch_core_free(_ value: UnsafeMutablePointer<CChar>?) { value?.deallocate() }
+
+/* One token per operation. Caller must keep it alive until execution returns. */
+@_cdecl("vkpatch_core_cancel_token_create")
+public func vkpatch_core_cancel_token_create() -> UnsafeMutableRawPointer {
+    Unmanaged.passRetained(PatchCancellation()).toOpaque()
+}
+
+@_cdecl("vkpatch_core_cancel_token_cancel")
+public func vkpatch_core_cancel_token_cancel(_ handle: UnsafeMutableRawPointer?) {
+    guard let handle else { return }
+    Unmanaged<PatchCancellation>.fromOpaque(handle).takeUnretainedValue().cancel()
+}
+
+@_cdecl("vkpatch_core_cancel_token_free")
+public func vkpatch_core_cancel_token_free(_ handle: UnsafeMutableRawPointer?) {
+    guard let handle else { return }
+    Unmanaged<PatchCancellation>.fromOpaque(handle).release()
+}
+
+@_cdecl("vkpatch_core_execute_cancellable")
+public func vkpatch_core_execute_cancellable(_ request: UnsafePointer<CChar>?,
+                                             _ callback: CoreProgressCallback?,
+                                             _ context: UnsafeMutableRawPointer?,
+                                             _ handle: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>? {
+    guard let handle else { return nil }
+    let token = Unmanaged<PatchCancellation>.fromOpaque(handle).takeUnretainedValue()
+    return execute(request, callback, context, runtime: PatchRuntime.desktop.withCancellation(token))
+}

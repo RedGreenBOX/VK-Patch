@@ -24,8 +24,14 @@ Next stages:
 - CoreAPI v1 and the dynamic VKPatchCoreABI product provide JSON identify,
   profiles and run calls, with synchronous progress callbacks and explicit ownership.
   See docs/core-api-v1.md.
-- Still required: native Android/Windows runners, platform-specific secure workspace
-  locking, tool discovery, update/install adapters, JNI and C# wrappers and cancellation.
+- PatchWorkspaceProvider separates secure workspace leases from core processing.
+  Existing POSIX ownership and lock checks remain unchanged; unsupported hosts
+  fail closed unless a secure provider is supplied.
+- Cooperative cancellation is available through PatchCancellation and the
+  optional cancellable C ABI entry point. The current GUI is unchanged.
+- Still required: native Android/Windows runners and secure workspace implementations,
+  removal of direct unzip subprocess usage in the archive reader, portable file mapping,
+  tool discovery, update/install adapters, JNI and C# wrappers.
 - Validate Android and Windows builds before implementing their native interfaces.
 
 The macOS DMG pipeline and visual layout are intentionally unchanged.

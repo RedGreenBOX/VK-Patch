@@ -13,6 +13,13 @@ typedef void (*vkpatch_progress_callback)(const char *event_json, void *context)
 int32_t vkpatch_core_api_version(void);
 char *vkpatch_core_execute(const char *request_json, vkpatch_progress_callback callback, void *context);
 void vkpatch_core_free(char *result);
+/* Optional v1 extension: one token per operation. Cancel from another thread.
+ * Keep token alive until execution and all cancel calls return. Free once.
+ * Cancellation is cooperative; it does not kill a running subprocess. */
+void *vkpatch_core_cancel_token_create(void);
+void vkpatch_core_cancel_token_cancel(void *token);
+void vkpatch_core_cancel_token_free(void *token);
+char *vkpatch_core_execute_cancellable(const char *request_json, vkpatch_progress_callback callback, void *context, void *token);
 #ifdef __cplusplus
 }
 #endif

@@ -26,6 +26,28 @@ final class CoreAPITests: XCTestCase {
         XCTAssertTrue(response.ok)
         XCTAssertEqual(response.profiles?.count, ApplicationProfile.allCases.count)
     }
+    func testCancellationTokenAndCABI() throws {
+        let token = PatchCancellation()
+        XCTAssertFalse(token.isCancelled)
+        XCTAssertNoThrow(try token.check())
+        token.cancel()
+        token.cancel()
+        XCTAssertTrue(token.isCancelled)
+        XCTAssertThrowsError(try token.check())
+        XCTAssertThrowsError(try CoreAPI.execute(.init(operation: "profiles"), runtime: PatchRuntime.desktop.withCancellation(token)))
+
+        let handle = vkpatch_core_cancel_token_create()
+        defer { vkpatch_core_cancel_token_free(handle) }
+        vkpatch_core_cancel_token_cancel(handle)
+        let result = "{\"version\":1,\"operation\":\"profiles\"}".withCString {
+            vkpatch_core_execute_cancellable($0, nil, nil, handle)
+        }
+        guard let result else { return XCTFail("No C ABI result") }
+        defer { vkpatch_core_free(result) }
+        let response = try JSONDecoder().decode(CoreAPI.Response.self, from: Data(String(cString: result).utf8))
+        XCTAssertFalse(response.ok)
+        XCTAssertNotNil(response.error)
+    }
     func testPrivateSessionPreferences() async {
         await MainActor.run {
             var preferences = StudioPreferences()
