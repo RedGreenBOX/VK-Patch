@@ -7,6 +7,7 @@ import com.android.tools.smali.smali.Smali
 import com.android.tools.smali.smali.SmaliOptions
 import java.io.File
 import java.io.InputStream
+import java.io.DataInputStream
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
@@ -30,6 +31,9 @@ internal class AndroidDexTools {
 
     private val maxDex: Long get() = minOf(128L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 4)
     private fun workers(requested: Int) = requested.coerceIn(1, 2)
+    private fun magic(file: File): ByteArray = ByteArray(8).also { bytes ->
+        DataInputStream(file.inputStream()).use { it.readFully(bytes) }
+    }
     private fun dexDirectory(name: String): String? {
         if (name == "classes.dex") return "smali"
         val number = Regex("^classes([2-9][0-9]*|1[0-9]+)\\.dex$").matchEntire(name)?.groupValues?.get(1) ?: return null
@@ -101,7 +105,9 @@ internal class AndroidDexTools {
                     val name = entry.name.removeSuffix("/")
                     val destination = entryFile(root, name)
                     require(entry.method == ZipEntry.STORED || entry.method == ZipEntry.DEFLATED)
-                    require(name.substringBefore('/') !in reserved) { "Конфликт пути Smali: " + name }
+                    val first = name.substringBefore('/')
+                    require(first !in reserved && first != "smali" && !first.startsWith("smali_classes") &&
+                        !name.endsWith(".smali", ignoreCase = true)) { "Конфликт пути Smali: " + name }
                     if (entry.isDirectory) {
                         require(entry.size == 0L)
                         continue
@@ -112,7 +118,7 @@ internal class AndroidDexTools {
                         val source = File(scratch, name)
                         try {
                             extract(zip, entry, source)
-                            val magic = source.inputStream().use { it.readNBytes(8) }
+                            val magic = magic(source)
                             require(magic.size == 8 && magic.copyOfRange(0,4).contentEquals(byteArrayOf(100,101,120,10)))
                             val file = source.inputStream().buffered().use { DexBackedDexFile.fromInputStream(null, it) }
                             val api = file.opcodes.api
@@ -182,7 +188,7 @@ internal class AndroidDexTools {
                 check(Smali.assemble(options, source.path) && target.isFile && target.length() in 1..maxDex) {
                     "Не удалось собрать " + dex.name
                 }
-                require(target.inputStream().use { it.readNBytes(8) }.contentEquals(dex.magic)) {
+                require(magic(target).contentEquals(dex.magic)) {
                     "Изменилась версия DEX: " + dex.name
                 }
                 generated += dex to target

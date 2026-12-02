@@ -49,6 +49,7 @@ private fun Studio(model: StudioModel) {
         var rules by remember { mutableStateOf(false) }
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(model::open) }
         val saveLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri -> uri?.let(model::exportJournal) }
+        val saveReport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> uri?.let(model::exportReport) }
         Box(Modifier.fillMaxSize().background(if (dark) Color(0xFF141620) else Color(0xFFECF1FC))) {
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Blue.copy(alpha = .23f), Color.Transparent, Violet.copy(alpha = .22f)))))
             Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Cyan.copy(alpha = .13f), Color.Transparent), radius = 800f)))
@@ -90,7 +91,20 @@ private fun Studio(model: StudioModel) {
                         if (model.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         else Glyph(if (model.ready) "✓" else "!")
                         Spacer(Modifier.width(8.dp))
-                        Text(if (model.busy) "Распознавание…" else if (model.ready) "Ядро подключено" else "Ядро недоступно")
+                        Text(if (model.status.isNotBlank() && model.source != null) model.status else if (model.busy) "Распознавание…" else if (model.ready) "Ядро подключено" else "Ядро недоступно")
+                    }
+                    if (model.total > 0) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            repeat(model.total) { index ->
+                                val tint = when {
+                                    index < model.step -> Blue
+                                    model.busy && index == model.step -> Blue.copy(alpha = .4f)
+                                    else -> colors.onSurface.copy(alpha = .12f)
+                                }
+                                Box(Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(8.dp)).background(tint))
+                            }
+                        }
+                        Text("${model.step} из ${model.total} этапов", style = MaterialTheme.typography.bodySmall)
                     }
                     model.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
                     if (!model.ready && !model.locked) OutlinedButton(onClick = model::loadCatalog) { Text("Повторить") }
@@ -104,7 +118,14 @@ private fun Studio(model: StudioModel) {
                     Preset("Рекомендуемые", "Подбор для этого приложения", enabled, enabled && model.selected == model.profile?.recommended, model::recommended)
                     Preset("Все патчи", "Расширенная обработка", enabled, enabled && model.selected == model.profile?.compatible, model::allCompatible)
                     Preset("Настроить", "Выбор отдельных правил", enabled, enabled && model.selected != model.profile?.recommended && model.selected != model.profile?.compatible) { rules = true }
-                    Text("Мобильная сборка: доступно распознавание и просмотр каталога. Обработка и подпись пока не подключены.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text("Анализ APK — экспериментально. Модификация и подпись пока недоступны.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    model.report?.let { report ->
+                        HorizontalDivider(color = colors.onSurface.copy(alpha = .09f))
+                        Text("Результат анализа", fontWeight = FontWeight.SemiBold)
+                        Text("Проверено файлов: " + report.optInt("scannedFiles"), style = MaterialTheme.typography.bodySmall)
+                        Text("Категорий в отчёте: " + (report.optJSONArray("selected")?.length() ?: 0), style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = { saveReport.launch("VK-Patch-report.json") }) { Text("Сохранить JSON…") }
+                    }
                     HorizontalDivider(color = colors.onSurface.copy(alpha = .09f))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Журнал выполнения", fontWeight = FontWeight.SemiBold)
@@ -128,7 +149,7 @@ private fun Studio(model: StudioModel) {
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.weight(1f)) { Text("Анализ APK") }
+                    OutlinedButton(onClick = model::analyze, enabled = model.canAnalyze, modifier = Modifier.weight(1f)) { Text("Анализ APK") }
                     Box(Modifier.weight(1f)) { Primary("Модифицировать", false) {} }
                 }
             }

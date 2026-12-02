@@ -66,6 +66,9 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                 }
             }
             0
+        } catch (e: LinkageError) {
+            runCatching { log?.appendText("Несовместимый мобильный инструмент: " + e.message + "\n") }
+            1
         } catch (e: Exception) {
             runCatching { log?.appendText("Ошибка: " + (e.localizedMessage ?: e.javaClass.simpleName) + "\n") }
             1

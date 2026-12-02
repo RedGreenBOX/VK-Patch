@@ -75,7 +75,7 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
                             SettingsPanel("Проверка работоспособности") {
                                 Text(if (model.ready) "Swift-ядро подключено · C ABI v1" else "Swift-ядро недоступно")
                                 OutlinedButton(onClick = model::loadCatalog, enabled = !model.locked) { Text("Проверить ядро") }
-                                Text("Java, Apktool, Zipalign и APKSigner ещё не подключены.", style = MaterialTheme.typography.bodySmall)
+                                Text("Smali/Baksmali 3.0.9 · экспериментальный анализ без AAPT2. Zipalign, APKSigner и Keytool пока недоступны.", style = MaterialTheme.typography.bodySmall)
                             }
                             SettingsPanel("Версии встроенного комплекта") { Text("ARM64 · Swift 6.4.3 · Dev") }
                         }

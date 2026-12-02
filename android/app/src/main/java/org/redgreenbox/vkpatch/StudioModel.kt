@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
@@ -42,6 +43,15 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     var error by mutableStateOf<String?>(null)
         private set
+    var report by mutableStateOf<JSONObject?>(null)
+        private set
+    var step by mutableIntStateOf(0)
+        private set
+    var total by mutableIntStateOf(0)
+        private set
+    var status by mutableStateOf("")
+        private set
+    val canAnalyze get() = ready && !locked && profile != null && selected.isNotEmpty()
     var followJournal by mutableStateOf(prefs.getBoolean("followJournal", true))
         private set
     var animateJournal by mutableStateOf(prefs.getBoolean("animateJournal", true))
@@ -188,6 +198,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                 imported = next
                 next = null
                 source = result
+                report = null; step = 0; total = 0; status = "Исходный файл распознан."
                 selected = profile?.recommended.orEmpty()
                 log("Распознано: " + result.identity.optString("package"))
             } catch (e: Exception) {
@@ -197,6 +208,68 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             } finally { next?.delete(); busy = false }
         }
     }
+    fun analyze() {
+        val input = imported ?: return
+        if (!canAnalyze) return
+        val selection = selected.toSet()
+        busy = true
+        error = null
+        report = null
+        step = 0; total = 0; status = "Подготовка анализа…"
+        log(status)
+        viewModelScope.launch {
+            val events = Channel<JSONObject>(64)
+            val consumer = launch {
+                for (event in events) {
+                    val message = event.optString("message")
+                    if (event.optString("kind") == "stage") {
+                        total = event.optInt("total").coerceAtLeast(0)
+                        step = maxOf(step, event.optInt("step")).coerceAtMost(total)
+                        status = message
+                    }
+                    if (message.isNotBlank()) log(message)
+                }
+            }
+            consumer.invokeOnCompletion { events.cancel() }
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    NativeCore.analyze(cache, getApplication<Application>().filesDir, input, selection) { event ->
+                        runBlocking { events.send(event) }
+                    }
+                }
+                events.close()
+                consumer.join()
+                report = result
+                status = "Анализ завершён."
+                log(status)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                events.close()
+                consumer.join()
+                error = e.localizedMessage ?: "Ошибка анализа"
+                status = error.orEmpty()
+                log(status)
+            } finally { events.cancel(); consumer.cancel(); busy = false }
+        }
+    }
+
+    fun exportReport(uri: Uri) {
+        val text = report?.toString(2) ?: return
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use {
+                        it.write(text.encodeToByteArray())
+                    } ?: error("Не удалось сохранить отчёт")
+                }
+                log("Отчёт сохранён.")
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                log(e.localizedMessage ?: "Ошибка сохранения отчёта")
+            }
+        }
+    }
+
     fun verifyArchive() {
         val input = imported ?: return
         if (locked || !ready) return
@@ -234,10 +307,12 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         rule?.let { request.put("patch", it).put("enabled", it !in selected) }
         viewModelScope.launch {
             try {
-                selected = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     val array = NativeCore.request(cache, "selection", selection = request).getJSONArray("selected")
                     List(array.length()) { array.getString(it) }.toSet()
                 }
+                if (selected != result) { report = null; step = 0; total = 0; status = "" }
+                selected = result
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 log(e.localizedMessage ?: "Ошибка выбора патча")

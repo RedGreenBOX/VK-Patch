@@ -29,6 +29,19 @@ object NativeCore {
         return decode(bytes)
     }
 
+    fun analyze(cache: File, files: File, input: File, selected: Set<String>, onProgress: (JSONObject) -> Unit): JSONObject {
+        check(apiVersion() == 1) { "Несовместимая версия ядра" }
+        val host = AndroidToolHost(cache, files, onProgress)
+        val tools = JSONObject().put("apktool", "apktool").put("zipalign", "zipalign")
+            .put("apksigner", "apksigner").put("keytool", "keytool")
+        val run = JSONObject().put("input", input.absolutePath).put("selected", org.json.JSONArray(selected.sorted()))
+            .put("tools", tools).put("scanWorkers", 2)
+        val request = JSONObject().put("version", 1).put("operation", "run").put("run", run)
+        val bytes = executeHosted(request.toString().encodeToByteArray(), host.configuration().toString().encodeToByteArray(), host)
+            ?: error("Ядро не вернуло ответ")
+        return decode(bytes).getJSONObject("report")
+    }
+
     private fun decode(bytes: ByteArray): JSONObject {
         val response = JSONObject(bytes.decodeToString())
         check(response.getInt("version") == 1) { "Несовместимый ответ ядра" }

@@ -14,7 +14,7 @@ the workspace scrolls vertically and the action row remains at the bottom.
   native log export and persisted appearance/journal preferences.
 - Five matching settings sections; real appearance, journal, core diagnostics and
   stale workspace cleanup actions. Unsupported processing options are clearly labeled.
-- Analysis, modification, signing, full settings, update indicator, report export,
+- Modification, signing, full settings, update indicator,
   advanced patch options and real device verification are not implemented yet.
   Disabled processing actions do not claim a successful patch.
 - No server, no Internet permission, no duplicated APK parsing or rule catalog.
@@ -39,8 +39,8 @@ release and an assembled APK is not proof of on-device execution.
 The new Android host ABI invokes only explicitly advertised tools. ZIP verification
 checks every entry's decompressed size and CRC, and split packaging uses stored
 entries. No desktop process, shell, or third-party ZIP binary is needed. The
-CRC action is not an APK signature or safety check. Apktool, Zipalign, APKSigner
-and Keytool are not advertised or enabled yet; full analysis/modification stays
+CRC action is not an APK signature or safety check. Zipalign, APKSigner
+and Keytool are not advertised or enabled yet; full modification stays
 unavailable until these tools have real implementations and integration tests.
 
 ## Experimental mobile DEX adapter
@@ -54,3 +54,7 @@ content unless the Swift engine changes them. Unexpected DEX format changes
 and unsafe paths fail closed. AAPT2 is deliberately not invoked. Desktop
 Apktool 3.0.3 remains unchanged. Rebuilding does not produce a signed or aligned
 APK; the existing core verification and signing stages remain required.
+
+The experimental Analyze APK action calls the shared Swift pipeline with no
+output path, receives actual stage/progress events, and exports its JSON report.
+No APK is modified. Runtime/CI and device compatibility have not yet been verified.
