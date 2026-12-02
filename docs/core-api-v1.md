@@ -37,3 +37,9 @@ The core validates profile membership and applies the same mutually exclusive
 choices as StudioSession. Preview includes at most one raster icon (base64, up to
 2 MiB), identity and native-library availability. Cleanup sweeps only stale,
 unlocked workspaces under the configured root.
+
+Hosted clients may request `diagnose` to obtain the existing six ToolCheck
+records (id, title, state, detail). A `notChecked` result is not a successful
+execution. Run responses also include a `summary` object with the shared
+compatibility decisions, signing lines and up to 500 diagnostic lines; the
+original full structured report remains unchanged for export.

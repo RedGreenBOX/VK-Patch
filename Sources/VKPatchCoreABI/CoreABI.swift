@@ -128,7 +128,7 @@ public func vkpatch_core_android_execute(_ request: UnsafePointer<CChar>?,
           config.cacheDirectory.hasPrefix("/"), config.filesDirectory.hasPrefix("/"),
           let toolCallback,
           var parsed = try? JSONDecoder().decode(CoreAPI.Request.self, from: Data(json.utf8)),
-          ["archiveCheck", "run", "tools"].contains(parsed.operation) else { return nil }
+          ["archiveCheck", "run", "tools", "diagnose"].contains(parsed.operation) else { return nil }
 
     let supported: Set<String> = ["apktool", "zipalign", "apksigner", "keytool", "zip", "unzip"]
     guard config.available.isSubset(of: supported) else { return nil }

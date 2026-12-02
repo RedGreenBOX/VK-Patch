@@ -1,7 +1,7 @@
 import Foundation
 
-public struct ToolCheck: Identifiable, Sendable {
-    public enum State: Sendable { case passed, failed, notChecked }
+public struct ToolCheck: Identifiable, Codable, Sendable {
+    public enum State: String, Codable, Sendable { case passed, failed, notChecked }
     public let id: String
     public let title: String
     public let state: State

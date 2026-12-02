@@ -53,6 +53,39 @@ public enum CoreAPI {
         public var selected: [Patch]? = nil
         public var preview: Preview? = nil
         public var cleanup: Cleanup? = nil
+        public var summary: ReportSummary? = nil
+        public var checks: [ToolCheck]? = nil
+    }
+
+    /// Display-ready values computed by the same policy as the macOS studio.
+    public struct ReportSummary: Codable, Sendable {
+        public let analysisSummary: String
+        public let canApply: Bool
+        public let canPublish: Bool
+        public let compatiblePatches: [Patch]
+        public let excludedPatches: [Patch]
+        public let signingLines: [String]
+        public let diagnosticLines: [String]
+        public init(_ report: Report) {
+            analysisSummary = report.analysisSummary
+            canApply = report.canApply
+            canPublish = report.canPublish
+            compatiblePatches = report.compatiblePatches
+            excludedPatches = report.excludedPatches
+            signingLines = report.signingLines
+            diagnosticLines = Array(report.diagnosticLines.prefix(500))
+        }
+    }
+
+    private final class CheckCollector: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [ToolCheck] = []
+        func append(_ item: ToolCheck) {
+            lock.lock(); defer { lock.unlock() }; items.append(item)
+        }
+        func snapshot() -> [ToolCheck] {
+            lock.lock(); defer { lock.unlock() }; return items
+        }
     }
 
     public struct SelectionRequest: Codable, Sendable {
@@ -138,6 +171,7 @@ public enum CoreAPI {
         guard request.version == version else { throw PatchError("Unsupported core API version") }
         var identity: APKIdentity?, report: Report?, profiles: [Profile]?, tools: Tools?
         var selected: [Patch]?, preview: Preview?, cleanup: Cleanup?
+        var checks: [ToolCheck]?
         switch request.operation {
         case "selection":
             guard let change = request.selection, let profile = ApplicationProfile(rawValue: change.package),
@@ -186,6 +220,10 @@ public enum CoreAPI {
                 }
             try runtime.checkCancellation()
             progress(Progress(Event(step: 1, total: 1, message: "Проверка CRC завершена.")))
+        case "diagnose":
+            let collector = CheckCollector()
+            try Pipeline.diagnose(tools: runtime.toolchain.discover(), runtime: runtime) { collector.append($0) }
+            checks = collector.snapshot()
         case "tools":
             tools = runtime.toolchain.discover()
         case "identify":
@@ -206,7 +244,7 @@ public enum CoreAPI {
             report = try run(runRequest, runtime: runtime) { progress(Progress($0)) }
         default: throw PatchError("Unknown core API operation")
         }
-        return Response(version: version, ok: true, error: nil, identity: identity, report: report, profiles: profiles, tools: tools, selected: selected, preview: preview, cleanup: cleanup)
+        return Response(version: version, ok: true, error: nil, identity: identity, report: report, profiles: profiles, tools: tools, selected: selected, preview: preview, cleanup: cleanup, summary: report.map(ReportSummary.init), checks: checks)
     }
 
     public static func executeJSON(_ data: Data, runtime: PatchRuntime = .desktop,
