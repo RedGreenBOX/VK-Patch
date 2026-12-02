@@ -42,3 +42,15 @@ entries. No desktop process, shell, or third-party ZIP binary is needed. The
 CRC action is not an APK signature or safety check. Apktool, Zipalign, APKSigner
 and Keytool are not advertised or enabled yet; full analysis/modification stays
 unavailable until these tools have real implementations and integration tests.
+
+## Experimental mobile DEX adapter
+
+The mobile host implements Apktool's restricted raw-resource decode/build contract
+using Google's Smali/Baksmali 3.0.9, compiled into the Android app (Apache-2.0;
+https://github.com/google/smali/tree/3.0.9). This is not a full port of Apktool.
+DEX files are processed sequentially with at most two worker threads and a
+per-DEX heap-based limit; raw ZIP entries retain their compression method and
+content unless the Swift engine changes them. Unexpected DEX format changes
+and unsafe paths fail closed. AAPT2 is deliberately not invoked. Desktop
+Apktool 3.0.3 remains unchanged. Rebuilding does not produce a signed or aligned
+APK; the existing core verification and signing stages remain required.

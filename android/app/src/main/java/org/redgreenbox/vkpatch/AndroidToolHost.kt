@@ -8,7 +8,8 @@ import java.io.File
 class AndroidToolHost(cache: File, files: File, private val progress: (JSONObject) -> Unit) {
     private val cacheRoot = cache.canonicalFile
     private val filesRoot = files.canonicalFile
-    private val available = setOf("zip", "unzip")
+    private val dexTools = AndroidDexTools()
+    private val available = setOf("zip", "unzip", "apktool")
 
     fun configuration(): JSONObject = JSONObject()
         .put("cacheDirectory", cacheRoot.path)
@@ -35,6 +36,24 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
             val array = command.getJSONArray("arguments")
             val args = List(array.length()) { array.getString(it) }
             when (tool) {
+                "apktool" -> {
+                    when {
+                        args == listOf("v") -> log.appendText("VK-Patch raw Smali adapter 3.0.9 (experimental)\n")
+                        args.size == 9 && args[0] == "d" && args[1] == "--jobs" &&
+                            args[3] == "-p" && args[5] == "-o" && args[7] == "--no-res" -> {
+                            dexTools.decode(privateFile(args[8]), privateFile(args[6]), privateFile(args[4]), args[2].toInt()) {
+                                log.appendText(it + "\n")
+                            }
+                        }
+                        args.size == 8 && args[0] == "b" && args[1] == "--jobs" &&
+                            args[3] == "-p" && args[5] == "-o" -> {
+                            dexTools.rebuild(privateFile(args[7]), privateFile(args[6]), privateFile(args[4]), args[2].toInt()) {
+                                log.appendText(it + "\n")
+                            }
+                        }
+                        else -> error("Неподдерживаемая команда мобильного Smali-адаптера")
+                    }
+                }
                 "unzip" -> {
                     require(args.size == 2 && args[0] == "-tq")
                     val count = AndroidArchiveTools.verify(privateFile(args[1]))
