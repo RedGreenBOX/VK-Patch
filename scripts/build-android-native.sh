@@ -10,7 +10,11 @@ if [[ -n "$sdk_setup" ]]; then bash "$sdk_setup"; fi
 PKG_CONFIG_LIBDIR=/nonexistent PKG_CONFIG_PATH= swift build --build-system native \
     --product VKPatchCoreABI --swift-sdk swift-6.4.3-RELEASE_android \
     --triple aarch64-unknown-linux-android28 -c release
-core=".build/aarch64-unknown-linux-android28/release/libVKPatchCoreABI.so"
+# SwiftPM target-directory spelling can differ by build-system version.
+core_dir="$(PKG_CONFIG_LIBDIR=/nonexistent PKG_CONFIG_PATH= swift build --build-system native \
+    --product VKPatchCoreABI --swift-sdk swift-6.4.3-RELEASE_android \
+    --triple aarch64-unknown-linux-android28 -c release --show-bin-path)"
+core="$core_dir/libVKPatchCoreABI.so"
 test -f "$core"
 ndk="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
 stage="$(mktemp -d)"

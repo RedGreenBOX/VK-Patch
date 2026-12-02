@@ -26,13 +26,13 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
-    testImplementation("junit:junit:4.13.2")
-    implementation("com.android.tools.build:apksig:8.13.2")
-    implementation("org.bouncycastle:bcpkix-jdk18on:1.81")
+    testImplementation(libs.junit)
+    implementation(libs.apksig)
+    implementation(libs.bcpkix)
     // In-process DEX tools; no desktop JDK, CLI entry point or AAPT2.
-    implementation("com.android.tools.smali:smali:3.0.9")
-    implementation("com.android.tools.smali:smali-baksmali:3.0.9")
-    implementation("com.android.tools.smali:smali-dexlib2:3.0.9")
+    implementation(libs.smali)
+    implementation(libs.baksmali)
+    implementation(libs.dexlib2)
     implementation(platform("androidx.compose:compose-bom:2025.10.00"))
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.ui:ui")

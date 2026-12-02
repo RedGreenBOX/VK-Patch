@@ -1,0 +1,14 @@
+# Versions shared by the Android app and independent JVM tool tests.
+[versions]
+smali = "3.0.9"
+apksig = "8.13.2"
+bouncycastle = "1.81"
+junit = "4.13.2"
+
+[libraries]
+smali = { module = "com.android.tools.smali:smali", version.ref = "smali" }
+baksmali = { module = "com.android.tools.smali:smali-baksmali", version.ref = "smali" }
+dexlib2 = { module = "com.android.tools.smali:smali-dexlib2", version.ref = "smali" }
+apksig = { module = "com.android.tools.build:apksig", version.ref = "apksig" }
+bcpkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
+junit = { module = "junit:junit", version.ref = "junit" }

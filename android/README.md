@@ -99,3 +99,19 @@ published output file. The document picker creates a separate destination;
 export cannot target the selected source URI. The original developer signature
 is not preserved. No installation is performed automatically. The new path
 is implemented in source but has not passed CI or on-device verification.
+
+## Fast tool validation without Android SDK
+
+On a host with JDK 17 and Gradle 8.13, run:
+
+```sh
+gradle -p android/tools-check test
+```
+
+This standalone build uses the same production Kotlin source files and shared
+library versions as the app. It exercises ZIP/CRC, alignment, Smali round-trip,
+APK signing and private-key generation without building JNI or downloading a
+Swift Android SDK. It is the first validation step in Android CI. It does not
+replace Android compilation or on-device validation. If all hosted workflows
+fail before their first step with no runner, inspect the Actions run summary
+and organization billing/budgets or Actions restrictions before retrying.

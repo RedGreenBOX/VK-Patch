@@ -24,6 +24,15 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Test mobile tools without Android SDK or Swift
+        run: gradle --no-daemon -p android/tools-check test
       - uses: swift-actions/setup-swift@v3
         with:
           swift-version: '6.4.3'
@@ -42,14 +51,14 @@ jobs:
           version="$(sed -n 's/^Pkg.Revision = //p' "$ndk/source.properties" | tr -d '\r')"
           ln -sfn "$ndk" "$ANDROID_HOME/ndk/$version"
       - name: Build native libraries
-        run: bash scripts/build-android-native.sh
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.13'
+        run: |
+          # Use a private NDK-only SDK for Swift discovery. Keep the runner's
+          # actual Android SDK intact for the subsequent Gradle build.
+          private_sdk="$RUNNER_TEMP/swift-android-sdk"
+          version="$(sed -n 's/^Pkg.Revision = //p' "$ANDROID_NDK_HOME/source.properties" | tr -d '\r')"
+          mkdir -p "$private_sdk/ndk"
+          ln -sfn "$ANDROID_NDK_HOME" "$private_sdk/ndk/$version"
+          ANDROID_HOME="$private_sdk" ANDROID_SDK_ROOT="$private_sdk" bash scripts/build-android-native.sh
       - name: Install Android SDK
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
       - name: Assemble development APK
