@@ -38,10 +38,12 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
                             SettingsPanel("Результат обработки") {
                                 Text("Сохранение через системный диалог Android.", style = MaterialTheme.typography.bodySmall)
                                 Text("Исходный APK никогда не перезаписывается.")
-                                Text("Результат сохраняется отдельно после проверок ядра.", style = MaterialTheme.typography.bodySmall)
+                                JournalToggle("Предлагать сохранение сразу","Открыть системный диалог после успешной обработки.",model.promptSave) { model.setProcessingPreference("promptSave",it) }
+                                Text("При отмене диалога проверенный результат можно сохранить вручную.", style = MaterialTheme.typography.bodySmall)
                             }
                             SettingsPanel("Безопасность обработки") {
-                                Text("Проверки совместимости находятся в общем ядре.")
+                                JournalToggle("Только совместимые по умолчанию","При выключении требуется совпадение всех выбранных категорий.",model.compatibleByDefault) { model.setProcessingPreference("compatibleByDefault",it) }
+                                Text("Проверки совместимости находятся в общем ядре. Универсальный аудит использует собственное подтверждение SHA-256.")
                                 Text("Модификация и подпись подключены экспериментально.", style = MaterialTheme.typography.bodySmall)
                             }
                         }

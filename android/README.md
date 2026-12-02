@@ -192,3 +192,9 @@ cache just like hosted processing; Smali assembly uses the explicit worker limit
 Disabling a 2GIS parent option clears its dependent choices; changing a patch
 selection invalidates a prior dynamic analysis. The pipeline's own strict source
 checks remain mandatory.
+
+The main settings include persisted save-prompt and compatible-only preferences.
+Strict processing remains the default; the footer offers an explicit strict
+run even when compatible-only is selected. Android SAF cannot safely emulate
+macOS saving beside an arbitrary source URI; verified results use a separate
+system document picker. Dismissing that picker retains the verified cache file.

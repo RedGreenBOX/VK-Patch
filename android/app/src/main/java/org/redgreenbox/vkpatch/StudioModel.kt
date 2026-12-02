@@ -55,6 +55,22 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     var reportSummary by mutableStateOf<JSONObject?>(null)
         private set
+    var promptSave by mutableStateOf(prefs.getBoolean("promptSave",true))
+        private set
+    var compatibleByDefault by mutableStateOf(prefs.getBoolean("compatibleByDefault",false))
+        private set
+    var savePrompt by mutableStateOf(false)
+        private set
+    fun consumeSavePrompt() { savePrompt = false }
+    fun setProcessingPreference(key: String,value: Boolean) {
+        if (locked) return
+        when (key) {
+            "promptSave" -> promptSave = value
+            "compatibleByDefault" -> compatibleByDefault = value
+            else -> return
+        }
+        prefs.edit().putBoolean(key,value).apply()
+    }
     var workers by mutableIntStateOf(prefs.getInt("workers",0).takeIf { it in 0..2 } ?: 0)
         private set
     val cpuCount = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
@@ -162,6 +178,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         return "$stem-patched.$suffix"
     }
     private fun discardOutput() {
+        savePrompt = false
         output?.delete()
         output = null
     }
@@ -195,6 +212,8 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     fun resetPreferences() {
         if (locked) return
         setWorkers(0)
+        setProcessingPreference("promptSave",true)
+        setProcessingPreference("compatibleByDefault",false)
         setAppearance("system")
         for (key in listOf("followJournal", "animateJournal", "journalTimestamps")) setJournalOption(key, true)
     }
@@ -367,7 +386,8 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun analyze() = process(false)
-    fun modify() = process(true)
+    fun modify() = process(true, compatibleByDefault && !universalMode)
+    fun modifyStrict() = process(true,false)
     fun modifyCompatible() { if (canModifyCompatible) process(true,true) }
     private fun process(modify: Boolean, compatibleOnly: Boolean = false) {
         val input = imported ?: return
@@ -441,6 +461,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         "Ядро не опубликовало проверенный APK/APKS. Изучите отчёт."
                     }
                     output = completed
+                    savePrompt = promptSave
                     target = null
                     status = "Готово: проверенный файл можно сохранить."
                 } else {

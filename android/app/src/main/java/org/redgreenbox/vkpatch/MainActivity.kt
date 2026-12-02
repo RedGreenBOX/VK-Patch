@@ -56,12 +56,20 @@ private fun Studio(model: StudioModel) {
         var updates by rememberSaveable { mutableStateOf(false) }
         var rules by rememberSaveable { mutableStateOf(false) }
         var confirmModify by remember { mutableStateOf(false) }
+        var strictModify by remember { mutableStateOf(false) }
+        var actionsMenu by remember { mutableStateOf(false) }
         var confirmCompatible by remember { mutableStateOf(false) }
         var reportDetails by rememberSaveable { mutableStateOf(false) }
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(model::open) }
         val saveLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri -> uri?.let(model::exportJournal) }
         val saveReport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> uri?.let(model::exportReport) }
         val saveOutput = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri -> uri?.let(model::exportOutput) }
+        LaunchedEffect(model.savePrompt,model.locked) {
+            if (model.savePrompt && !model.locked && model.hasOutput) {
+                model.consumeSavePrompt()
+                saveOutput.launch(model.outputName)
+            }
+        }
         Box(Modifier.fillMaxSize().background(if (dark) Color(0xFF141620) else Color(0xFFECF1FC))) {
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Blue.copy(alpha = .23f), Color.Transparent, Violet.copy(alpha = .22f)))))
             Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Cyan.copy(alpha = .13f), Color.Transparent), radius = 800f)))
@@ -185,7 +193,13 @@ private fun Studio(model: StudioModel) {
                     StageTrack(model)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = model::analyze, enabled = model.canAnalyze, modifier = Modifier.weight(1f)) { Text("Анализ APK") }
-                        Box(Modifier.weight(1f)) { Primary(if (model.busy) "Обработка…" else "Модифицировать", model.canModify) { confirmModify = true } }
+                        Box(Modifier.weight(1f)) { Primary(if (model.busy) "Обработка…" else "Модифицировать", model.canModify) { strictModify = false; confirmModify = true } }
+                        Box {
+                            TextButton(onClick = { actionsMenu = true },enabled = model.canModify && !model.universalMode,contentPadding = PaddingValues(0.dp),modifier = Modifier.width(48.dp)) { Text("⋯",fontSize = 22.sp) }
+                            DropdownMenu(actionsMenu,{ actionsMenu = false }) {
+                                DropdownMenuItem(text = { Text("Требовать совпадения всех категорий") },onClick = { actionsMenu = false; strictModify = true; confirmModify = true })
+                            }
+                        }
                     }
                 }
             }
@@ -199,8 +213,8 @@ private fun Studio(model: StudioModel) {
             dismissButton = { TextButton(onClick = { confirmCompatible = false }) { Text("Отмена") } })
         if (confirmModify) AlertDialog(onDismissRequest = { confirmModify = false },
             title = { Text("Модифицировать APK?") },
-            text = { Text("Исходный файл сохраняется. Результат будет подписан локальным ключом; обновить установленное приложение с другим сертификатом нельзя.") },
-            confirmButton = { TextButton(onClick = { confirmModify = false; model.modify() }, enabled = model.canModify) { Text("Модифицировать") } },
+            text = { Text((if (!model.universalMode && model.compatibleByDefault && !strictModify) "Будут применены только подтверждённые совместимые категории. " else "Требуется полное совпадение выбранных правил. ") + "Исходный файл сохраняется. Результат будет подписан локальным ключом; обновить установленное приложение с другим сертификатом нельзя.") },
+            confirmButton = { TextButton(onClick = { confirmModify = false; if (strictModify) model.modifyStrict() else model.modify() }, enabled = model.canModify) { Text("Модифицировать") } },
             dismissButton = { TextButton(onClick = { confirmModify = false }) { Text("Отмена") } })
         if (rules) Dialog(onDismissRequest = { rules = false }) {
             Surface(shape = RoundedCornerShape(22.dp)) {
