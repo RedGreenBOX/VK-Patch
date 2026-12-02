@@ -74,8 +74,8 @@ struct ContentView: View {
     @State private var dropTarget = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    private var ready: Bool { !model.busy && !model.checkingTools && (model.universalAdMode ? model.canUseUniversalAds : model.profile != nil && !model.selected.isEmpty) }
-    private var readyToModify: Bool { ready && (!model.universalAdMode || model.approvedAdSHA != nil) }
+    private var ready: Bool { model.ready }
+    private var readyToModify: Bool { model.readyToModify }
     private var hasInput: Bool { model.input != nil }
     private var workspaceAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.32) }
     private var panelState: Int { model.universalAdMode && model.canUseUniversalAds ? 2 : model.profile != nil ? 1 : 0 }
@@ -314,7 +314,7 @@ struct ContentView: View {
             Label("Реклама и приватность", systemImage: "magnifyingglass").font(.headline)
             Text("Без привязки к пакету и версии APK").font(.caption).foregroundStyle(.secondary)
             if model.profile != nil {
-                Button("Вернуться к пресетам") { model.universalAdMode = false; model.universalCategories = []; model.report = nil; model.output = nil }
+                Button("Вернуться к пресетам") { model.setUniversalMode(false) }
                     .buttonStyle(.bordered).disabled(model.busy || model.checkingTools)
             }
             Divider()
@@ -336,8 +336,7 @@ struct ContentView: View {
                     ForEach(categories) { item in
                         VStack(alignment: .leading, spacing: 3) {
                             Toggle(isOn: Binding(get: { model.universalCategories.contains(item.category) }, set: { enabled in
-                                if enabled { model.universalCategories.insert(item.category) }
-                                else { model.universalCategories.remove(item.category) }
+                                model.setUniversalCategory(item.category, enabled: enabled)
                             })) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.category.title + " · " + String(item.available)).font(.caption)
@@ -347,7 +346,7 @@ struct ContentView: View {
                                 .disabled(item.available == 0 || model.busy || model.report?.analysisOnly != true)
                         }
                     }
-                    let selectedCount = categories.filter { model.universalCategories.contains($0.category) }.reduce(0) { $0 + $1.available }
+                    let selectedCount = model.selectedUniversalCallCount
                     Text("Выбрано вызовов: \(selectedCount) · для проверки: \(ads.reviewCalls)").font(.caption.monospacedDigit())
                 }
                 else { Text("Найдено: \(ads.patchableCalls) · для проверки: \(ads.reviewCalls)").font(.caption.monospacedDigit()) }
@@ -376,12 +375,12 @@ struct ContentView: View {
                 preset("Рекомендуемые", icon: "checkmark.shield",
                        detail: "Подбор для этого приложения",
                        active: model.selected == model.profile?.recommended) {
-                    model.selected = model.profile?.recommended ?? []
+                    model.selectRecommended()
                 }
                 preset("Все патчи", icon: "square.stack.3d.up",
                        detail: "Расширенная обработка",
                        active: model.selected == model.allCompatibleSelection) {
-                    model.selected = model.allCompatibleSelection
+                    model.selectAllCompatible()
                 }
                 preset("Настроить", icon: "slider.horizontal.3",
                        detail: "Выбор отдельных правил",
@@ -390,7 +389,7 @@ struct ContentView: View {
                 }
             }.disabled(model.busy || model.checkingTools)
             if model.canUseUniversalAds {
-                Button { model.universalAdMode = true; model.universalCategories = []; model.report = nil; model.output = nil } label: {
+                Button { model.setUniversalMode(true) } label: {
                     Label("Универсальный аудит приватности", systemImage: "magnifyingglass")
                 }.buttonStyle(.bordered).disabled(model.busy || model.checkingTools)
             }
@@ -632,20 +631,16 @@ struct ContentView: View {
                 Text("\(model.selected.count) / \(model.availablePatches.count)").monospacedDigit().foregroundStyle(.secondary)
             }
             HStack {
-                Button("Все") { model.selected = model.allCompatibleSelection }
-                Button("Рекомендуемые") { model.selected = model.profile?.recommended ?? [] }
-                Button("Снять все") { model.selected.removeAll() }
+                Button("Все") { model.selectAllCompatible() }
+                Button("Рекомендуемые") { model.selectRecommended() }
+                Button("Снять все") { model.clearSelection() }
                 Spacer()
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(model.availablePatches) { patch in
                         Toggle(isOn: Binding(get: { model.selected.contains(patch) }, set: { enabled in
-                            if enabled {
-                                if patch == .vkOldDesign { model.selected.remove(.vkNewDesign) }
-                                if patch == .vkNewDesign { model.selected.remove(.vkOldDesign) }
-                                model.selected.insert(patch)
-                            } else { model.selected.remove(patch) }
+                            model.setPatch(patch, enabled: enabled)
                         })) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(patch.title).font(.subheadline.weight(.medium))

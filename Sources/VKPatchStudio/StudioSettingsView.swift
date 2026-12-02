@@ -55,11 +55,9 @@ struct StudioSettingsView: View {
     var isSheet = false
     @State private var section: Section = .general
     @State private var confirmReset = false
-    @State private var cleaning = false
-    @State private var cleanupMessage: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var locked: Bool { model.busy || model.checkingTools }
+    private var locked: Bool { model.locked }
     private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev" }
 
     var body: some View {
@@ -102,8 +100,7 @@ struct StudioSettingsView: View {
         .frame(width: 780, height: 565)
         .confirmationDialog("Восстановить настройки по умолчанию?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Сбросить настройки", role: .destructive) {
-                model.preferences = StudioPreferences()
-                model.resetToolChecks()
+                model.resetPreferences()
             }
             Button("Отмена", role: .cancel) {}
         } message: { Text("Ключ подписи, исходные APK, результаты и журнал не удаляются.") }
@@ -249,7 +246,7 @@ struct StudioSettingsView: View {
                 Text("Проверка Java, Apktool и инструментов подписи без декомпиляции APK. AAPT2 не требуется для штатной обработки и не запускается. Никаких изменений системной защиты.")
                     .font(.caption).foregroundStyle(.secondary)
                 if model.checkingTools || !model.toolChecks.isEmpty {
-                    let passed = model.toolChecks.filter { $0.state == .passed }.count
+                    let passed = model.passedToolCount
                     ProgressView(value: Double(model.toolChecks.count), total: 6)
                     Text("Проверено \(model.toolChecks.count) из 6 · Успешный запуск: \(passed)")
                         .font(.caption).monospacedDigit()
@@ -326,8 +323,7 @@ struct StudioSettingsView: View {
                 Toggle("Использовать собственные инструменты", isOn: Binding(
                     get: { model.preferences.customTools != nil },
                     set: { enabled in
-                        model.preferences.customTools = enabled ? Tools.discover() : nil
-                        model.resetToolChecks()
+                        model.setCustomToolsEnabled(enabled)
                     })).toggleStyle(StudioRowToggleStyle(switchAppearance: true))
                 Text("Автоматический режим заново определяет расположение встроенного комплекта при каждом запуске. Ручной режим предназначен для опытных пользователей.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -337,8 +333,7 @@ struct StudioSettingsView: View {
                     toolPath("Zipalign", \.zipalign)
                     toolPath("Keytool", \.keytool)
                     Button("Вернуть автоматический выбор") {
-                        model.preferences.customTools = nil
-                        model.resetToolChecks()
+                        model.setCustomToolsEnabled(false)
                     }
                 }
             }.disabled(locked)
@@ -349,16 +344,11 @@ struct StudioSettingsView: View {
                         Text("Только старые неактивные рабочие каталоги.").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(cleaning ? "Очистка…" : "Очистить") {
-                        cleaning = true
-                        Task {
-                            let result = await Task.detached(priority: .utility) { Pipeline.cleanupStaleWorkspaces() }.value
-                            cleanupMessage = "Удалено: \(result.removed) · Ошибок: \(result.failed)"
-                            cleaning = false
-                        }
-                    }.disabled(locked || cleaning)
+                    Button(model.cleaning ? "Очистка…" : "Очистить") {
+                        model.cleanWorkspaces()
+                    }.disabled(locked || model.cleaning)
                 }
-                if let cleanupMessage { Text(cleanupMessage).font(.caption).foregroundStyle(.secondary) }
+                if let cleanupMessage = model.cleanupMessage { Text(cleanupMessage).font(.caption).foregroundStyle(.secondary) }
                 Divider()
                 Button("Сбросить настройки…", role: .destructive) { confirmReset = true }.disabled(locked)
                 Text("Ключ подписи и готовые APK сохраняются.").font(.caption).foregroundStyle(.secondary)
@@ -372,15 +362,13 @@ struct StudioSettingsView: View {
                 TextField("Абсолютный путь", text: Binding(
                     get: { model.preferences.customTools?[keyPath: keyPath] ?? "" },
                     set: { value in
-                        model.preferences.customTools?[keyPath: keyPath] = value
-                        model.resetToolChecks()
+                        model.setToolPath(keyPath, value: value)
                     })).font(.system(.caption, design: .monospaced))
                 Button {
                     let panel = NSOpenPanel()
                     panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
                     if panel.runModal() == .OK, let url = panel.url {
-                        model.preferences.customTools?[keyPath: keyPath] = url.path
-                        model.resetToolChecks()
+                        model.setToolPath(keyPath, value: url.path)
                     }
                 } label: { Image(systemName: "folder") }.help("Выбрать \(label)")
             }

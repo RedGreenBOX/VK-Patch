@@ -68,69 +68,25 @@ public enum Pipeline {
     public static func totalStages(analysis: Bool) -> Int { analysis ? 3 : 8 }
     public static func cleanupStaleWorkspaces() -> CleanupResult { Workspace.sweep() }
     static func command(_ path: String, _ args: [String], log: URL, temporaryDirectory: URL? = nil, captureOutput: Bool = true, onOutput: (String) -> Void = { _ in }) throws -> String {
-        let fm = FileManager.default
-        guard !path.isEmpty, path.hasPrefix("/"), fm.isExecutableFile(atPath: path) else { throw PatchError("Не найден исполняемый инструмент: \(path.isEmpty ? "пустой путь" : path)") }
-        _ = fm.createFile(atPath: log.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: log)
-        defer { try? handle.close() }
-        let reader = try FileHandle(forReadingFrom: log)
-        defer { try? reader.close() }
-        let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = args
-        var env = ProcessInfo.processInfo.environment
-        env["PATH"] = (env["PATH"] ?? "") + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-        for key in ["UNZIP", "UNZIPOPT", "ZIP", "ZIPOPT"] { env.removeValue(forKey: key) }
-        if let temporaryDirectory { env["TMPDIR"] = temporaryDirectory.path }
-        process.environment = env; process.standardOutput = handle; process.standardError = handle; process.standardInput = FileHandle.nullDevice
-        var buffer = LiveOutputBuffer()
-        func drain() -> Bool {
-            guard let data = try? reader.read(upToCount: 65_536), !data.isEmpty else { return false }
-            if let text = buffer.receive(data), !text.isEmpty { onOutput(text) }
-            return true
-        }
-        // Wake immediately on exit instead of imposing a 150 ms minimum
-        // latency on every short-lived zip/unzip/tool process.
-        let exited = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in exited.signal() }
-        try process.run()
-        while process.isRunning {
-            if !drain() { _ = exited.wait(timeout: .now() + .milliseconds(150)) }
-        }
-        process.waitUntilExit()
-        try handle.synchronize()
-        while drain() {}
-        if let text = buffer.receive(Data(), final: true), !text.isEmpty { onOutput(text) }
-        // Most build steps stream their output and ignore the returned string.
-        // Only reread the log when a caller parses it or diagnostics need it.
-        let succeeded = process.terminationStatus == 0 && process.terminationReason == .exit
-        let text = !succeeded ? APKCommandLog.diagnostic(log) :
-            (captureOutput ? ((try? String(contentsOf:log,encoding:.utf8)) ?? "") : "")
-        guard succeeded else {
-            let name = URL(fileURLWithPath: path).lastPathComponent
-            let reason = process.terminationReason == .uncaughtSignal ? "сигнал" : "код"
-            let hint = ToolDiagnostics.hint(text).map { "\n" + $0 } ?? ""
-            // Complete subprocess output has already been streamed; don't
-            // duplicate thousands of characters in the UI error.
-            throw PatchError("\(name): \(reason) \(process.terminationStatus). Подробности в журнале." + hint)
-        }
-        return text
+        try DesktopCommandRunner().execute(path, args, log: log, temporaryDirectory: temporaryDirectory, captureOutput: captureOutput, onOutput: onOutput)
     }
-    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, musicMembersOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, universalCategories: Set<UniversalModification> = [.banners], progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, musicMembersOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, universalCategories: Set<UniversalModification> = [.banners], runtime: PatchRuntime = .desktop, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         if input.pathExtension.lowercased() == "apks" {
             guard !arm64Only, nativeOptions.isEmpty, dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning, !musicGroupPruning, !musicCompactOnly, !musicMembersOnly, !universalAds, approvedAdSHA == nil else {
                 throw PatchError("Оптимизация ARM64 и нативные патчи доступны для самостоятельного APK.")
             }
             return try runPackageSet(input: input, output: output, selected: requested, tools: tools,
-                autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, progress: progress)
+                autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, runtime: runtime, progress: progress)
         }
         return try runAPK(input: input, output: output, selected: requested, tools: tools,
             autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers,
-            arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, musicMembersOnly: musicMembersOnly, universalAds: universalAds, approvedAdSHA: approvedAdSHA, universalCategories: universalCategories, progress: progress)
+            arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, musicMembersOnly: musicMembersOnly, universalAds: universalAds, approvedAdSHA: approvedAdSHA, universalCategories: universalCategories, runtime: runtime, progress: progress)
     }
 
     private static func runAPK(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools,
                                autoSelect: Bool, compatibleOnly: Bool, scanWorkers: Int?, arm64Only: Bool = false,
                                nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil,
-                               musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, musicMembersOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, universalCategories: Set<UniversalModification> = [.banners], allowSplitBase: Bool = false, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+                               musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, musicMembersOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, universalCategories: Set<UniversalModification> = [.banners], allowSplitBase: Bool = false, runtime: PatchRuntime, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
         progress(Event(step: 0, total: total, message: "Распознавание APK по манифесту…"))
         // Validate exact paths and detect case-insensitive collisions in one
@@ -271,7 +227,7 @@ public enum Pipeline {
             let tool = URL(fileURLWithPath: path).lastPathComponent
             activity("Запуск: \(tool)")
             let start = ProcessInfo.processInfo.systemUptime
-            let result = try command(path, args, log: root.appendingPathComponent("step-\(step).log"), temporaryDirectory: temp, captureOutput: captureOutput) { text in
+            let result = try runtime.runner.execute(path, args, log: root.appendingPathComponent("step-\(step).log"), temporaryDirectory: temp, captureOutput: captureOutput) { text in
                 progress(Event(step: completed, total: total, message: text, kind: .output))
             }
             activity("Завершён: \(tool) · \(Int(ProcessInfo.processInfo.systemUptime - start)) с")
@@ -293,7 +249,7 @@ public enum Pipeline {
         }
         activity("Проверка Java и Apktool пройдена.")
         activity("Проверка CRC исходного APK…")
-        _ = try run("/usr/bin/unzip", ["-tq", input.path], -2)
+        _ = try run(runtime.unzip, ["-tq", input.path], -2)
         let decoded = root.appendingPathComponent("decoded")
         let preserveResources = true
         activity("Быстрый режим: оригинальные ресурсы сохраняются. Манифест изменяется напрямую, без AAPT2.")
@@ -487,7 +443,7 @@ public enum Pipeline {
         event(3, "Пересборка завершена. Выравнивание…")
         _ = try run(tools.zipalign, ["-P", "16", "-f", "4", unsigned.path, aligned.path], 4)
         event(4, "Подготовка локального тестового ключа…")
-        let key = try localSigningKey()
+        let key = try runtime.signingKey()
         let keyDir = key.deletingLastPathComponent()
         try fm.createDirectory(at: keyDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         if !fm.fileExists(atPath: key.path) {
@@ -512,7 +468,7 @@ public enum Pipeline {
         }
         _ = try run(tools.zipalign, ["-c", "-P", "16", "4", signed.path], 8)
         activity("Проверка CRC всех записей готового APK…")
-        _ = try run("/usr/bin/unzip", ["-tq", signed.path], 9)
+        _ = try run(runtime.unzip, ["-tq", signed.path], 9)
         let signedInventory = try APKArchive.read(signed, requireCaseInsensitivePaths:false)
         try inventory.verifyRebuilt(signedInventory, preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true || report.universalAds?.manifestChanged == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let original = markerOriginal {
@@ -591,14 +547,8 @@ public enum Pipeline {
         event(7, "Готово: \(output.lastPathComponent)")
         return report
     }
-    private static func localSigningKey() throws -> URL {
-        try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                    appropriateFor: nil, create: true)
-            .appendingPathComponent("VKPatchStudio/local-test.p12")
-    }
-
     private static func runPackageSet(input: URL, output: URL?, selected: Set<Patch>, tools: Tools,
-                                      autoSelect: Bool, compatibleOnly: Bool, scanWorkers: Int?,
+                                      autoSelect: Bool, compatibleOnly: Bool, scanWorkers: Int?, runtime: PatchRuntime,
                                       progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default
         let total = totalStages(analysis: output == nil)
@@ -618,12 +568,12 @@ public enum Pipeline {
             progress(Event(step: 0, total: total, message: "Найден базовый APK и \(package.configurations.count) конфигурационных APK.", kind: .activity))
             let report = try runAPK(input: package.base.url, output: output == nil ? nil : baseOutput,
                 selected: selected, tools: tools, autoSelect: autoSelect, compatibleOnly: compatibleOnly,
-                scanWorkers: scanWorkers, allowSplitBase: !package.configurations.isEmpty) { event in
+                scanWorkers: scanWorkers, allowSplitBase: !package.configurations.isEmpty, runtime: runtime) { event in
                     if output == nil || event.step < total - 1 { progress(event) }
                 }
             guard let output, report.canPublish else { return report }
             func log(_ name: String, _ path: String, _ args: [String]) throws -> String {
-                try command(path, args, log: root.appendingPathComponent(name + ".log"))
+                try runtime.runner.execute(path, args, log: root.appendingPathComponent(name + ".log"), temporaryDirectory: nil, captureOutput: true, onOutput: { _ in })
             }
             func fingerprints(_ url: URL, label: String) throws -> Set<String> {
                 let info = try log(label, tools.apksigner, ["verify", "--print-certs", url.path])
@@ -635,7 +585,7 @@ public enum Pipeline {
                 guard digests.count == 1 else { throw PatchError("Не удалось однозначно определить сертификат APK.") }
                 return digests
             }
-            let key = try localSigningKey()
+            let key = try runtime.signingKey()
             let sourceCerts = try package.configurations.isEmpty ? [] : fingerprints(package.base.url, label: "source-base")
             let outputCerts = try package.configurations.isEmpty ? [] : fingerprints(baseOutput, label: "signed-base")
             var members = [baseOutput]
@@ -661,8 +611,8 @@ public enum Pipeline {
             progress(Event(step: total - 1, total: total, message: "Упаковка APKS…"))
             let staged = output.deletingLastPathComponent().appendingPathComponent(".vkpatch-\(UUID().uuidString).apks")
             defer { try? fm.removeItem(at: staged) }
-            _ = try log("pack", "/usr/bin/zip", ["-0", "-q", "-j", staged.path] + members.map(\.path))
-            _ = try log("verify-package", "/usr/bin/unzip", ["-tq", staged.path])
+            _ = try log("pack", runtime.zip, ["-0", "-q", "-j", staged.path] + members.map(\.path))
+            _ = try log("verify-package", runtime.unzip, ["-tq", staged.path])
             let packed = try APKArchive.read(staged, content: .packageSet)
             guard Set(packed.entries.keys) == Set(members.map(\.lastPathComponent)) else {
                 throw PatchError("Состав собранного APKS отличается от проверенного набора.")

@@ -14,7 +14,11 @@ It is guarded for macOS; Android and Windows release adapters are not implemente
 comparison and JSON export. The SwiftUI sheet retains native dialogs and presentation.
 
 Next stages:
-- Review remaining presentation-independent predicates and actions in the views.
+- The main selection actions, mutual exclusion of design patches, settings reset,
+  custom tool paths and cleanup now live in StudioSession rather than SwiftUI.
+- PatchRuntime injects the command runner, ZIP paths and signing-key location
+  into APK/APKS processing. DesktopCommandRunner preserves existing subprocess semantics.
+- Extend runtime injection to previews, diagnostics and workspace/locking.
 - Abstract tool execution, workspace and preferences for other OS targets.
 - Define a versioned C ABI with explicit ownership and asynchronous event delivery.
 - Validate Android and Windows builds before implementing their native interfaces.

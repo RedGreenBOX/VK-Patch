@@ -45,6 +45,50 @@ import Foundation
         didSet { preferences.save() }
     }
     public var tools: Tools { preferences.tools }
+    public var locked: Bool { busy || checkingTools }
+    public var ready: Bool { !locked && (universalAdMode ? canUseUniversalAds : profile != nil && !selected.isEmpty) }
+    public var readyToModify: Bool { ready && (!universalAdMode || approvedAdSHA != nil) }
+    public var selectedUniversalCallCount: Int {
+        (report?.universalAds?.modifications ?? []).filter { universalCategories.contains($0.category) }.reduce(0) { $0 + $1.available }
+    }
+    public var passedToolCount: Int { toolChecks.filter { $0.state == .passed }.count }
+    public func selectRecommended() { selected = profile?.recommended ?? [] }
+    public func selectAllCompatible() { selected = allCompatibleSelection }
+    public func clearSelection() { selected.removeAll() }
+    public func setPatch(_ patch: Patch, enabled: Bool) {
+        if enabled {
+            if patch == .vkOldDesign { selected.remove(.vkNewDesign) }
+            if patch == .vkNewDesign { selected.remove(.vkOldDesign) }
+            selected.insert(patch)
+        } else { selected.remove(patch) }
+    }
+    public func setUniversalMode(_ enabled: Bool) {
+        universalAdMode = enabled; universalCategories = []; report = nil; output = nil
+    }
+    public func setUniversalCategory(_ category: UniversalModification, enabled: Bool) {
+        if enabled { universalCategories.insert(category) }
+        else { universalCategories.remove(category) }
+    }
+    public func resetPreferences() { preferences = StudioPreferences(); resetToolChecks() }
+    public func setCustomToolsEnabled(_ enabled: Bool) {
+        preferences.customTools = enabled ? Tools.discover() : nil
+        resetToolChecks()
+    }
+    public func setToolPath(_ keyPath: WritableKeyPath<Tools, String>, value: String) {
+        preferences.customTools?[keyPath: keyPath] = value
+        resetToolChecks()
+    }
+    public var cleaning = false { willSet { stateWillChange() } }
+    public var cleanupMessage: String? { willSet { stateWillChange() } }
+    public func cleanWorkspaces() {
+        guard !locked, !cleaning else { return }
+        cleaning = true
+        Task {
+            let result = await Task.detached(priority: .utility) { Pipeline.cleanupStaleWorkspaces() }.value
+            cleanupMessage = "Удалено: \(result.removed) · Ошибок: \(result.failed)"
+            cleaning = false
+        }
+    }
     public var checkingTools = false { willSet { stateWillChange() } }
     public var toolChecks: [ToolCheck] = [] { willSet { stateWillChange() } }
     public var toolCheckError: String? { willSet { stateWillChange() } }
@@ -124,7 +168,9 @@ import Foundation
     /// A native frontend can cache a decoded platform image when preview bytes change.
     open func presentationDidChange() {}
 
-    public init(cleanupStaleWorkspaces: Bool = true) {
+    private let runtime: PatchRuntime
+    public init(cleanupStaleWorkspaces: Bool = true, runtime: PatchRuntime = .desktop) {
+        self.runtime = runtime
         guard cleanupStaleWorkspaces else { return }
         Task {
             let result = await Task.detached(priority: .utility) { Pipeline.cleanupStaleWorkspaces() }.value
@@ -215,6 +261,7 @@ import Foundation
             }
         }
         let settings = tools, patches = universal ? Set<Patch>() : selected, target = destination
+        let runtime = self.runtime
         let arm64Only = !universal && profile == .gis && gisCanUseARM64 && gisARM64Only && !analysis
         var requestedNative: GISNativeOptions = []
         if arm64Only && (apkPresentation?.hasSupportedNativeLibrary == true || gisDynamicNative) {
@@ -250,7 +297,7 @@ import Foundation
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     defer { continuation.finish() }
-                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, musicMembersOnly: musicMembersOnly, universalAds: universal, approvedAdSHA: adApproval, universalCategories: chosenUniversalCategories) { event in
+                    return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, musicMembersOnly: musicMembersOnly, universalAds: universal, approvedAdSHA: adApproval, universalCategories: chosenUniversalCategories, runtime: runtime) { event in
                         continuation.yield(event)
                     }
                 }.value
