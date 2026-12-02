@@ -1,11 +1,5 @@
 import Foundation
-#if canImport(Glibc)
-import Glibc
-#elseif canImport(Darwin)
-import Darwin
-#elseif canImport(Bionic)
-import Bionic
-#endif
+import CPatchMapping
 
 public struct CleanupResult: Sendable {
     public var removed = 0
@@ -32,7 +26,7 @@ public struct DefaultWorkspaceProvider: PatchWorkspaceProvider {
 }
 
 final class Workspace: PatchWorkspace {
-    #if canImport(Glibc) || canImport(Darwin) || canImport(Bionic)
+    #if os(macOS) || os(Linux) || os(Android)
     let root: URL
     private let lockFD: Int32
     private var closed = false
@@ -43,10 +37,7 @@ final class Workspace: PatchWorkspace {
     }
 
     private static func privateDirectory(_ url: URL) -> Bool {
-        var info = stat()
-        guard lstat(url.path, &info) == 0 else { return false }
-        return (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) &&
-            info.st_uid == geteuid() && (info.st_mode & 0o077) == 0
+        url.path.withCString { vkpatch_posix_private_directory($0) != 0 }
     }
 
     private static func prepare(_ base: URL) throws {
@@ -62,14 +53,8 @@ final class Workspace: PatchWorkspace {
     }
 
     private static func acquire(_ url: URL) -> Int32? {
-        let fd = open(url.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
-        guard fd >= 0 else { return nil }
-        var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              info.st_uid == geteuid(), info.st_nlink == 1, flock(fd, LOCK_EX | LOCK_NB) == 0 else {
-            _ = close(fd); return nil
-        }
-        return fd
+        let fd = url.path.withCString { vkpatch_posix_workspace_lock($0) }
+        return fd >= 0 ? fd : nil
     }
 
     init(base: URL = Workspace.base()) throws {
@@ -93,7 +78,7 @@ final class Workspace: PatchWorkspace {
     @discardableResult func cleanup() -> Bool {
         guard !closed else { return true }
         closed = true
-        defer { _ = close(lockFD) }
+        defer { vkpatch_posix_close(lockFD) }
         guard CaseSensitiveWorkspace.detachIfNeeded(in: root) else { return false }
         do { try FileManager.default.removeItem(at: root); return true }
         catch { return false }
@@ -111,7 +96,7 @@ final class Workspace: PatchWorkspace {
                       let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                       now.timeIntervalSince(date) >= max(1, olderThan),
                       let fd = acquire(url.appendingPathComponent(".lock")) else { continue }
-                defer { _ = close(fd) }
+                defer { vkpatch_posix_close(fd) }
                 guard CaseSensitiveWorkspace.detachIfNeeded(in: url) else { result.failed += 1; continue }
                 do { try fm.removeItem(at: url); result.removed += 1 }
                 catch { result.failed += 1 }

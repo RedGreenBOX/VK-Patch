@@ -75,8 +75,12 @@ jobs:
           & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install zlib:x64-windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $root = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows"
-          # The portable CZlib module links against z; vcpkg calls it zlib.
-          Copy-Item "$root/lib/zlib.lib" "$root/lib/z.lib" -Force
+          # vcpkg zlib versions may name the import library zlib, zlib1 or z.
+          $libs = @(Get-ChildItem "$root/lib" -File -Filter "*.lib")
+          $libs | Select-Object Name, Length | Format-Table
+          $import = @($libs | Where-Object { $_.Name -in @("z.lib","zlib.lib","zlib1.lib","zlibstatic.lib","zlibwapi.lib") })
+          if ($import.Count -ne 1) { throw "Expected one zlib import library; found $($import.Count)" }
+          if ($import[0].Name -ne "z.lib") { Copy-Item $import[0].FullName "$root/lib/z.lib" -Force }
           "VKPATCH_ZLIB=$root" >> $env:GITHUB_ENV
           "$root/bin" >> $env:GITHUB_PATH
       - name: Compile Windows DLL

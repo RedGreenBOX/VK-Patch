@@ -43,6 +43,71 @@ void vkpatch_mapping_unmap(void *view) {
     if (view) UnmapViewOfFile(view);
 }
 #else
-/* POSIX keeps the existing Swift mmap implementation. */
-typedef int vkpatch_mapping_posix_translation_unit;
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <sys/file.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+int vkpatch_posix_mapping_create(char *path_template) {
+    if (!path_template) return -1;
+    int fd = mkstemp(path_template);
+    if (fd < 0) return -1;
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 || unlink(path_template) != 0) {
+        close(fd);
+        unlink(path_template);
+        return -1;
+    }
+    return fd;
+}
+
+int vkpatch_posix_mapping_write(int fd, const void *bytes, size_t count) {
+    if (fd < 0 || (!bytes && count)) return 0;
+    const unsigned char *cursor = bytes;
+    while (count) {
+        size_t chunk = count > 65536 ? 65536 : count;
+        ssize_t written = write(fd, cursor, chunk);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) return 0;
+        cursor += written;
+        count -= (size_t)written;
+    }
+    return 1;
+}
+
+void *vkpatch_posix_mapping_view(int fd, size_t size) {
+    struct stat info;
+    if (fd < 0 || !size || fstat(fd, &info) != 0 || info.st_size < 0 ||
+        (uint64_t)info.st_size != (uint64_t)size) return NULL;
+    void *view = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    return view == MAP_FAILED ? NULL : view;
+}
+
+void vkpatch_posix_mapping_unmap(void *view, size_t size) {
+    if (view && size) munmap(view, size);
+}
+
+void vkpatch_posix_close(int fd) { if (fd >= 0) close(fd); }
+
+int vkpatch_posix_private_directory(const char *path) {
+    struct stat info;
+    return path && lstat(path, &info) == 0 && S_ISDIR(info.st_mode) &&
+           info.st_uid == geteuid() && (info.st_mode & 0077) == 0;
+}
+
+int vkpatch_posix_workspace_lock(const char *path) {
+    if (!path) return -1;
+    int fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return -1;
+    struct stat info;
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
+        info.st_uid != geteuid() || info.st_nlink != 1 ||
+        flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
 #endif
