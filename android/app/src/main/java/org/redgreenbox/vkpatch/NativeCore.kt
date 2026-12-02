@@ -20,6 +20,14 @@ object NativeCore {
         return decode(bytes)
     }
 
+    fun parseAndroidRelease(cache: File, metadata: String): JSONObject {
+        check(apiVersion() == 1)
+        val request = JSONObject().put("version",1).put("operation","androidRelease").put("releaseMetadata",metadata)
+        val bytes = read(request.toString().encodeToByteArray(),cache.absolutePath.encodeToByteArray())
+            ?: error("Не удалось прочитать метаданные релиза")
+        return decode(bytes).getJSONObject("release")
+    }
+
     fun verifyArchive(cache: File, files: File, input: File, onProgress: (JSONObject) -> Unit): JSONObject {
         check(apiVersion() == 1) { "Несовместимая версия ядра" }
         val host = AndroidToolHost(cache, files, onProgress)

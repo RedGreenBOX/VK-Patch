@@ -38,6 +38,7 @@ public enum CoreAPI {
         public var input: String?
         public var run: CoreRunRequest?
         public var selection: SelectionRequest?
+        public var releaseMetadata: String?
         public init(operation: String, input: String? = nil, run: CoreRunRequest? = nil, version: Int = CoreAPI.version, selection: SelectionRequest? = nil) {
             self.version = version; self.operation = operation; self.input = input; self.run = run; self.selection = selection
         }
@@ -57,6 +58,7 @@ public enum CoreAPI {
         public var summary: ReportSummary? = nil
         public var checks: [ToolCheck]? = nil
         public var knownBuild: Bool? = nil
+        public var release: StudioRelease? = nil
     }
 
     /// Display-ready values computed by the same policy as the macOS studio.
@@ -271,7 +273,11 @@ public enum CoreAPI {
         var identity: APKIdentity?, report: Report?, profiles: [Profile]?, tools: Tools?
         var selected: [Patch]?, preview: Preview?, cleanup: Cleanup?
         var checks: [ToolCheck]?
+        var release: StudioRelease?
         switch request.operation {
+        case "androidRelease":
+            guard let metadata = request.releaseMetadata, metadata.utf8.count <= 512 * 1024 else { throw PatchError("Invalid release metadata") }
+            release = try StudioRelease.parse(Data(metadata.utf8), platform: .android)
         case "selection":
             guard let change = request.selection, let profile = ApplicationProfile(rawValue: change.package),
                   change.selected.isSubset(of: Set(profile.patches)) else { throw PatchError("Invalid patch selection") }
@@ -343,7 +349,7 @@ public enum CoreAPI {
             report = try run(runRequest, runtime: runtime) { progress(Progress($0)) }
         default: throw PatchError("Unknown core API operation")
         }
-        return Response(version: version, ok: true, error: nil, identity: identity, report: report, profiles: profiles, tools: tools, selected: selected, preview: preview, cleanup: cleanup, summary: report.map(ReportSummary.init), checks: checks, knownBuild: identity?.knownBuild)
+        return Response(version: version, ok: true, error: nil, identity: identity, report: report, profiles: profiles, tools: tools, selected: selected, preview: preview, cleanup: cleanup, summary: report.map(ReportSummary.init), checks: checks, knownBuild: identity?.knownBuild, release: release)
     }
 
     public static func executeJSON(_ data: Data, runtime: PatchRuntime = .desktop,
