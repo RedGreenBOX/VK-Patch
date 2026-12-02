@@ -1,0 +1,32 @@
+# VK Patch Studio — Android ARM64
+
+Native Kotlin + Jetpack Compose smartphone frontend. The source of truth for
+APK identity and the patch catalog is the existing Swift PatchCore library.
+The blue/violet/cyan palette, wordmark, workspace surface, source selector,
+preset names, journal and primary action layout follow the existing macOS UI;
+the workspace scrolls vertically and the action row remains at the bottom.
+
+## Current development slice
+
+- Read-only APK/APKS identification and catalog from the native core through JNI.
+- Android system document picker, bounded private input copy, no broad storage permission.
+- Recommended/all/custom selection preview, journal and persisted appearance.
+- Analysis, modification, signing, full settings, update indicator, report export,
+  advanced patch options and real device verification are not implemented yet.
+  Disabled processing actions do not claim a successful patch.
+- No server, no Internet permission, no duplicated APK parsing or rule catalog.
+
+## Build
+
+On Linux with Swift 6.4.3, the matching Android Swift SDK, NDK r30, JDK 17,
+Android SDK 36 and Gradle 8.13:
+
+```sh
+bash scripts/build-android-native.sh
+cd android
+gradle :app:assembleDebug
+```
+
+The CI workflow Dev APK (Android ARM64) attempts this same build and uploads
+a single named development APK as an Actions artifact. It is not a published
+release and an assembled APK is not proof of on-device execution.

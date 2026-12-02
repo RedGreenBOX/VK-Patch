@@ -1,0 +1,74 @@
+name: Dev APK (Android ARM64)
+on:
+  push:
+    branches: [main]
+    paths:
+      - android/**
+      - Sources/**
+      - Package.swift
+      - include/**
+      - scripts/build-android-native.sh
+      - scripts/stage-android-libs.py
+      - .github/workflows/android-dev.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-dev-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.4.3'
+      - name: Install matching Swift Android SDK
+        run: |
+          swift sdk install https://download.swift.org/swift-6.4.3-release/android-sdk/swift-6.4.3-RELEASE/swift-6.4.3-RELEASE_android.artifactbundle.tar.gz --checksum a78839edf4ec161e03b9f1e22a0ef94e565ece3f3ce5c03e3c79246c6b71f0a9
+      - name: Install NDK r30 and configure Swift SDK
+        run: |
+          curl -fSL --retry 3 https://dl.google.com/android/repository/android-ndk-r30-linux.zip -o "$RUNNER_TEMP/ndk.zip"
+          unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP"
+          ndk="$RUNNER_TEMP/android-ndk-r30"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
+          # The Swift SDK discovers the NDK via Android SDK's ndk directory.
+          mkdir -p "$ANDROID_HOME/ndk"
+          version="$(sed -n 's/^Pkg.Revision = //p' "$ndk/source.properties" | tr -d '\r')"
+          ln -sfn "$ndk" "$ANDROID_HOME/ndk/$version"
+      - name: Build native libraries
+        run: bash scripts/build-android-native.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Assemble development APK
+        working-directory: android
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Verify native packaging
+        run: |
+          mkdir -p artifacts
+          cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/VK-Patch-dev-android-arm64.apk
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("artifacts/VK-Patch-dev-android-arm64.apk") as z:
+              names = set(z.namelist())
+              for lib in ("libVKPatchCoreABI.so", "libvkpatch_jni.so"):
+                  assert "lib/arm64-v8a/" + lib in names, lib
+              assert not any(n.startswith(("lib/x86/", "lib/x86_64/", "lib/armeabi-v7a/")) for n in names)
+          PY
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: VK-Patch-dev-android-arm64
+          path: artifacts/VK-Patch-dev-android-arm64.apk
+          if-no-files-found: error
