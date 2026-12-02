@@ -35,7 +35,9 @@ final class YandexSDKCollectionTests: XCTestCase {
             signature: YandexSDKCollectionProfile.gaidSignature, registers: ".locals 23", code: lines))
     }
 
-    // Original network collector opcode and reference order; symbolic labels.
+    // Original network collector, verified against classes3.dex (54 instructions,
+    // FNV-1a 0x447b0d24e276f431). The early branches go to the last return,
+    // not to the arithmetic tail at :done.
     private let network = """
     iget-object v0, p0, Lcom/appsflyer/internal/AFg1kSDK;->w:Lcom/appsflyer/internal/AFi1oSDK;
     iget-object v0, v0, Lcom/appsflyer/internal/AFi1oSDK;->AFLogger:Lcom/appsflyer/internal/AFi1nSDK;
@@ -51,7 +53,7 @@ final class YandexSDKCollectionTests: XCTestCase {
     :null
     move-object v0, v1
     :data
-    if-eqz v0, :done
+    if-eqz v0, :return
     const-string v2, "network"
     iget-object v3, v0, Lcom/appsflyer/internal/AFi1mSDK;->unregisterClient:Ljava/lang/String;
     invoke-interface {p1, v2, v3}, Ljava/util/Map;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
@@ -62,7 +64,7 @@ final class YandexSDKCollectionTests: XCTestCase {
     invoke-interface {p1, v3, v2}, Ljava/util/Map;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
     iget-object p0, p0, Lcom/appsflyer/internal/AFg1kSDK;->afInfoLog:Lcom/appsflyer/internal/AFc1gSDK;
     iget-boolean p0, p0, Lcom/appsflyer/internal/AFc1gSDK;->afWarnLog:Z
-    if-nez p0, :done
+    if-nez p0, :return
     sget p0, Lcom/appsflyer/internal/AFg1kSDK;->AppsFlyerLib:I
     add-int/lit8 p0, p0, 0xd
     rem-int/lit16 p0, p0, 0x80
@@ -95,6 +97,7 @@ final class YandexSDKCollectionTests: XCTestCase {
     add-int/lit8 p0, p0, 0x9
     rem-int/lit16 p0, p0, 0x80
     sput p0, Lcom/appsflyer/internal/AFg1kSDK;->getLevel:I
+    :return
     return-void
     """
 
@@ -109,6 +112,8 @@ final class YandexSDKCollectionTests: XCTestCase {
         XCTAssertEqual(p.transform(owner: p.networkOwner, signature: p.networkSignature, registers: ".registers 6", code: physical.components(separatedBy: "\n")), ["    return-void"])
         for (from, to) in [
             ("if-eqz v0, :null", "if-eqz v0, :done"),
+            ("if-eqz v0, :return", "if-eqz v0, :done"),
+            ("if-nez p0, :return", "if-nez p0, :done"),
             ("const/4 v1, 0x0", "const/4 v1, 0x1"),
             ("iget-object v0, p0,", "iget-object v0, p1,"),
             ("const-string v2, \"network\"", "const-string p2, \"network\"")
