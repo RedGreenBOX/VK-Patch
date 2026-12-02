@@ -102,6 +102,7 @@ public enum CoreAPI {
 
     public static func execute(_ request: Request, runtime: PatchRuntime = .desktop,
                                progress: @escaping @Sendable (Progress) -> Void = { _ in }) throws -> Response {
+        try runtime.checkCancellation()
         guard request.version == version else { throw PatchError("Unsupported core API version") }
         var identity: APKIdentity?, report: Report?, profiles: [Profile]?
         switch request.operation {
@@ -109,7 +110,7 @@ public enum CoreAPI {
             guard let input = request.input, !input.isEmpty, !input.contains("\0") else { throw PatchError("Missing or invalid input path") }
             let url = URL(fileURLWithPath: input)
             if url.pathExtension.lowercased() == "apks" {
-                identity = try APKPackageSet.withExtracted(url, workspaceBase: runtime.workspaceBase) { $0.presentationIdentity }
+                identity = try APKPackageSet.withExtracted(url, workspaceBase: runtime.workspaceBase, workspaces: runtime.workspaces) { $0.presentationIdentity }
             } else { identity = try APKInspector.identify(url) }
         case "profiles":
             profiles = ApplicationProfile.allCases.map { p in

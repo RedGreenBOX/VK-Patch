@@ -8,7 +8,7 @@ public struct APKPresentation: Sendable {
 
     public static func preparePackageSet(_ input: URL, tools: Tools, runtime: PatchRuntime = .desktop) throws -> (APKIdentity, APKPresentation?) {
         let cacheKey = APKIconCache.key(input)
-        return try APKPackageSet.withExtracted(input, workspaceBase: runtime.workspaceBase) { package in
+        return try APKPackageSet.withExtracted(input, workspaceBase: runtime.workspaceBase, workspaces: runtime.workspaces) { package in
             let identity = package.presentationIdentity
             if let cached = APKIconCache.load(cacheKey) { return (identity,APKPresentation(packagedIcons:cached)) }
             let sources = ([package.base] + package.configurations).map {
@@ -72,7 +72,7 @@ public struct APKPresentation: Sendable {
             return
         }
         var candidates: [String] = []
-        if let aapt2 = Self.aapt2(tools), let workspace = try? Workspace(base: runtime.workspaceBase) {
+        if let aapt2 = Self.aapt2(tools), let workspace = try? runtime.workspaces.create(base: runtime.workspaceBase) {
             defer { _ = workspace.cleanup() }
             func dump(_ arguments: [String], log: String) -> String? {
                 try? runtime.runner.execute(aapt2, ["dump"] + arguments,

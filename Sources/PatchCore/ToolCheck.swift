@@ -12,7 +12,7 @@ extension Pipeline {
     /// Explicit, read-only tool diagnostics. No APK, no signing key changes,
     /// no network downloads and no modification of Gatekeeper.
     public static func diagnose(tools: Tools, runtime: PatchRuntime = .desktop, onCheck: @Sendable (ToolCheck) -> Void) throws {
-        let workspace = try Workspace(base: runtime.workspaceBase)
+        let workspace = try runtime.workspaces.create(base: runtime.workspaceBase)
         defer { workspace.cleanup() }
         let temp = workspace.root.appendingPathComponent("tmp")
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
@@ -69,7 +69,7 @@ extension Pipeline {
         }
         var output = ""
         do {
-            let workspace = try Workspace(base: runtime.workspaceBase)
+            let workspace = try runtime.workspaces.create(base: runtime.workspaceBase)
             defer { workspace.cleanup() }
             _ = try runtime.runner.execute(tools.apktool, ["--check-aapt2"],
                 log: workspace.root.appendingPathComponent("aapt2.log"), temporaryDirectory: nil, captureOutput: true) { output += $0 }

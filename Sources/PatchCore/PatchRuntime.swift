@@ -67,16 +67,28 @@ public struct PatchRuntime: Sendable {
     public let unzip: String
     public let signingKey: @Sendable () throws -> URL
     public let workspaceBase: URL
+    public let workspaces: any PatchWorkspaceProvider
+    public let cancellation: PatchCancellation?
     public let isToolAvailable: @Sendable (String) -> Bool
 
     public init(runner: any PatchCommandRunner, zip: String, unzip: String,
                 signingKey: @escaping @Sendable () throws -> URL,
                 workspaceBase: URL? = nil,
+                workspaces: any PatchWorkspaceProvider = DefaultWorkspaceProvider(),
+                cancellation: PatchCancellation? = nil,
                 isToolAvailable: @escaping @Sendable (String) -> Bool = { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) }) {
         self.runner = runner; self.zip = zip; self.unzip = unzip; self.signingKey = signingKey
         self.workspaceBase = workspaceBase ?? Workspace.base()
+        self.workspaces = workspaces
+        self.cancellation = cancellation
         self.isToolAvailable = isToolAvailable
     }
+
+    public func withCancellation(_ token: PatchCancellation) -> Self {
+        Self(runner: runner, zip: zip, unzip: unzip, signingKey: signingKey, workspaceBase: workspaceBase,
+             workspaces: workspaces, cancellation: token, isToolAvailable: isToolAvailable)
+    }
+    public func checkCancellation() throws { try cancellation?.check() }
 
     public static var desktop: Self {
         Self(runner: DesktopCommandRunner(), zip: "/usr/bin/zip", unzip: "/usr/bin/unzip",

@@ -1,16 +1,38 @@
 import Foundation
-#if os(Linux)
+#if canImport(Glibc)
 import Glibc
-#else
+#elseif canImport(Darwin)
 import Darwin
+#elseif canImport(Bionic)
+import Bionic
 #endif
 
 public struct CleanupResult: Sendable {
     public var removed = 0
     public var failed = 0
+    public init(removed: Int = 0, failed: Int = 0) { self.removed = removed; self.failed = failed }
 }
 
-final class Workspace {
+/// A lease must keep the private workspace exclusively locked until cleanup.
+public protocol PatchWorkspace: AnyObject {
+    var root: URL { get }
+    func processingRoot(caseSensitive: Bool, requiredBytes: UInt64) throws -> URL
+    @discardableResult func cleanup() -> Bool
+}
+
+public protocol PatchWorkspaceProvider: Sendable {
+    func create(base: URL) throws -> any PatchWorkspace
+    func sweep(base: URL) -> CleanupResult
+}
+
+public struct DefaultWorkspaceProvider: PatchWorkspaceProvider {
+    public init() {}
+    public func create(base: URL) throws -> any PatchWorkspace { try Workspace(base: base) }
+    public func sweep(base: URL) -> CleanupResult { Workspace.sweep(base: base) }
+}
+
+final class Workspace: PatchWorkspace {
+    #if canImport(Glibc) || canImport(Darwin) || canImport(Bionic)
     let root: URL
     private let lockFD: Int32
     private var closed = false
@@ -97,4 +119,23 @@ final class Workspace {
         } catch { result.failed += 1 }
         return result
     }
+    #else
+    // Fail closed until a host provides secure directory ownership and locking.
+    let root: URL
+    static func base() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("VKPatchStudio-workspaces", isDirectory: true)
+    }
+    init(base: URL = Workspace.base()) throws {
+        root = base
+        throw PatchError("Secure workspace provider unavailable on this platform")
+    }
+    func processingRoot(caseSensitive: Bool, requiredBytes: UInt64) throws -> URL {
+        throw PatchError("Secure workspace provider unavailable on this platform")
+    }
+    @discardableResult func cleanup() -> Bool { false }
+    static func sweep(base: URL = Workspace.base(), olderThan: TimeInterval = 3600, now: Date = Date()) -> CleanupResult {
+        CleanupResult(failed: 1)
+    }
+    #endif
+
 }

@@ -66,11 +66,12 @@ struct LiveOutputBuffer {
 }
 public enum Pipeline {
     public static func totalStages(analysis: Bool) -> Int { analysis ? 3 : 8 }
-    public static func cleanupStaleWorkspaces(runtime: PatchRuntime = .desktop) -> CleanupResult { Workspace.sweep(base: runtime.workspaceBase) }
+    public static func cleanupStaleWorkspaces(runtime: PatchRuntime = .desktop) -> CleanupResult { runtime.workspaces.sweep(base: runtime.workspaceBase) }
     static func command(_ path: String, _ args: [String], log: URL, temporaryDirectory: URL? = nil, captureOutput: Bool = true, onOutput: (String) -> Void = { _ in }) throws -> String {
         try DesktopCommandRunner().execute(path, args, log: log, temporaryDirectory: temporaryDirectory, captureOutput: captureOutput, onOutput: onOutput)
     }
     public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, musicMembersOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, universalCategories: Set<UniversalModification> = [.banners], runtime: PatchRuntime = .desktop, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+        try runtime.checkCancellation()
         if input.pathExtension.lowercased() == "apks" {
             guard !arm64Only, nativeOptions.isEmpty, dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning, !musicGroupPruning, !musicCompactOnly, !musicMembersOnly, !universalAds, approvedAdSHA == nil else {
                 throw PatchError("Оптимизация ARM64 и нативные патчи доступны для самостоятельного APK.")
@@ -199,9 +200,9 @@ public enum Pipeline {
         let jobs = javaJobs()
         activity("Декомпиляция: до \(jobs)/\(workerLimit) потоков. Оценка рабочего места: \(required / 1_048_576) МиБ.")
         activity("Проверка оставшихся рабочих каталогов…")
-        let cleanup = Workspace.sweep(base: runtime.workspaceBase)
+        let cleanup = runtime.workspaces.sweep(base: runtime.workspaceBase)
         activity("Автоочистка: удалено старых каталогов \(cleanup.removed), ошибок \(cleanup.failed).")
-        let workspace = try Workspace(base: runtime.workspaceBase)
+        let workspace = try runtime.workspaces.create(base: runtime.workspaceBase)
         defer {
             activity("Очистка временных файлов и кэша…")
             let ok = workspace.cleanup()
@@ -224,6 +225,7 @@ public enum Pipeline {
             try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         }
         func run(_ path: String, _ args: [String], _ step: Int, captureOutput: Bool = false) throws -> String {
+            try runtime.checkCancellation()
             let tool = URL(fileURLWithPath: path).lastPathComponent
             activity("Запуск: \(tool)")
             let start = ProcessInfo.processInfo.systemUptime
@@ -539,7 +541,10 @@ public enum Pipeline {
         activity("Сохранение проверенного APK…")
         let staged = output.deletingLastPathComponent().appendingPathComponent(".vkpatch-" + UUID().uuidString + ".apk")
         defer { try? fm.removeItem(at: staged) }
-        try fm.copyItem(at: signed, to: staged); try fm.moveItem(at: staged, to: output)
+        try runtime.checkCancellation()
+        try fm.copyItem(at: signed, to: staged)
+        try runtime.checkCancellation()
+        try fm.moveItem(at: staged, to: output)
         if !removedARM32.isEmpty {
             let size = ((try? fm.attributesOfItem(atPath: output.path))?[.size] as? NSNumber)?.uint64Value ?? 0
             activity("Размер ARM64 APK: \(size / 1_048_576) МиБ; исходный: \(inventory.archiveSize / 1_048_576) МиБ.")
@@ -560,7 +565,7 @@ public enum Pipeline {
             }
         }
         progress(Event(step: 0, total: total, message: "Проверка состава APKS…"))
-        return try APKPackageSet.withExtracted(input, workspaceBase: runtime.workspaceBase) { package in
+        return try APKPackageSet.withExtracted(input, workspaceBase: runtime.workspaceBase, workspaces: runtime.workspaces) { package in
             let root = package.workspace
             let staging = root.appendingPathComponent("signed-members", isDirectory: true)
             try fm.createDirectory(at: staging, withIntermediateDirectories: false)
@@ -573,7 +578,8 @@ public enum Pipeline {
                 }
             guard let output, report.canPublish else { return report }
             func log(_ name: String, _ path: String, _ args: [String]) throws -> String {
-                try runtime.runner.execute(path, args, log: root.appendingPathComponent(name + ".log"), temporaryDirectory: nil, captureOutput: true, onOutput: { _ in })
+                try runtime.checkCancellation()
+                return try runtime.runner.execute(path, args, log: root.appendingPathComponent(name + ".log"), temporaryDirectory: nil, captureOutput: true, onOutput: { _ in })
             }
             func fingerprints(_ url: URL, label: String) throws -> Set<String> {
                 let info = try log(label, tools.apksigner, ["verify", "--print-certs", url.path])
@@ -617,6 +623,7 @@ public enum Pipeline {
             guard Set(packed.entries.keys) == Set(members.map(\.lastPathComponent)) else {
                 throw PatchError("Состав собранного APKS отличается от проверенного набора.")
             }
+            try runtime.checkCancellation()
             try fm.moveItem(at: staged, to: output)
             progress(Event(step: total, total: total, message: "Готово: \(output.lastPathComponent)"))
             return report
