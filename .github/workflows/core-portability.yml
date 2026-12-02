@@ -92,6 +92,56 @@ jobs:
           if ($import[0].Name -ne "z.lib") { Copy-Item $import[0].FullName "$root/lib/z.lib" -Force }
           "VKPATCH_ZLIB=$root" >> $env:GITHUB_ENV
           "$root/bin" >> $env:GITHUB_PATH
+      - name: Configure Visual Studio x64 developer environment
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "Visual Studio C++ toolchain not found" }
+          $devcmd = Join-Path $vs "Common7/Tools/VsDevCmd.bat"
+          $environment = & cmd.exe /d /s /c "`"`"$devcmd`" -arch=x64 -host_arch=x64 >nul && set`""
+          if ($LASTEXITCODE -ne 0) { throw "VsDevCmd failed" }
+          $vars = @{}
+          foreach ($line in $environment) {
+            if ($line -match '^([^=]+)=(.*)
+        run: |
+          New-Item -ItemType Directory -Force diagnostics | Out-Null
+          $libDir = Join-Path $env:VKPATCH_ZLIB "lib"
+          $includeDir = Join-Path $env:VKPATCH_ZLIB "include"
+          $zlib = Join-Path $libDir "z.lib"
+          if (!(Test-Path -LiteralPath $zlib -PathType Leaf)) { throw "zlib import library missing: $zlib" }
+          # Use a compiler library-search flag, not a raw MSVC flag interpreted
+          # as a Swift driver option. Preserve the existing MSVC SDK search path.
+          if (!$env:LIB) { throw "Visual Studio LIB environment missing" }
+          $env:LIB = "$libDir;$env:LIB"
+          foreach ($name in @("msvcrt.lib","msvcprt.lib","oldnames.lib")) {
+            $found = @($env:LIB -split ";" | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ $name)) })
+            if (!$found.Count) { throw "Missing MSVC library: $name" }
+          }
+          Write-Host "zlib import library: $zlib"
+          swift build --build-system native --product VKPatchCoreABI -Xcc "-I$includeDir" -Xswiftc "-L$libDir" --verbose 2>&1 | Tee-Object diagnostics/build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dll = Get-ChildItem .build -Recurse -Filter VKPatchCoreABI.dll | Select-Object -First 1
+          if (!$dll) { throw "Core DLL missing" }
+          Copy-Item $dll.FullName diagnostics/
+          python scripts/core-abi-smoke.py $dll.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: windows-x64-core-diagnostics
+          path: diagnostics/
+          if-no-files-found: ignore
+          retention-days: 7
+) { $vars[$Matches[1]] = $Matches[2] }
+          }
+          foreach ($key in @("LIB","LIBPATH","INCLUDE","VCINSTALLDIR","VCToolsInstallDir","WindowsSdkDir","WindowsSDKVersion","UCRTVersion")) {
+            if ($vars.ContainsKey($key)) { "$key=$($vars[$key])" >> $env:GITHUB_ENV }
+          }
+          if (!$vars["LIB"]) { throw "MSVC LIB search path missing" }
+          foreach ($folder in ($vars["PATH"] -split ';')) {
+            if ($folder -and !(($env:PATH -split ';') -contains $folder)) { $folder >> $env:GITHUB_PATH }
+          }
       - name: Compile Windows DLL
         shell: pwsh
         run: |
