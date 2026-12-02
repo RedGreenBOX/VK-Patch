@@ -84,7 +84,12 @@ public func vkpatch_core_android_read(_ request: UnsafePointer<CChar>?,
           path.hasPrefix("/"), !path.isEmpty,
           let parsed = try? JSONDecoder().decode(CoreAPI.Request.self, from: Data(json.utf8)),
           ["profiles", "identify", "preview", "selection", "cleanup", "androidRelease"].contains(parsed.operation) else { return nil }
-    let directory = URL(fileURLWithPath: path, isDirectory: true)
+    let directory = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+    if ["identify", "preview"].contains(parsed.operation) {
+        guard let input = parsed.input, input.hasPrefix("/"), !input.contains("\0") else { return nil }
+        let url = URL(fileURLWithPath: input).resolvingSymlinksInPath().standardizedFileURL
+        guard url.path.hasPrefix(directory.path + "/") else { return nil }
+    }
     let empty = Tools(apktool: "", zipalign: "", apksigner: "", keytool: "")
     let runtime = PatchRuntime(runner: DesktopCommandRunner(), zip: "", unzip: "",
         signingKey: { throw CocoaError(.featureUnsupported) },

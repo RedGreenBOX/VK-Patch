@@ -180,9 +180,10 @@ internal class AndroidDexTools {
                 require(source.isDirectory)
                 val target = File(p.scratch, dex.name)
                 require(!target.exists())
+                val workerCount = workers(jobs)
                 val options = SmaliOptions().apply {
                     apiLevel = dex.api
-                    this.jobs = workers(jobs)
+                    this.jobs = workerCount
                     outputDexFile = target.path
                 }
                 check(Smali.assemble(options, source.path) && target.isFile && target.length() in 1..maxDex) {

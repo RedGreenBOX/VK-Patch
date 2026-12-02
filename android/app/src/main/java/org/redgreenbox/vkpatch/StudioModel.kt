@@ -118,7 +118,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         "zvukFlags" in gisOptions.native && gisOptions.cleanup && gisOptions.isolation
     fun setGisOptions(value: GisOptions) {
         if (locked || !isGis) return
-        gisOptions = value
+        gisOptions = value.normalized(source?.supportedNative == true,gisDynamicSHA != null,source?.knownBuild == true)
         discardOutput()
         if (report?.optBoolean("analysisOnly") != true) {
             report = null; reportSummary = null; resetProgress(); status = ""
@@ -375,8 +375,14 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         val universal = universalMode
         val categories = universalCategories.toSet()
         val approval = if (universal && modify) approvedUniversalSHA else null
-        val advanced = if (modify && isGis) gisOptions.request(gisCanUseARM64, gisCanUseNative, gisCanBlockStartup, gisDynamicSHA) else null
+        val advanced = try {
+            if (modify && isGis) gisOptions.request(gisCanUseARM64, gisCanUseNative, gisCanBlockStartup, gisDynamicSHA) else null
+        } catch (e: IllegalArgumentException) {
+            error = e.localizedMessage ?: "Недопустимые параметры"
+            return
+        }
         if (!modify && isGis) gisOptions = gisOptions.copy(dynamic = false, arm64 = gisOptions.arm64 && gisFixed)
+            .normalized(source?.supportedNative == true,false,source?.knownBuild == true)
         val selection = selected.toSet()
         val workerLimit = effectiveWorkers
         busy = true
@@ -554,7 +560,11 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                     val array = NativeCore.request(cache, "selection", selection = request).getJSONArray("selected")
                     List(array.length()) { array.getString(it) }.toSet()
                 }
-                if (selected != result) { discardOutput(); report = null; reportSummary = null; resetProgress(); status = "" }
+                if (selected != result) {
+                    discardOutput(); report = null; reportSummary = null; resetProgress(); status = ""
+                    gisOptions = gisOptions.copy(arm64 = gisOptions.arm64 && gisFixed,dynamic = false)
+                        .normalized(source?.supportedNative == true,false,source?.knownBuild == true)
+                }
                 selected = result
             } catch (e: Exception) {
                 if (e is CancellationException) throw e

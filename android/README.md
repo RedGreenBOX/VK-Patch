@@ -186,3 +186,9 @@ matching SHA-256 metadata; the download checks actual byte count and hash. The
 system installer still requires explicit confirmation after package, version and
 certificate checks. Manual file selection remains available. Network access is
 only needed for this optional update feature, not patch processing.
+
+Review hardening: native read operations now restrict APK paths to the private
+cache just like hosted processing; Smali assembly uses the explicit worker limit.
+Disabling a 2GIS parent option clears its dependent choices; changing a patch
+selection invalidates a prior dynamic analysis. The pipeline's own strict source
+checks remain mandatory.

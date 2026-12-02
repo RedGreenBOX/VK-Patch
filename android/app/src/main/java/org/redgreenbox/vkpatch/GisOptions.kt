@@ -16,9 +16,28 @@ data class GisOptions(
     val compactOnly: Boolean = false,
     val membersOnly: Boolean = false
 ) {
+    // Turning off a parent also clears dependent options; a hidden option
+    // must not become active again without a fresh explicit selection.
+    fun normalized(fixedNative: Boolean, dynamicEligible: Boolean, knownBuild: Boolean): GisOptions {
+        if (!arm64) return GisOptions()
+        val useDynamic = dynamic && dynamicEligible
+        val chosen = if (fixedNative || useDynamic) native else emptySet()
+        val music = "zvukFlags" in chosen
+        val iso = music && isolation
+        val clean = music && cleanup
+        val block = iso && clean && knownBuild && !useDynamic && blockStartup
+        val prune = block && pruning
+        val group = prune && groupPruning
+        return copy(dynamic = useDynamic,native = chosen,isolation = iso,cleanup = clean,
+            blockStartup = block,pruning = prune,groupPruning = group,
+            compactOnly = group && compactOnly && !membersOnly,membersOnly = group && membersOnly)
+    }
+
     fun request(armAllowed: Boolean, nativeAllowed: Boolean, blockAllowed: Boolean, sha: String?): JSONObject {
         val result = JSONObject()
-        if (!arm64 || !armAllowed) return result
+        if (!arm64) return result
+        require(armAllowed) { "ARM64-режим недоступен для текущего файла" }
+        require(native.isEmpty() || nativeAllowed) { "Выбранные нативные опции больше недоступны" }
         result.put("arm64Only",true)
         val chosen = if (nativeAllowed) native else emptySet()
         result.put("nativeOptionIDs",JSONArray(chosen.sorted()))
