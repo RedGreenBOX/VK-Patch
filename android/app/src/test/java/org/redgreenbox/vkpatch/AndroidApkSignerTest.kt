@@ -65,17 +65,9 @@ class AndroidApkSignerTest {
         }
     }
 
-    // Desktop JVM test setup only. Production Android never invokes keytool.
     private fun key(root: File): File {
         val store = File(root,"fixture.p12")
-        val executable = if (System.getProperty("os.name").startsWith("Windows",true)) "keytool.exe" else "keytool"
-        val tool = File(System.getProperty("java.home"),"bin/$executable")
-        val process = ProcessBuilder(tool.path,"-genkeypair","-keystore",store.path,
-            "-storetype","PKCS12","-storepass","android","-keypass","android",
-            "-alias","vkpatch","-keyalg","RSA","-keysize","2048","-validity","30","-dname","CN=Fixture")
-            .redirectErrorStream(true).start()
-        val message = process.inputStream.bufferedReader().use { it.readText() }
-        assertEquals(message,0,process.waitFor())
+        AndroidSigningKeys.generate(store)
         return store
     }
 
