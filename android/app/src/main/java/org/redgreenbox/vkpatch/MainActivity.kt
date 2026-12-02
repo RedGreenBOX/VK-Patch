@@ -47,9 +47,11 @@ private fun Studio(model: StudioModel) {
     MaterialTheme(colorScheme = colors) {
         var settings by remember { mutableStateOf(false) }
         var rules by remember { mutableStateOf(false) }
+        var confirmModify by remember { mutableStateOf(false) }
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(model::open) }
         val saveLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri -> uri?.let(model::exportJournal) }
         val saveReport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> uri?.let(model::exportReport) }
+        val saveOutput = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri -> uri?.let(model::exportOutput) }
         Box(Modifier.fillMaxSize().background(if (dark) Color(0xFF141620) else Color(0xFFECF1FC))) {
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Blue.copy(alpha = .23f), Color.Transparent, Violet.copy(alpha = .22f)))))
             Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Cyan.copy(alpha = .13f), Color.Transparent), radius = 800f)))
@@ -118,13 +120,14 @@ private fun Studio(model: StudioModel) {
                     Preset("Рекомендуемые", "Подбор для этого приложения", enabled, enabled && model.selected == model.profile?.recommended, model::recommended)
                     Preset("Все патчи", "Расширенная обработка", enabled, enabled && model.selected == model.profile?.compatible, model::allCompatible)
                     Preset("Настроить", "Выбор отдельных правил", enabled, enabled && model.selected != model.profile?.recommended && model.selected != model.profile?.compatible) { rules = true }
-                    Text("Анализ APK — экспериментально. Модификация и подпись пока недоступны.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text("Анализ и модификация APK — экспериментально. Результат подписывается локальным ключом.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     model.report?.let { report ->
                         HorizontalDivider(color = colors.onSurface.copy(alpha = .09f))
                         Text("Результат анализа", fontWeight = FontWeight.SemiBold)
                         Text("Проверено файлов: " + report.optInt("scannedFiles"), style = MaterialTheme.typography.bodySmall)
                         Text("Категорий в отчёте: " + (report.optJSONArray("selected")?.length() ?: 0), style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = { saveReport.launch("VK-Patch-report.json") }) { Text("Сохранить JSON…") }
+                        if (model.hasOutput) Primary("Сохранить готовый APK/APKS…", !model.locked) { saveOutput.launch(model.outputName) }
                     }
                     HorizontalDivider(color = colors.onSurface.copy(alpha = .09f))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -150,10 +153,15 @@ private fun Studio(model: StudioModel) {
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = model::analyze, enabled = model.canAnalyze, modifier = Modifier.weight(1f)) { Text("Анализ APK") }
-                    Box(Modifier.weight(1f)) { Primary("Модифицировать", false) {} }
+                    Box(Modifier.weight(1f)) { Primary("Модифицировать", model.canAnalyze) { confirmModify = true } }
                 }
             }
         }
+        if (confirmModify) AlertDialog(onDismissRequest = { confirmModify = false },
+            title = { Text("Модифицировать APK?") },
+            text = { Text("Исходный файл сохраняется. Результат будет подписан локальным ключом; обновить установленное приложение с другим сертификатом нельзя.") },
+            confirmButton = { TextButton(onClick = { confirmModify = false; model.modify() }, enabled = model.canAnalyze) { Text("Модифицировать") } },
+            dismissButton = { TextButton(onClick = { confirmModify = false }) { Text("Отмена") } })
         if (rules) Dialog(onDismissRequest = { rules = false }) {
             Surface(shape = RoundedCornerShape(22.dp)) {
                 Column(Modifier.padding(16.dp)) {

@@ -14,9 +14,9 @@ the workspace scrolls vertically and the action row remains at the bottom.
   native log export and persisted appearance/journal preferences.
 - Five matching settings sections; real appearance, journal, core diagnostics and
   stale workspace cleanup actions. Unsupported processing options are clearly labeled.
-- Modification, signing, full settings, update indicator,
-  advanced patch options and real device verification are not implemented yet.
-  Disabled processing actions do not claim a successful patch.
+- Experimental modification and signing are wired to the common pipeline.
+  The UI offers export only after the core publishes a verified private output.
+  Full settings, update indicator, advanced options and device verification remain.
 - No server, no Internet permission, no duplicated APK parsing or rule catalog.
 
 ## Build
@@ -89,3 +89,13 @@ private location. Existing keys are reused, never silently replaced. The
 fixed compatibility password is not a security boundary: isolation relies on
 Android app-private storage (backup disabled), not hardware-backed KeyStore.
 Clearing app data or uninstalling can permanently remove the local key.
+
+## Experimental end-to-end processing
+
+The existing Analyze/Modify buttons call the same Swift pipeline. Modify uses
+an exclusive randomly named private cache destination with the original APK/APKS
+extension. Export is offered only after a successful core response and a
+published output file. The document picker creates a separate destination;
+export cannot target the selected source URI. The original developer signature
+is not preserved. No installation is performed automatically. The new path
+is implemented in source but has not passed CI or on-device verification.

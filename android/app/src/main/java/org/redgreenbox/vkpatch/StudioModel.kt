@@ -62,6 +62,18 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     val locked get() = busy || selectionBusy
     private var imported: File? = null
+    private var sourceUri: Uri? = null
+    private var output by mutableStateOf<File?>(null)
+    val hasOutput get() = output != null
+    val outputName: String get() {
+        val suffix = imported?.extension ?: "apk"
+        val stem = source?.name?.substringBeforeLast('.')?.take(100)?.replace(Regex("[^\\p{L}\\p{N}._-]"), "_")?.ifBlank { "VK-Patch" } ?: "VK-Patch"
+        return "$stem-patched.$suffix"
+    }
+    private fun discardOutput() {
+        output?.delete()
+        output = null
+    }
     val profile: Profile? get() = source?.identity?.let { identity ->
         if (identity.optBoolean("isSplit")) null else profiles.firstOrNull { it.id == identity.optString("package") }
     }
@@ -194,8 +206,10 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                     }
                     Source(name, result.getJSONObject("identity"), icon)
                 }
+                discardOutput()
                 imported?.delete()
                 imported = next
+                sourceUri = uri
                 next = null
                 source = result
                 report = null; step = 0; total = 0; status = "Исходный файл распознан."
@@ -208,16 +222,20 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             } finally { next?.delete(); busy = false }
         }
     }
-    fun analyze() {
+    fun analyze() = process(false)
+    fun modify() = process(true)
+    private fun process(modify: Boolean) {
         val input = imported ?: return
         if (!canAnalyze) return
         val selection = selected.toSet()
         busy = true
         error = null
+        discardOutput()
         report = null
-        step = 0; total = 0; status = "Подготовка анализа…"
+        step = 0; total = 0; status = if (modify) "Подготовка модификации…" else "Подготовка анализа…"
         log(status)
         viewModelScope.launch {
+            var target: File? = null
             val events = Channel<JSONObject>(64)
             val consumer = launch {
                 for (event in events) {
@@ -233,23 +251,75 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             consumer.invokeOnCompletion { events.cancel() }
             try {
                 val result = withContext(Dispatchers.IO) {
-                    NativeCore.analyze(cache, getApplication<Application>().filesDir, input, selection) { event ->
+                    if (modify) {
+                        val folder = File(cache,"verified-results")
+                        check(folder.isDirectory || folder.mkdirs())
+                        target = File(folder,UUID.randomUUID().toString()+"."+input.extension)
+                        check(!target!!.exists())
+                    }
+                    NativeCore.run(cache, getApplication<Application>().filesDir, input, selection, target) { event ->
                         runBlocking { events.send(event) }
                     }
                 }
                 events.close()
                 consumer.join()
                 report = result
-                status = "Анализ завершён."
+                if (modify) {
+                    val completed = target
+                    check(completed != null && completed.isFile && completed.length() > 0) {
+                        "Ядро не опубликовало проверенный APK/APKS. Изучите отчёт."
+                    }
+                    output = completed
+                    target = null
+                    status = "Готово: проверенный файл можно сохранить."
+                } else status = "Анализ завершён."
                 log(status)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 events.close()
                 consumer.join()
-                error = e.localizedMessage ?: "Ошибка анализа"
+                error = e.localizedMessage ?: if (modify) "Ошибка модификации" else "Ошибка анализа"
                 status = error.orEmpty()
                 log(status)
-            } finally { events.cancel(); consumer.cancel(); busy = false }
+            } finally { target?.delete(); events.cancel(); consumer.cancel(); busy = false }
+        }
+    }
+
+    fun exportOutput(uri: Uri) {
+        val file = output ?: return
+        if (locked) return
+        if (uri == sourceUri) {
+            error = "Нельзя перезаписывать исходный APK."
+            return
+        }
+        busy = true
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val resolver = getApplication<Application>().contentResolver
+                    val expected = file.length()
+                    require(expected > 0)
+                    resolver.openOutputStream(uri,"wt")?.use { out ->
+                        file.inputStream().use { input ->
+                            val buffer = ByteArray(65536)
+                            var copied = 0L
+                            while (true) {
+                                ensureActive()
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                out.write(buffer,0,count)
+                                copied += count
+                            }
+                            check(copied == expected) { "Не удалось полностью сохранить файл" }
+                        }
+                    } ?: error("Не удалось открыть выбранный документ")
+                }
+                log("Проверенный APK/APKS сохранён.")
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                error = e.localizedMessage ?: "Ошибка сохранения APK"
+                log(error.orEmpty())
+            } finally { busy = false }
         }
     }
 
@@ -311,7 +381,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                     val array = NativeCore.request(cache, "selection", selection = request).getJSONArray("selected")
                     List(array.length()) { array.getString(it) }.toSet()
                 }
-                if (selected != result) { report = null; step = 0; total = 0; status = "" }
+                if (selected != result) { discardOutput(); report = null; step = 0; total = 0; status = "" }
                 selected = result
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -320,7 +390,8 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         }
     }
     override fun onCleared() {
-        imported?.delete()
+        // An in-flight synchronous JNI call may still read the file after cancellation.
+        if (!busy) { imported?.delete(); discardOutput() }
         super.onCleared()
     }
 }

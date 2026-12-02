@@ -38,18 +38,18 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
                             SettingsPanel("Результат обработки") {
                                 Text("Сохранение через системный диалог Android.", style = MaterialTheme.typography.bodySmall)
                                 Text("Исходный APK никогда не перезаписывается.")
-                                Text("Настройки сохранения будут доступны после подключения обработки.", style = MaterialTheme.typography.bodySmall)
+                                Text("Результат сохраняется отдельно после проверок ядра.", style = MaterialTheme.typography.bodySmall)
                             }
                             SettingsPanel("Безопасность обработки") {
                                 Text("Проверки совместимости находятся в общем ядре.")
-                                Text("Модификация и подпись пока недоступны.", style = MaterialTheme.typography.bodySmall)
+                                Text("Модификация и подпись подключены экспериментально.", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         1 -> {
                             SettingsPanel("Режим производительности") {
                                 Text("Количество потоков")
                                 Text("Авто — рекомендуется", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("Управление потоками будет подключено к ядру вместе с обработкой.", style = MaterialTheme.typography.bodySmall)
+                                Text("Мобильный адаптер использует до двух потоков.", style = MaterialTheme.typography.bodySmall)
                             }
                             SettingsPanel("Ресурсы APK") {
                                 Text("Распознавание и чтение ресурсов выполняет Swift-ядро.")
