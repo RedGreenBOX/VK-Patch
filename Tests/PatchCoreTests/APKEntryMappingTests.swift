@@ -42,6 +42,30 @@ final class APKEntryMappingTests:XCTestCase {
         })
     }
 
+    func testLargeMappingAndSliceLifetime() throws {
+        let block = Data(repeating: 0x5a, count: 65_536)
+        let size = APKEntryMapping.threshold + block.count
+        var mapped = try APKEntryMapping.materialize(size:size,limit:size) { writer in
+            for _ in 0..<(size / block.count) { try writer.write(contentsOf:block) }
+        }
+        XCTAssertEqual(mapped.count,size)
+        XCTAssertEqual(mapped[0],0x5a)
+        XCTAssertEqual(mapped[size-1],0x5a)
+        let slice = mapped.suffix(block.count)
+        mapped = Data()
+        XCTAssertEqual(slice,block)
+    }
+
+    func testExcessWriteRejectedImmediately() {
+        enum Failure:Error { case unexpected }
+        XCTAssertThrowsError(try APKEntryMapping.materialize(size:4,limit:4) { writer in
+            try writer.write(contentsOf:Data([1,2,3,4,5]))
+            throw Failure.unexpected
+        }) { error in
+            XCTAssertFalse(error is Failure)
+        }
+    }
+
     func testWriterErrorIsPropagated() {
         enum Failure:Error { case failed }
         XCTAssertThrowsError(try APKEntryMapping.materialize(size:4,limit:4) { _ in
