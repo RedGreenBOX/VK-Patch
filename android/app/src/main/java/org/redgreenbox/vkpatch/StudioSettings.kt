@@ -16,7 +16,7 @@ import androidx.compose.ui.window.DialogProperties
 private val sections = listOf("Основные", "Производительность", "Внешний вид", "Компоненты", "Дополнительно")
 @Composable
 fun StudioSettings(model: StudioModel, close: () -> Unit) {
-    var section by remember { mutableIntStateOf(2) }
+    var section by remember { mutableIntStateOf(0) }
     var reset by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth().padding(12.dp).heightIn(max = 700.dp), shape = RoundedCornerShape(22.dp)) {
@@ -47,9 +47,20 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
                         }
                         1 -> {
                             SettingsPanel("Режим производительности") {
-                                Text("Количество потоков")
-                                Text("Авто — рекомендуется", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("Мобильный адаптер использует до двух потоков.", style = MaterialTheme.typography.bodySmall)
+                                Text("Количество потоков", fontWeight = FontWeight.Medium)
+                                listOf(0 to "Авто — рекомендуется",1 to "1 — минимальная нагрузка",2 to "2").forEach { (value,title) ->
+                                    Row(Modifier.fillMaxWidth().clickable(enabled = !model.locked) { model.setWorkers(value) }, verticalAlignment = Alignment.CenterVertically) {
+                                        RadioButton(model.workers == value,onClick = null,enabled = !model.locked)
+                                        Spacer(Modifier.width(10.dp)); Text(title)
+                                    }
+                                }
+                                HorizontalDivider()
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Column { Text(model.cpuCount.toString(),fontWeight = FontWeight.SemiBold); Text("CPU",style = MaterialTheme.typography.bodySmall) }
+                                    Column { Text((model.memoryBytes / 1073741824L).toString()+" ГБ",fontWeight = FontWeight.SemiBold); Text("ОЗУ",style = MaterialTheme.typography.bodySmall) }
+                                    Column { Text(model.effectiveWorkers.toString(),fontWeight = FontWeight.SemiBold); Text("Макс. потоков",style = MaterialTheme.typography.bodySmall) }
+                                }
+                                Text("Два потока — текущий мобильный предел. Это ограничение, а не гарантия потребления памяти.", style = MaterialTheme.typography.bodySmall)
                             }
                             SettingsPanel("Ресурсы APK") {
                                 Text("Распознавание и чтение ресурсов выполняет Swift-ядро.")
@@ -74,13 +85,27 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
                         3 -> {
                             SettingsPanel("Проверка работоспособности") {
                                 Text(if (model.ready) "Swift-ядро подключено · C ABI v1" else "Swift-ядро недоступно")
-                                OutlinedButton(onClick = model::loadCatalog, enabled = !model.locked) { Text("Проверить ядро") }
+                                OutlinedButton(onClick = model::diagnoseTools, enabled = model.ready && !model.locked) { Text(if (model.checkingTools) "Проверка…" else "Проверить компоненты") }
+                                if (model.checkingTools) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                if (model.checks.isNotEmpty()) {
+                                    Text("Проверено: "+model.checks.count { it.state != "notChecked" }+" из "+model.checks.size+" · Запуск: "+model.checks.count { it.state == "passed" })
+                                    model.checks.forEach { check ->
+                                        HorizontalDivider()
+                                        var expanded by remember(check.id) { mutableStateOf(false) }
+                                        TextButton(onClick = { expanded = !expanded }) {
+                                            Text(check.title + " · " + when(check.state) { "passed" -> "Работает"; "failed" -> "Ошибка"; else -> "Не проверен" })
+                                        }
+                                        if (expanded) Text(check.detail,style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                                model.toolCheckError?.let { Text(it,color = MaterialTheme.colorScheme.error) }
+                                Text("Проверка запуска компонентов не заменяет тестирование полного цикла.",style = MaterialTheme.typography.bodySmall)
                                 Text("Smali/Baksmali 3.0.9 · экспериментальный анализ без AAPT2. Zipalign 4 / 16384 байт встроен. APKSigner (apksig 8.13.2) встроен. Встроена генерация локального ключа RSA-2048/PKCS12.", style = MaterialTheme.typography.bodySmall)
                             }
                             SettingsPanel("Версии встроенного комплекта") { Text("ARM64 · Swift 6.4.3 · Dev") }
                         }
                         4 -> {
-                            SettingsPanel("Пути к инструментам") { Text("Мобильный комплект находится в разработке.") }
+                            SettingsPanel("Пути к инструментам") { Text("Автоматический встроенный комплект. На Android отдельные системные пути не требуются.") }
                             SettingsPanel("Обслуживание") {
                                 OutlinedButton(onClick = model::cleanWorkspaces, enabled = model.ready && !model.locked) { Text("Временные файлы") }
                                 Text("Только старые неактивные рабочие каталоги.", style = MaterialTheme.typography.bodySmall)

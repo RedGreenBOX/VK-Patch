@@ -115,3 +115,9 @@ Swift Android SDK. It is the first validation step in Android CI. It does not
 replace Android compilation or on-device validation. If all hosted workflows
 fail before their first step with no runner, inspect the Actions run summary
 and organization billing/budgets or Actions restrictions before retrying.
+
+Settings now include a persisted 1/2/automatic worker limit, device CPU/RAM
+metrics, core-provided component diagnostics and expandable report details.
+The compatible-only action uses the core's own eligibility decision and requests
+a fresh verified run. Desktop-only Finder and custom executable paths are not
+emulated. The UI remains experimental until built and tested on a device.

@@ -1,6 +1,8 @@
 package org.redgreenbox.vkpatch
 
 import android.app.Application
+import android.app.ActivityManager
+import android.content.Context
 import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -23,6 +25,7 @@ data class Profile(val id: String, val title: String, val rules: List<Rule>,
                    val recommended: Set<String>, val compatible: Set<String>)
 data class Source(val name: String, val identity: JSONObject, val icon: Bitmap? = null)
 data class JournalEntry(val timestamp: String, val text: String)
+data class ToolStatus(val id: String, val title: String, val state: String, val detail: String)
 
 class StudioModel(app: Application) : AndroidViewModel(app) {
     private val cache = app.cacheDir
@@ -45,6 +48,24 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     var report by mutableStateOf<JSONObject?>(null)
         private set
+    var reportSummary by mutableStateOf<JSONObject?>(null)
+        private set
+    var workers by mutableIntStateOf(prefs.getInt("workers",0).takeIf { it in 0..2 } ?: 0)
+        private set
+    val cpuCount = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+    val memoryBytes = ActivityManager.MemoryInfo().also {
+        (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it)
+    }.totalMem
+    val effectiveWorkers get() = minOf(cpuCount, if (workers == 0) 2 else workers).coerceAtLeast(1)
+    var checks by mutableStateOf<List<ToolStatus>>(emptyList())
+        private set
+    var checkingTools by mutableStateOf(false)
+        private set
+    var toolCheckError by mutableStateOf<String?>(null)
+        private set
+    val canModifyCompatible get() = canAnalyze && report?.optBoolean("analysisOnly") == true &&
+        reportSummary?.optBoolean("canApply") == false &&
+        (reportSummary?.optJSONArray("compatiblePatches")?.length() ?: 0) > 0
     var step by mutableIntStateOf(0)
         private set
     var total by mutableIntStateOf(0)
@@ -96,9 +117,40 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         }
         prefs.edit().putBoolean(key, value).apply()
     }
+    fun setWorkers(value: Int) {
+        if (locked || value !in 0..2) return
+        workers = value
+        prefs.edit().putInt("workers",value).apply()
+    }
     fun resetPreferences() {
+        if (locked) return
+        setWorkers(0)
         setAppearance("system")
         for (key in listOf("followJournal", "animateJournal", "journalTimestamps")) setJournalOption(key, true)
+    }
+    fun diagnoseTools() {
+        if (locked || !ready) return
+        busy = true
+        checkingTools = true
+        checks = emptyList()
+        toolCheckError = null
+        viewModelScope.launch {
+            try {
+                checks = withContext(Dispatchers.IO) {
+                    val items = NativeCore.diagnose(cache,getApplication<Application>().filesDir).getJSONArray("checks")
+                    List(items.length()) { i ->
+                        val item = items.getJSONObject(i)
+                        ToolStatus(item.getString("id"),item.getString("title"),item.getString("state"),item.getString("detail"))
+                    }
+                }
+                log("Проверка компонентов завершена.")
+            } catch (e: LinkageError) {
+                toolCheckError = e.message ?: "Не удалось подключить ядро"
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                toolCheckError = e.localizedMessage ?: "Ошибка проверки"
+            } finally { checkingTools = false; busy = false }
+        }
     }
     fun cleanWorkspaces() {
         if (locked || !ready) return
@@ -131,8 +183,9 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     }
     fun clearJournal() { journal = emptyList() }
     fun loadCatalog() {
-        if (busy) return
+        if (locked) return
         busy = true
+        ready = false
         error = null
         viewModelScope.launch {
             try {
@@ -212,7 +265,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                 sourceUri = uri
                 next = null
                 source = result
-                report = null; step = 0; total = 0; status = "Исходный файл распознан."
+                report = null; reportSummary = null; step = 0; total = 0; status = "Исходный файл распознан."
                 selected = profile?.recommended.orEmpty()
                 log("Распознано: " + result.identity.optString("package"))
             } catch (e: Exception) {
@@ -224,14 +277,17 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     }
     fun analyze() = process(false)
     fun modify() = process(true)
-    private fun process(modify: Boolean) {
+    fun modifyCompatible() { if (canModifyCompatible) process(true,true) }
+    private fun process(modify: Boolean, compatibleOnly: Boolean = false) {
         val input = imported ?: return
         if (!canAnalyze) return
         val selection = selected.toSet()
+        val workerLimit = effectiveWorkers
         busy = true
         error = null
         discardOutput()
         report = null
+        reportSummary = null
         step = 0; total = 0; status = if (modify) "Подготовка модификации…" else "Подготовка анализа…"
         log(status)
         viewModelScope.launch {
@@ -257,22 +313,24 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         target = File(folder,UUID.randomUUID().toString()+"."+input.extension)
                         check(!target!!.exists())
                     }
-                    NativeCore.run(cache, getApplication<Application>().filesDir, input, selection, target) { event ->
+                    NativeCore.run(cache, getApplication<Application>().filesDir, input, selection, target, workerLimit, compatibleOnly) { event ->
                         runBlocking { events.send(event) }
                     }
                 }
                 events.close()
                 consumer.join()
-                report = result
+                report = result.getJSONObject("report")
+                reportSummary = result.getJSONObject("summary")
                 if (modify) {
                     val completed = target
-                    check(completed != null && completed.isFile && completed.length() > 0) {
+                    check(reportSummary?.optBoolean("canPublish") == true && completed != null && completed.isFile && completed.length() > 0) {
                         "Ядро не опубликовало проверенный APK/APKS. Изучите отчёт."
                     }
                     output = completed
                     target = null
                     status = "Готово: проверенный файл можно сохранить."
                 } else status = "Анализ завершён."
+                step = total
                 log(status)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -381,7 +439,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                     val array = NativeCore.request(cache, "selection", selection = request).getJSONArray("selected")
                     List(array.length()) { array.getString(it) }.toSet()
                 }
-                if (selected != result) { discardOutput(); report = null; step = 0; total = 0; status = "" }
+                if (selected != result) { discardOutput(); report = null; reportSummary = null; step = 0; total = 0; status = "" }
                 selected = result
             } catch (e: Exception) {
                 if (e is CancellationException) throw e

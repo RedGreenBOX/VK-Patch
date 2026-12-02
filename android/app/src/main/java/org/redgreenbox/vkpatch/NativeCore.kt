@@ -29,18 +29,28 @@ object NativeCore {
         return decode(bytes)
     }
 
-    fun run(cache: File, files: File, input: File, selected: Set<String>, output: File? = null, onProgress: (JSONObject) -> Unit): JSONObject {
+    fun diagnose(cache: File, files: File): JSONObject {
+        check(apiVersion() == 1) { "Несовместимая версия ядра" }
+        val host = AndroidToolHost(cache, files) {}
+        val request = JSONObject().put("version", 1).put("operation", "diagnose")
+        val bytes = executeHosted(request.toString().encodeToByteArray(), host.configuration().toString().encodeToByteArray(), host)
+            ?: error("Ядро не вернуло ответ")
+        return decode(bytes)
+    }
+
+    fun run(cache: File, files: File, input: File, selected: Set<String>, output: File? = null,
+            workers: Int = 2, compatibleOnly: Boolean = false, onProgress: (JSONObject) -> Unit): JSONObject {
         check(apiVersion() == 1) { "Несовместимая версия ядра" }
         val host = AndroidToolHost(cache, files, onProgress)
         val tools = JSONObject().put("apktool", "apktool").put("zipalign", "zipalign")
             .put("apksigner", "apksigner").put("keytool", "keytool")
         val run = JSONObject().put("input", input.absolutePath).put("selected", org.json.JSONArray(selected.sorted()))
-            .put("tools", tools).put("scanWorkers", 2)
+            .put("tools", tools).put("scanWorkers", workers.coerceIn(1,2)).put("compatibleOnly", compatibleOnly)
         output?.let { run.put("output", it.absolutePath) }
         val request = JSONObject().put("version", 1).put("operation", "run").put("run", run)
         val bytes = executeHosted(request.toString().encodeToByteArray(), host.configuration().toString().encodeToByteArray(), host)
             ?: error("Ядро не вернуло ответ")
-        return decode(bytes).getJSONObject("report")
+        return decode(bytes)
     }
 
     private fun decode(bytes: ByteArray): JSONObject {

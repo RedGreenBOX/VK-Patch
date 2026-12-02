@@ -48,6 +48,8 @@ private fun Studio(model: StudioModel) {
         var settings by remember { mutableStateOf(false) }
         var rules by remember { mutableStateOf(false) }
         var confirmModify by remember { mutableStateOf(false) }
+        var confirmCompatible by remember { mutableStateOf(false) }
+        var reportDetails by remember { mutableStateOf(false) }
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(model::open) }
         val saveLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri -> uri?.let(model::exportJournal) }
         val saveReport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> uri?.let(model::exportReport) }
@@ -123,9 +125,22 @@ private fun Studio(model: StudioModel) {
                     Text("Анализ и модификация APK — экспериментально. Результат подписывается локальным ключом.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     model.report?.let { report ->
                         HorizontalDivider(color = colors.onSurface.copy(alpha = .09f))
-                        Text("Результат анализа", fontWeight = FontWeight.SemiBold)
-                        Text("Проверено файлов: " + report.optInt("scannedFiles"), style = MaterialTheme.typography.bodySmall)
-                        Text("Категорий в отчёте: " + (report.optJSONArray("selected")?.length() ?: 0), style = MaterialTheme.typography.bodySmall)
+                        Text(if (report.optBoolean("analysisOnly")) "Результат анализа" else "Результат обработки", fontWeight = FontWeight.SemiBold)
+                        model.reportSummary?.let { summary ->
+                            Text(summary.optString("analysisSummary"), fontWeight = FontWeight.Medium)
+                            val applied = report.optJSONArray("appliedPatches")
+                            if (applied != null) Text("Применено: " + applied.length() + " / " + (report.optJSONArray("selected")?.length() ?: 0) +
+                                " · Исключено: " + (summary.optJSONArray("excludedPatches")?.length() ?: 0), style = MaterialTheme.typography.bodySmall)
+                            val lines = summary.optJSONArray("signingLines")
+                            if (lines != null && lines.length() > 0) {
+                                Text("Подпись APK", fontWeight = FontWeight.SemiBold)
+                                for (i in 0 until lines.length()) Text(lines.getString(i), style = MaterialTheme.typography.bodySmall)
+                            }
+                            OutlinedButton(onClick = { reportDetails = true }) { Text("Подробности проверки…") }
+                        }
+                        Text("Файлов: " + report.optInt("scannedFiles") + " · Пропущено: " + report.optInt("skippedFiles") +
+                            " · Кандидатов: " + (report.optJSONArray("candidates")?.length() ?: 0), style = MaterialTheme.typography.bodySmall)
+                        if (model.canModifyCompatible) OutlinedButton(onClick = { confirmCompatible = true }) { Text("Только совместимые") }
                         OutlinedButton(onClick = { saveReport.launch("VK-Patch-report.json") }) { Text("Сохранить JSON…") }
                         if (model.hasOutput) Primary("Сохранить готовый APK/APKS…", !model.locked) { saveOutput.launch(model.outputName) }
                     }
@@ -157,6 +172,24 @@ private fun Studio(model: StudioModel) {
                 }
             }
         }
+        if (reportDetails) Dialog(onDismissRequest = { reportDetails = false }) {
+            Surface(shape = RoundedCornerShape(22.dp)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Подробности проверки", fontWeight = FontWeight.Bold)
+                    val lines = model.reportSummary?.optJSONArray("diagnosticLines")
+                    LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 440.dp)) {
+                        items(lines?.length() ?: 0) { i -> Text(lines!!.getString(i), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 3.dp)) }
+                    }
+                    Text("Полный структурированный отчёт доступен в JSON.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { reportDetails = false }, modifier = Modifier.align(Alignment.End)) { Text("Готово") }
+                }
+            }
+        }
+        if (confirmCompatible) AlertDialog(onDismissRequest = { confirmCompatible = false },
+            title = { Text("Только совместимые") },
+            text = { Text("Ядро повторно проверит исходный APK и применит только подтверждённые категории. Результат будет подписан локальным ключом.") },
+            confirmButton = { TextButton(onClick = { confirmCompatible = false; model.modifyCompatible() }, enabled = model.canModifyCompatible) { Text("Продолжить") } },
+            dismissButton = { TextButton(onClick = { confirmCompatible = false }) { Text("Отмена") } })
         if (confirmModify) AlertDialog(onDismissRequest = { confirmModify = false },
             title = { Text("Модифицировать APK?") },
             text = { Text("Исходный файл сохраняется. Результат будет подписан локальным ключом; обновить установленное приложение с другим сертификатом нельзя.") },
