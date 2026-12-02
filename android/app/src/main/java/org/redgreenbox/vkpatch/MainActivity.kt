@@ -80,7 +80,10 @@ private fun Studio(model: StudioModel) {
                                 Text(listOf(source.identity.optString("versionName", ""), source.identity.optString("versionCode", ""), source.name).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, enabled = model.ready && !model.locked) { Text("Заменить файл…") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, enabled = model.ready && !model.locked, modifier = Modifier.weight(1f)) { Text("Заменить файл…") }
+                            OutlinedButton(onClick = model::verifyArchive, enabled = model.ready && !model.locked, modifier = Modifier.weight(1f)) { Text("Проверить CRC") }
+                        }
                     }
                     HorizontalDivider(color = colors.onSurface.copy(alpha = .09f))
                     Row(verticalAlignment = Alignment.CenterVertically) {

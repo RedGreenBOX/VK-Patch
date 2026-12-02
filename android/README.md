@@ -33,3 +33,12 @@ gradle :app:assembleDebug
 The CI workflow Dev APK (Android ARM64) attempts this same build and uploads
 a single named development APK as an Actions artifact. It is not a published
 release and an assembled APK is not proof of on-device execution.
+
+## Mobile tool runtime
+
+The new Android host ABI invokes only explicitly advertised tools. ZIP verification
+checks every entry's decompressed size and CRC, and split packaging uses stored
+entries. No desktop process, shell, or third-party ZIP binary is needed. The
+CRC action is not an APK signature or safety check. Apktool, Zipalign, APKSigner
+and Keytool are not advertised or enabled yet; full analysis/modification stays
+unavailable until these tools have real implementations and integration tests.

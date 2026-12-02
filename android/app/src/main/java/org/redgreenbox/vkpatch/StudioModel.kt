@@ -197,6 +197,30 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             } finally { next?.delete(); busy = false }
         }
     }
+    fun verifyArchive() {
+        val input = imported ?: return
+        if (locked || !ready) return
+        busy = true
+        error = null
+        log("Проверка CRC архива…")
+        viewModelScope.launch {
+            try {
+                // Buffer progress on the worker; only update Compose on Main.
+                val messages = java.util.Collections.synchronizedList(mutableListOf<String>())
+                withContext(Dispatchers.IO) {
+                    NativeCore.verifyArchive(cache, getApplication<Application>().filesDir, input) { event ->
+                        messages.add(event.optString("message"))
+                    }
+                }
+                messages.forEach(::log)
+                log("Целостность ZIP подтверждена.")
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                error = e.localizedMessage ?: "Ошибка проверки архива"
+                log(error.orEmpty())
+            } finally { busy = false }
+        }
+    }
     fun recommended() = changeSelection("recommended")
     fun allCompatible() = changeSelection("all")
     fun clearSelection() = changeSelection("clear")

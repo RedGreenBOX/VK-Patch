@@ -40,3 +40,93 @@ JNIEXPORT jbyteArray JNICALL Java_org_redgreenbox_vkpatch_NativeCore_read(JNIEnv
     vkpatch_core_free(response);
     return result;
 }
+
+
+/* The host object is valid until synchronous core execution has returned.
+ * Swift may call from a worker thread; attach only when necessary. */
+typedef struct {
+    JavaVM *vm;
+    jobject host;
+    jmethodID execute;
+    jmethodID progress;
+} host_context;
+
+static JNIEnv *host_env(host_context *host, int *attached) {
+    JNIEnv *env = NULL;
+    *attached = 0;
+    jint state = (*host->vm)->GetEnv(host->vm, (void **)&env, JNI_VERSION_1_6);
+    if (state == JNI_EDETACHED) {
+        if ((*host->vm)->AttachCurrentThread(host->vm, &env, NULL) != JNI_OK) return NULL;
+        *attached = 1;
+    } else if (state != JNI_OK) return NULL;
+    return env;
+}
+
+static jbyteArray message_bytes(JNIEnv *env, const char *json) {
+    if (!json) return NULL;
+    size_t n = strlen(json);
+    if (n > 32 * 1024 * 1024) return NULL;
+    jbyteArray bytes = (*env)->NewByteArray(env, (jsize)n);
+    if (bytes) (*env)->SetByteArrayRegion(env, bytes, 0, (jsize)n, (const jbyte *)json);
+    return bytes;
+}
+
+static int32_t execute_tool(const char *json, void *context) {
+    host_context *host = context;
+    int attached;
+    JNIEnv *env = host_env(host, &attached);
+    if (!env) return -1;
+    jbyteArray bytes = message_bytes(env, json);
+    jint result = -1;
+    if (bytes && !(*env)->ExceptionCheck(env))
+        result = (*env)->CallIntMethod(env, host->host, host->execute, bytes);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); result = -1; }
+    if (bytes) (*env)->DeleteLocalRef(env, bytes);
+    if (attached) (*host->vm)->DetachCurrentThread(host->vm);
+    return result;
+}
+
+static void progress_event(const char *json, void *context) {
+    host_context *host = context;
+    int attached;
+    JNIEnv *env = host_env(host, &attached);
+    if (!env) return;
+    jbyteArray bytes = message_bytes(env, json);
+    if (bytes && !(*env)->ExceptionCheck(env))
+        (*env)->CallVoidMethod(env, host->host, host->progress, bytes);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (bytes) (*env)->DeleteLocalRef(env, bytes);
+    if (attached) (*host->vm)->DetachCurrentThread(host->vm);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_org_redgreenbox_vkpatch_NativeCore_executeHosted(
+    JNIEnv *env, jobject self, jbyteArray request, jbyteArray configuration, jobject handler) {
+    (void)self;
+    if (!handler) return NULL;
+    char *json = copy_bytes(env, request);
+    char *config = copy_bytes(env, configuration);
+    if (!json || !config || (*env)->ExceptionCheck(env)) {
+        free(json); free(config); return NULL;
+    }
+    host_context host = {0};
+    jclass cls = (*env)->GetObjectClass(env, handler);
+    if (cls && !(*env)->ExceptionCheck(env)) {
+        host.execute = (*env)->GetMethodID(env, cls, "executeTool", "([B)I");
+        if (host.execute && !(*env)->ExceptionCheck(env))
+            host.progress = (*env)->GetMethodID(env, cls, "progressEvent", "([B)V");
+        (*env)->DeleteLocalRef(env, cls);
+    }
+    char *response = NULL;
+    if (host.execute && host.progress && !(*env)->ExceptionCheck(env) &&
+        (*env)->GetJavaVM(env, &host.vm) == JNI_OK) {
+        host.host = (*env)->NewGlobalRef(env, handler);
+        if (host.host && !(*env)->ExceptionCheck(env))
+            response = vkpatch_core_android_execute(json, config, execute_tool, progress_event, &host);
+        if (host.host) (*env)->DeleteGlobalRef(env, host.host);
+    }
+    free(json); free(config);
+    if (!response) return NULL;
+    jbyteArray result = message_bytes(env, response);
+    vkpatch_core_free(response);
+    return result;
+}

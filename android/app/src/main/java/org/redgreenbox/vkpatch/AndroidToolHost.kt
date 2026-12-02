@@ -1,0 +1,59 @@
+package org.redgreenbox.vkpatch
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** Only explicitly integrated tools are advertised; no PATH or shell fallback. */
+class AndroidToolHost(cache: File, files: File, private val progress: (JSONObject) -> Unit) {
+    private val cacheRoot = cache.canonicalFile
+    private val filesRoot = files.canonicalFile
+    private val available = setOf("zip", "unzip")
+
+    fun configuration(): JSONObject = JSONObject()
+        .put("cacheDirectory", cacheRoot.path)
+        .put("filesDirectory", filesRoot.path)
+        .put("available", JSONArray(available.sorted()))
+
+    private fun privateFile(path: String): File {
+        require(path.startsWith('/'))
+        val file = File(path).canonicalFile
+        require(file.path.startsWith(cacheRoot.path + File.separator)) { "Путь вне рабочего каталога" }
+        return file
+    }
+
+    // Called by JNI, synchronously, on a core worker thread.
+    @Suppress("unused")
+    fun executeTool(bytes: ByteArray): Int {
+        var log: File? = null
+        return try {
+            val command = JSONObject(bytes.decodeToString())
+            log = privateFile(command.getString("log"))
+            require(log.isFile)
+            val tool = command.getString("tool")
+            require(tool in available)
+            val array = command.getJSONArray("arguments")
+            val args = List(array.length()) { array.getString(it) }
+            when (tool) {
+                "unzip" -> {
+                    require(args.size == 2 && args[0] == "-tq")
+                    val count = AndroidArchiveTools.verify(privateFile(args[1]))
+                    log.appendText("CRC: проверено записей: " + count + "\n")
+                }
+                "zip" -> {
+                    require(args.size >= 5 && args.take(3) == listOf("-0", "-q", "-j"))
+                    AndroidArchiveTools.pack(privateFile(args[3]), args.drop(4).map(::privateFile))
+                    log.appendText("APKS: упаковано " + (args.size - 4) + " APK\n")
+                }
+            }
+            0
+        } catch (e: Exception) {
+            runCatching { log?.appendText("Ошибка: " + (e.localizedMessage ?: e.javaClass.simpleName) + "\n") }
+            1
+        }
+    }
+    @Suppress("unused")
+    fun progressEvent(bytes: ByteArray) {
+        progress(JSONObject(bytes.decodeToString()))
+    }
+}

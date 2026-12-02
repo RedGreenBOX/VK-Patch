@@ -8,6 +8,7 @@ object NativeCore {
     init { System.loadLibrary("vkpatch_jni") }
     external fun apiVersion(): Int
     private external fun read(request: ByteArray, directory: ByteArray): ByteArray?
+    private external fun executeHosted(request: ByteArray, configuration: ByteArray, handler: AndroidToolHost): ByteArray?
 
     fun request(cache: File, operation: String, input: File? = null, selection: JSONObject? = null): JSONObject {
         check(apiVersion() == 1) { "Несовместимая версия ядра" }
@@ -16,6 +17,19 @@ object NativeCore {
         selection?.let { request.put("selection", it) }
         val bytes = read(request.toString().encodeToByteArray(), cache.absolutePath.encodeToByteArray())
             ?: error("Ядро не вернуло ответ")
+        return decode(bytes)
+    }
+
+    fun verifyArchive(cache: File, files: File, input: File, onProgress: (JSONObject) -> Unit): JSONObject {
+        check(apiVersion() == 1) { "Несовместимая версия ядра" }
+        val host = AndroidToolHost(cache, files, onProgress)
+        val request = JSONObject().put("version", 1).put("operation", "archiveCheck").put("input", input.absolutePath)
+        val bytes = executeHosted(request.toString().encodeToByteArray(), host.configuration().toString().encodeToByteArray(), host)
+            ?: error("Ядро не вернуло ответ")
+        return decode(bytes)
+    }
+
+    private fun decode(bytes: ByteArray): JSONObject {
         val response = JSONObject(bytes.decodeToString())
         check(response.getInt("version") == 1) { "Несовместимый ответ ядра" }
         check(response.getBoolean("ok")) { response.optString("error", "Ошибка ядра") }
