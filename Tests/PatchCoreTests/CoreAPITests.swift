@@ -114,6 +114,22 @@ final class CoreAPITests: XCTestCase {
         XCTAssertThrowsError(try CoreAPI.nativeOptions(ids: ["invalid"]))
     }
 
+    func testCompatibilitySummaryDoesNotConfuseCandidatesWithConfirmedRules() throws {
+        let item = Compatibility(patch: .banners, expected: 2, matched: 1, missingRules: ["missing"],
+            ambiguousRules: [], unexpectedRules: [], candidateCount: 150)
+        let candidates = (0..<150).map { Hit(patch: .banners, file: "file\($0)", target: "candidate") }
+        let summary = CoreAPI.CompatibilitySummary(item, hits: [], candidates: candidates, compatible: false, applied: false)
+        XCTAssertFalse(summary.ready)
+        XCTAssertFalse(summary.compatible)
+        XCTAssertFalse(summary.applied)
+        XCTAssertEqual(summary.lines.first, "Не найдено: missing")
+        XCTAssertEqual(summary.lines.count, 100)
+        XCTAssertEqual(summary.lineCount, 151)
+        let decoded = try JSONDecoder().decode(CoreAPI.CompatibilitySummary.self, from: JSONEncoder().encode(summary))
+        XCTAssertEqual(decoded.id, .banners)
+        XCTAssertEqual(decoded.status, item.status)
+    }
+
     func testPrivateSessionPreferences() async {
         await MainActor.run {
             var preferences = StudioPreferences()

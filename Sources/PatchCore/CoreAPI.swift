@@ -68,6 +68,8 @@ public enum CoreAPI {
         public let excludedPatches: [Patch]
         public let signingLines: [String]
         public let diagnosticLines: [String]
+        public let diagnosticLineCount: Int
+        public let compatibility: [CompatibilitySummary]
         public let universal: UniversalSummary?
         public let gisDynamicSHA: String?
         public init(_ report: Report) {
@@ -77,9 +79,59 @@ public enum CoreAPI {
             compatiblePatches = report.compatiblePatches
             excludedPatches = report.excludedPatches
             signingLines = report.signingLines
-            diagnosticLines = Array(report.diagnosticLines.prefix(500))
+            let diagnostics = report.diagnosticLines
+            diagnosticLines = Array(diagnostics.prefix(500))
+            diagnosticLineCount = diagnostics.count
+            let hits = Dictionary(grouping: report.hits, by: \.patch)
+            let candidates = Dictionary(grouping: report.candidates, by: \.patch)
+            let compatible = Set(report.compatiblePatches)
+            let applied = Set(report.appliedPatches ?? [])
+            compatibility = report.compatibility.map {
+                CompatibilitySummary($0, hits: hits[$0.patch] ?? [], candidates: candidates[$0.patch] ?? [],
+                    compatible: compatible.contains($0.patch), applied: applied.contains($0.patch))
+            }
             universal = report.universalAds.map { UniversalSummary($0, analysisOnly: report.analysisOnly) }
             gisDynamicSHA = report.analysisOnly && report.gisNativeAudit?.dynamicEligible == true ? report.gisNativeAudit?.sha256 : nil
+        }
+    }
+
+    public struct CompatibilitySummary: Codable, Sendable {
+        public let id: Patch
+        public let title: String
+        public let status: String
+        public let ready: Bool
+        public let compatible: Bool
+        public let applied: Bool
+        public let expected: Int
+        public let matched: Int
+        public let candidateCount: Int
+        public let lines: [String]
+        public let lineCount: Int
+
+        init(_ value: Compatibility, hits: [Hit], candidates: [Hit], compatible: Bool, applied: Bool) {
+            id = value.patch
+            title = value.patch.title
+            status = value.status
+            ready = value.ready
+            self.compatible = compatible
+            self.applied = applied
+            expected = value.expected
+            matched = value.matched
+            candidateCount = value.candidateCount
+            let maxLines = 100
+            lineCount = value.missingRules.count + value.ambiguousRules.count + value.unexpectedRules.count + hits.count + candidates.count
+            var details: [String] = []
+            func add(_ items: [String], prefix: String) {
+                details += items.prefix(max(0, maxLines - details.count)).map { prefix + $0 }
+            }
+            add(value.missingRules, prefix: "Не найдено: ")
+            add(value.ambiguousRules, prefix: "Неоднозначно: ")
+            add(value.unexpectedRules, prefix: "Неожиданно: ")
+            details += hits.prefix(max(0, maxLines - details.count)).map { "Совпадение: " + $0.file + " · " + $0.target }
+            details += candidates.prefix(max(0, maxLines - details.count)).map {
+                ($0.rejectedRuleID == nil ? "Кандидат: " : "Отклонено: ") + $0.file + " · " + $0.target
+            }
+            lines = details
         }
     }
 

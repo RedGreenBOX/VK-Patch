@@ -56,3 +56,9 @@ Unknown IDs and mixed raw/ID representations are rejected. Identity responses
 include `knownBuild`; an analysis summary exposes `gisDynamicSHA` only when
 the existing native audit is dynamically eligible. All prerequisites and exact
 source validation remain enforced by the pipeline.
+
+The report summary additionally contains compatibility cards: localized title,
+structural status, counts, core-confirmed subset eligibility and applied state.
+Each card contains at most 100 detail lines with a total count; the diagnostic
+preview contains at most 500 lines with its total count. Export the original
+report JSON for the complete data. Candidates are never marked as applied rules.
