@@ -81,6 +81,33 @@ final class CoreAPITests: XCTestCase {
         XCTAssertThrowsError(try runner.execute("unzip", ["bad"], log: log, temporaryDirectory: nil,
             captureOutput: false) { _ in })
     }
+    func testHostedDiagnosticsDistinguishExecutionFromAvailability() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let tools = Tools(apktool: "apktool", zipalign: "zipalign", apksigner: "apksigner", keytool: "keytool")
+        let available: Set<String> = ["apktool", "zipalign", "keytool"]
+        let runner = HostCommandRunner(available: available) { bytes in
+            guard let command = try? JSONDecoder().decode(HostCommandRunner.Command.self, from: bytes),
+                  command.tool == "apktool", command.arguments == ["v"] else { return 1 }
+            do { try Data("fixture tool version".utf8).write(to: URL(fileURLWithPath: command.log)); return 0 }
+            catch { return 2 }
+        }
+        let runtime = PatchRuntime(runner: runner, zip: "", unzip: "",
+            signingKey: { throw PatchError("Diagnostics must not generate a key") },
+            workspaceBase: root, toolchain: ConfiguredToolchain(tools: tools),
+            isToolAvailable: { available.contains($0) })
+        defer { try? FileManager.default.removeItem(at: root) }
+        let result = try CoreAPI.execute(.init(operation: "diagnose"), runtime: runtime)
+        let checks = try XCTUnwrap(result.checks)
+        XCTAssertEqual(checks.count, 6)
+        XCTAssertEqual(checks.first { $0.id == "apktool" }?.state, .passed)
+        XCTAssertEqual(checks.first { $0.id == "apksigner" }?.state, .failed)
+        XCTAssertEqual(checks.first { $0.id == "zipalign" }?.state, .notChecked)
+        XCTAssertEqual(checks.first { $0.id == "keytool" }?.state, .failed)
+        XCTAssertEqual(checks.first { $0.id == "java" }?.state, .notChecked)
+        let decoded = try JSONDecoder().decode(CoreAPI.Response.self, from: JSONEncoder().encode(result))
+        XCTAssertEqual(decoded.checks?.map(\.id), checks.map(\.id))
+    }
+
     func testPrivateSessionPreferences() async {
         await MainActor.run {
             var preferences = StudioPreferences()
