@@ -48,7 +48,6 @@ final class YandexMetricaDispatchTests: XCTestCase {
     }
 
     func testNullableIntentRequiresExactReturnBranch() {
-        let signature = "a(" + owner + "Landroid/content/Intent;)V"
         let body = [
             "invoke-virtual {p0}, " + owner + "->i()Lio/appmetrica/analytics/impl/ad;",
             "move-result-object p0",
@@ -61,13 +60,19 @@ final class YandexMetricaDispatchTests: XCTestCase {
             "invoke-virtual {p0, p1, v0}, " + context,
             ":done", "return-void"
         ]
-        XCTAssertTrue(YandexMetricaDispatchStructure.matches(signature: signature, target: context, registers: ".locals 1", code: body))
-        var changed = body
-        changed.remove(at: 9)
-        changed.insert(":done", at: 5)
-        XCTAssertFalse(YandexMetricaDispatchStructure.matches(signature: signature, target: context, registers: ".locals 1", code: changed))
-        let source = ".class public " + owner + "\n.super Ljava/lang/Object;\n.method public static " + signature + "\n    .locals 1\n" + body.joined(separator: "\n") + "\n.end method\n"
-        XCTAssertEqual(Engine.transformSmali(source, selected: [.yandexMetricaContext], file: "fixture", structuralOnly: true).1.count, 1)
-        XCTAssertEqual(Engine.transformSmali(source, selected: [.yandexMetrica], file: "fixture", structuralOnly: true).0, source)
+        for name in ["a", "b"] {
+            let signature = name + "(" + owner + "Landroid/content/Intent;)V"
+            XCTAssertTrue(YandexMetricaDispatchStructure.matches(signature: signature, target: context, registers: ".locals 1", code: body))
+            var changed = body
+            changed.remove(at: 9)
+            changed.insert(":done", at: 5)
+            XCTAssertFalse(YandexMetricaDispatchStructure.matches(signature: signature, target: context, registers: ".locals 1", code: changed))
+            let source = ".class public " + owner + "\n.super Ljava/lang/Object;\n.method public static " + signature + "\n    .locals 1\n" + body.joined(separator: "\n") + "\n.end method\n"
+            XCTAssertEqual(Engine.transformSmali(source, selected: [.yandexMetricaContext], file: "fixture", structuralOnly: true).1.count, 1)
+            XCTAssertEqual(Engine.transformSmali(source, selected: [.yandexMetrica], file: "fixture", structuralOnly: true).0, source)
+            XCTAssertFalse(YandexMetricaDispatchStructure.matches(signature: signature, target: context, registers: ".locals 2", code: body))
+            let physical = body.map { $0.replacingOccurrences(of: #"\bp0\b"#, with: "v1", options: .regularExpression).replacingOccurrences(of: #"\bp1\b"#, with: "v2", options: .regularExpression) }
+            XCTAssertTrue(YandexMetricaDispatchStructure.matches(signature: signature, target: context, registers: ".registers 3", code: physical))
+        }
     }
 }

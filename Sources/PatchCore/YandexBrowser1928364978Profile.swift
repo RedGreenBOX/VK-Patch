@@ -39,6 +39,7 @@ enum YandexBrowser1928364978Profile {
             ("a", "Ljava/lang/String;Ljava/lang/String;", [config, delegate + "->putAppEnvironmentValue(Ljava/lang/String;Ljava/lang/String;)V"]),
             ("b", "Ljava/lang/String;Ljava/lang/String;", [config, delegate + "->putErrorEnvironmentValue(Ljava/lang/String;Ljava/lang/String;)V"]),
             ("a", "Landroid/content/Intent;", [active, "Landroid/content/Intent;->getDataString()Ljava/lang/String;", opens]),
+            ("b", "Landroid/content/Intent;", [active, "Landroid/content/Intent;->getDataString()Ljava/lang/String;", opens]),
             ("a", "Ljava/lang/String;", [active, opens]),
             ("a", "Lio/appmetrica/analytics/ExternalAttribution;", [active, "Lio/appmetrica/analytics/impl/hb;->a(Lio/appmetrica/analytics/ExternalAttribution;)V"]),
             ("e", "", [active, reporter + "->sendEventsBuffer()V"])
