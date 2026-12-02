@@ -32,7 +32,45 @@ final class YandexBrowserProfileTests: XCTestCase {
         XCTAssertEqual(FeatureManifest.rules.filter { $0.patch == .yandexAliceSystemAssistant }.count, 3)
         XCTAssertTrue(profile.recommended.contains(.yandexCrashlyticsAutoEnable))
         XCTAssertEqual(YandexBrowser1928364978Profile.rules.count, 91)
+        XCTAssertEqual(YandexBrowser1928364978Profile.ruleIDs.count, 91)
+        XCTAssertEqual(YandexBrowser1928364978Profile.ruleIDs, Set(YandexBrowser1928364978Profile.rules.map(\.id)))
         try RuleCatalog.validate()
+    }
+
+    func testAutomaticSelectionIsConservativeOnlyWhenModifyingYandex() {
+        let p = ApplicationProfile.yandexBrowser
+        let requested: Set<Patch> = [.yandexAliceSystemAssistant, .yandexNetworkDiagnostics]
+        XCTAssertEqual(p.selectionForOperation(requested: [], autoSelect: true, analysisOnly: false), p.recommended)
+        XCTAssertEqual(p.selectionForOperation(requested: [], autoSelect: true, analysisOnly: true), Set(p.patches))
+        XCTAssertEqual(p.selectionForOperation(requested: requested, autoSelect: false, analysisOnly: false), requested)
+        XCTAssertEqual(p.selectionForOperation(requested: requested, autoSelect: false, analysisOnly: true), requested)
+        for other in ApplicationProfile.allCases where other != p {
+            XCTAssertEqual(other.selectionForOperation(requested: [], autoSelect: true, analysisOnly: true), other.allCompatibleSelection)
+            XCTAssertEqual(other.selectionForOperation(requested: [], autoSelect: true, analysisOnly: false), other.allCompatibleSelection)
+        }
+    }
+
+    func testModificationBuildGuard() throws {
+        let p = YandexBrowser1928364978Profile.self
+        XCTAssertNoThrow(try p.validateModificationBuild(versionCode: p.versionCode, strict: true))
+        XCTAssertNoThrow(try p.validateModificationBuild(versionCode: p.versionCode, decodedVersionCode: p.versionCode, strict: true))
+        XCTAssertThrowsError(try p.validateModificationBuild(versionCode: p.versionCode, decodedVersionCode: "1", strict: true))
+        XCTAssertThrowsError(try p.validateModificationBuild(versionCode: p.versionCode, strict: false))
+        XCTAssertThrowsError(try p.validateModificationBuild(versionCode: nil, strict: true))
+        XCTAssertThrowsError(try p.validateModificationBuild(versionCode: "1", strict: true))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manifest = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.yandex.browser\" android:versionCode=\"1\"><application/></manifest>"
+        let url = root.appendingPathComponent("AndroidManifest.xml")
+        try manifest.write(to: url, atomically: true, encoding: .utf8)
+        let identity = APKIdentity(package: "com.yandex.browser", versionName: nil, versionCode: p.versionCode, isSplit: false)
+        XCTAssertThrowsError(try Engine.inspect(root: root, selected: [.yandexMetrica], analysisOnly: false))
+        XCTAssertThrowsError(try Engine.inspect(root: root, selected: [.yandexMetrica], analysisOnly: false, identity: identity))
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), manifest)
+        let analysis = try Engine.inspect(root: root, selected: [], analysisOnly: true, autoSelect: true)
+        XCTAssertEqual(Set(analysis.selected), Set(ApplicationProfile.yandexBrowser.patches))
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), manifest)
     }
 
     func testSpotterGuardAndUnselectedBehavior() throws {

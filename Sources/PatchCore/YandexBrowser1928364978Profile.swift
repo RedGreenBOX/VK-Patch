@@ -5,6 +5,16 @@ import Foundation
 /// Never alter Passport, Safe Browsing, package verification or Chromium networking.
 enum YandexBrowser1928364978Profile {
     static let versionCode = "1928364978"
+
+    /// The original APK identity is checked before decoding; any version
+    /// retained in the decoded XML must also match it. apktool can omit
+    /// this attribute from XML, so absence there alone is not a mismatch.
+    static func validateModificationBuild(versionCode build: String?, decodedVersionCode: String? = nil, strict: Bool) throws {
+        guard strict, build == versionCode,
+              decodedVersionCode == nil || decodedVersionCode == versionCode else {
+            throw PatchError("Профиль Яндекс Браузера проверен только для сборки 1928364978 в строгом режиме. Для других сборок доступен анализ.")
+        }
+    }
     static let owner = "Lio/appmetrica/analytics/impl/W0;"
     private static let reporter = "Lio/appmetrica/analytics/IReporter;"
     private static let spotter = "Lcom/yandex/io/JniSpotterCapability;"
@@ -245,6 +255,7 @@ enum YandexBrowser1928364978Profile {
     ]
 
     static let rules = metricaRules + contextRules + webViewRules + configRules + defaultsRules + pushRules + additionalPushRules + wakeupRules + quarkSpotterRules + silentPushRules + appsFlyerRules + YandexSDKPrivacyProfile.rules + YandexTabletBannerProfile.rules + YandexAliceAdsProfile.rules + YandexFeedBulkAdsProfile.rules + YandexTouchPrivacyProfile.rules + YandexExplicitIdentifiersProfile.rules + YandexAutomaticAdvertisingIDProfile.rules + YandexSDKCollectionProfile.rules + YandexDeviceCollectionProfile.rules + YandexHardwareAnalyticsProfile.rules + YandexCrashlyticsProfile.rules + YandexPushDiagnosticsProfile.rules + YandexVoiceAnalyticsProfile.rules + YandexEnterpriseStatsProfile.rules + YandexCrashLogcatProfile.rules + YandexNativeVoiceTelemetryProfile.rules + YandexNetworkDiagnosticsProfile.rules + YandexAdRevenueDispatchProfile.rules
+    static let ruleIDs = Set(rules.map(\.id))
 
     /// DEX physical registers and baksmali parameter aliases are equivalent.
     /// Normalize only standalone operand tokens, never member/class names.

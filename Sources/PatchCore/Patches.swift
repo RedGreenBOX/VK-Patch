@@ -549,7 +549,7 @@ public enum Engine {
             // Exact MAX/ shared MyTracker targets that fail their guard must
             // not fall through to a heuristic or look like absent methods.
             if let rule = PrivacyProfile.byID[cls + "->" + sig],
-               selected.contains(rule.patch), (MAX6936Profile.diagnosticIDs.contains(rule.id) || YandexBrowser1928364978Profile.rules.contains(where: { $0.id == rule.id })) {
+               selected.contains(rule.patch), (MAX6936Profile.diagnosticIDs.contains(rule.id) || YandexBrowser1928364978Profile.ruleIDs.contains(rule.id)) {
                 if !structuralOnly {
                     let reason = MAX6936Profile.diagnosticIDs.contains(rule.id) ? MAX6936Profile.rejectionReason(rule: rule, modifiers: words, body: Array(body)) : "структурная проверка Яндекс Браузера не пройдена"
                     hits.append(Hit(patch: rule.patch, file: file, target: rule.id + " · " + reason, rejectedRuleID: rule.id))
@@ -711,10 +711,11 @@ public enum Engine {
         guard let profile = ApplicationProfile(rawValue: package) else { throw PatchError("Поддерживаются ВКонтакте, VK Видео, 2ГИС, MAX и Яндекс Браузер.") }
         if let identity, identity.package != package || (identity.isSplit && !allowSplitBase) { throw PatchError("Пакет APK изменился между распознаванием и декомпиляцией.") }
         if profile == .yandexBrowser && !analysisOnly {
-            let build = actualIdentity?.versionCode ?? manifest?.rootElement()?.attribute(forLocalName: "versionCode", uri: android)?.stringValue
-            guard build == YandexBrowser1928364978Profile.versionCode, strict else { throw PatchError("Профиль Яндекс Браузера проверен только для сборки 1928364978 в строгом режиме. Для других сборок доступен анализ.") }
+            let decodedBuild = manifest?.rootElement()?.attribute(forLocalName: "versionCode", uri: android)?.stringValue
+            let build = actualIdentity == nil ? decodedBuild : actualIdentity?.versionCode
+            try YandexBrowser1928364978Profile.validateModificationBuild(versionCode: build, decodedVersionCode: decodedBuild, strict: strict)
         }
-        let selected = autoSelect ? profile.allCompatibleSelection : requested
+        let selected = profile.selectionForOperation(requested: requested, autoSelect: autoSelect, analysisOnly: analysisOnly)
         guard !VKDesignProfile.conflicts(selected) else { throw PatchError("Выберите только один вариант дизайна приложения.") }
         if !analysisOnly, !strict, VKDesignProfile.mode(selected) != nil {
             throw PatchError("Переключение глобального дизайна требует строгой проверки всех точек патча.")

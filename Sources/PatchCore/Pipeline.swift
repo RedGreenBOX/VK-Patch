@@ -91,6 +91,9 @@ public enum Pipeline {
         } else {
             guard profile != nil, approvedAdSHA == nil else { throw PatchError("Неподдерживаемое приложение: \(identity.package). Используйте универсальный режим.") }
             adSHA = nil
+            if profile == .yandexBrowser && !analysis {
+                try YandexBrowser1928364978Profile.validateModificationBuild(versionCode: identity.versionCode, strict: true)
+            }
         }
         if musicMembersOnly && (!musicGroupPruning || musicCompactOnly) {
             throw PatchError("2ГИС: удаление приватных членов требует групповой изоляции и несовместимо с сокращением тел методов.")
@@ -144,7 +147,7 @@ public enum Pipeline {
                 nativePlan = plan
             } else { nativePlan = nil }
         } else { nativePlan = nil }
-        let selected = autoSelect ? Set(profile?.patches ?? []) : requested
+        let selected = profile?.selectionForOperation(requested: requested, autoSelect: autoSelect, analysisOnly: analysis) ?? requested
         if !universalAds {
             guard let profile, !selected.isEmpty, selected.isSubset(of: Set(profile.patches)) else {
                 throw PatchError("Выберите подходящие модификации для приложения.")

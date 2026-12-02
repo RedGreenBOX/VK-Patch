@@ -32,6 +32,18 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
     }
     /// Design variants, removal of Android assistant integration and network log redaction are explicit choices.
     public var allCompatibleSelection: Set<Patch> { Set(patches).subtracting([.vkOldDesign, .vkNewDesign, .yandexAliceSystemAssistant, .yandexNetworkDiagnostics]) }
+    /// One policy for the decoded engine and APK pipeline. Analysis can
+    /// inspect every Yandex category without enabling it for modification.
+    /// Automatic Yandex modifications use the conservative preset; an
+    /// explicit selection is never silently expanded or narrowed.
+    func selectionForOperation(requested: Set<Patch>, autoSelect: Bool, analysisOnly: Bool) -> Set<Patch> {
+        guard autoSelect else { return requested }
+        if self == .yandexBrowser {
+            return analysisOnly ? Set(patches) : recommended
+        }
+        return allCompatibleSelection
+    }
+
     public var recommended: Set<Patch> {
         switch self {
         case .vk: return [.music, .video, .feed, .clips, .banners]
