@@ -16,7 +16,7 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
         .videoSportAds, .videoBannerRequests, .videoMyTracker, .videoMyTrackerConfig, .videoVKTracker, .videoNetworkAds, .videoAdStats, .videoUsageStats
     ]
     private static let maxOnly: Set<Patch> = [.maxTrackerStartup, .maxTracer, .maxOneLog, .maxTrackerConfig, .maxDailyAnalytics, .maxTrackerLocation, .maxTracerStorage, .maxOneLogScheduling, .maxProfilerUpload]
-    private static let yandexOnly: Set<Patch> = [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .yandexAliceSilentPush, .yandexAppsFlyerEvents, .yandexMetricaContext, .yandexMetricaWebView, .yandexAppsFlyerPrivacy, .yandexAdsConsent, .yandexTabletBanner, .yandexAdsLocation, .yandexTabletAdStats, .yandexAliceAds, .yandexFeedBulkAds, .yandexTouchPrivacy, .yandexExplicitIdentifiers, .yandexAliceSystemAssistant, .yandexCrashlyticsAutoEnable, .yandexEnterpriseStats, .yandexCrashLogcat, .yandexNativeVoiceTelemetry]
+    private static let yandexOnly: Set<Patch> = [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .yandexAliceSilentPush, .yandexAppsFlyerEvents, .yandexMetricaContext, .yandexMetricaWebView, .yandexAppsFlyerPrivacy, .yandexAdsConsent, .yandexTabletBanner, .yandexAdsLocation, .yandexTabletAdStats, .yandexAliceAds, .yandexFeedBulkAds, .yandexTouchPrivacy, .yandexExplicitIdentifiers, .yandexAliceSystemAssistant, .yandexCrashlyticsAutoEnable, .yandexEnterpriseStats, .yandexCrashLogcat, .yandexNativeVoiceTelemetry, .yandexNetworkDiagnostics]
     public var patches: [Patch] {
         switch self {
         case .vk: return Patch.allCases.filter { !Self.videoOnly.contains($0) && !Self.gisOnly.contains($0) && !Self.maxOnly.contains($0) && !Self.yandexOnly.contains($0) }
@@ -30,8 +30,8 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
             return Patch.allCases.filter { supported.contains($0) }
         }
     }
-    /// Design variants and removal of Android assistant integration are explicit choices.
-    public var allCompatibleSelection: Set<Patch> { Set(patches).subtracting([.vkOldDesign, .vkNewDesign, .yandexAliceSystemAssistant]) }
+    /// Design variants, removal of Android assistant integration and network log redaction are explicit choices.
+    public var allCompatibleSelection: Set<Patch> { Set(patches).subtracting([.vkOldDesign, .vkNewDesign, .yandexAliceSystemAssistant, .yandexNetworkDiagnostics]) }
     public var recommended: Set<Patch> {
         switch self {
         case .vk: return [.music, .video, .feed, .clips, .banners]
