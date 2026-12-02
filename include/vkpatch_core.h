@@ -20,6 +20,10 @@ void *vkpatch_core_cancel_token_create(void);
 void vkpatch_core_cancel_token_cancel(void *token);
 void vkpatch_core_cancel_token_free(void *token);
 char *vkpatch_core_execute_cancellable(const char *request_json, vkpatch_progress_callback callback, void *context, void *token);
+#ifdef __ANDROID__
+/* Read-only profiles/identify with caller-owned app-private cache path. */
+char *vkpatch_core_android_read(const char *request_json, const char *cache_directory);
+#endif
 #ifdef __cplusplus
 }
 #endif

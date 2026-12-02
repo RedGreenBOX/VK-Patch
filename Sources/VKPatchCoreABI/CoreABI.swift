@@ -72,3 +72,24 @@ public func vkpatch_core_execute_cancellable(_ request: UnsafePointer<CChar>?,
     let token = Unmanaged<PatchCancellation>.fromOpaque(handle).takeUnretainedValue()
     return execute(request, callback, context, runtime: PatchRuntime.desktop.withCancellation(token))
 }
+
+#if os(Android)
+/// Read-only mobile entry point. The caller supplies its private cache directory;
+/// never fall back to a desktop temp directory or execute external tools.
+@_cdecl("vkpatch_core_android_read")
+public func vkpatch_core_android_read(_ request: UnsafePointer<CChar>?,
+                                      _ cacheDirectory: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? {
+    guard let request, let json = String(validatingUTF8: request),
+          let cacheDirectory, let path = String(validatingUTF8: cacheDirectory),
+          path.hasPrefix("/"), !path.isEmpty,
+          let parsed = try? JSONDecoder().decode(CoreAPI.Request.self, from: Data(json.utf8)),
+          ["profiles", "identify"].contains(parsed.operation) else { return nil }
+    let directory = URL(fileURLWithPath: path, isDirectory: true)
+    let empty = Tools(apktool: "", zipalign: "", apksigner: "", keytool: "")
+    let runtime = PatchRuntime(runner: DesktopCommandRunner(), zip: "", unzip: "",
+        signingKey: { throw CocoaError(.featureUnsupported) },
+        workspaceBase: directory.appendingPathComponent("core-workspaces", isDirectory: true),
+        toolchain: ConfiguredToolchain(tools: empty), isToolAvailable: { _ in false })
+    return execute(request, nil, nil, runtime: runtime)
+}
+#endif
