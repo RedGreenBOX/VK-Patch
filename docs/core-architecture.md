@@ -36,6 +36,10 @@ Next stages:
   delete-on-close file and read-only mapping backend, and recognizes Bionic.
   The mapping writer enforces the declared length before each write. Android and
   Windows execution of this code still needs target-platform tests.
+- PatchToolchain centralizes discovery, Java preflight, AAPT2 lookup and rebuild
+  command selection. ConfiguredToolchain supports app-defined identifiers and a
+  matching injected runner. Windows discovery accepts real executable launchers;
+  JAR-based tools need an explicit Java adapter. Android has no default subprocess runner.
 - Still required: native Android/Windows runners and secure workspace implementations,
   tool discovery, update/install adapters, JNI and C# wrappers.
 - Validate Android and Windows builds before implementing their native interfaces.

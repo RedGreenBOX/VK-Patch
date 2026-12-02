@@ -12,8 +12,11 @@ public protocol PatchCommandRunner: Sendable {
 public struct DesktopCommandRunner: PatchCommandRunner {
     public init() {}
     public func execute(_ path: String, _ args: [String], log: URL, temporaryDirectory: URL? = nil, captureOutput: Bool = true, onOutput: (String) -> Void = { _ in }) throws -> String {
+        #if os(Android)
+        throw PatchError("Android requires an application-provided command runner")
+        #else
         let fm = FileManager.default
-        guard !path.isEmpty, path.hasPrefix("/"), fm.isExecutableFile(atPath: path) else { throw PatchError("Не найден исполняемый инструмент: \(path.isEmpty ? "пустой путь" : path)") }
+        guard DesktopToolchain.isExecutable(path) else { throw PatchError("Не найден исполняемый инструмент: \(path.isEmpty ? "пустой путь" : path)") }
         _ = fm.createFile(atPath: log.path, contents: nil)
         let handle = try FileHandle(forWritingTo: log)
         defer { try? handle.close() }
@@ -21,9 +24,16 @@ public struct DesktopCommandRunner: PatchCommandRunner {
         defer { try? reader.close() }
         let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = args
         var env = ProcessInfo.processInfo.environment
+        #if !os(Windows)
         env["PATH"] = (env["PATH"] ?? "") + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        #endif
         for key in ["UNZIP", "UNZIPOPT", "ZIP", "ZIPOPT"] { env.removeValue(forKey: key) }
-        if let temporaryDirectory { env["TMPDIR"] = temporaryDirectory.path }
+        if let temporaryDirectory {
+            env["TMPDIR"] = temporaryDirectory.path
+            #if os(Windows)
+            env["TEMP"] = temporaryDirectory.path; env["TMP"] = temporaryDirectory.path
+            #endif
+        }
         process.environment = env; process.standardOutput = handle; process.standardError = handle; process.standardInput = FileHandle.nullDevice
         var buffer = LiveOutputBuffer()
         func drain() -> Bool {
@@ -57,6 +67,7 @@ public struct DesktopCommandRunner: PatchCommandRunner {
             throw PatchError("\(name): \(reason) \(process.terminationStatus). Подробности в журнале." + hint)
         }
         return text
+        #endif
     }
 }
 
@@ -69,6 +80,7 @@ public struct PatchRuntime: Sendable {
     public let workspaceBase: URL
     public let workspaces: any PatchWorkspaceProvider
     public let cancellation: PatchCancellation?
+    public let toolchain: any PatchToolchain
     public let isToolAvailable: @Sendable (String) -> Bool
 
     public init(runner: any PatchCommandRunner, zip: String, unzip: String,
@@ -76,25 +88,33 @@ public struct PatchRuntime: Sendable {
                 workspaceBase: URL? = nil,
                 workspaces: any PatchWorkspaceProvider = DefaultWorkspaceProvider(),
                 cancellation: PatchCancellation? = nil,
-                isToolAvailable: @escaping @Sendable (String) -> Bool = { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) }) {
+                toolchain: any PatchToolchain = DesktopToolchain(),
+                isToolAvailable: @escaping @Sendable (String) -> Bool = { DesktopToolchain.isExecutable($0) }) {
         self.runner = runner; self.zip = zip; self.unzip = unzip; self.signingKey = signingKey
         self.workspaceBase = workspaceBase ?? Workspace.base()
         self.workspaces = workspaces
         self.cancellation = cancellation
+        self.toolchain = toolchain
         self.isToolAvailable = isToolAvailable
     }
 
     public func withCancellation(_ token: PatchCancellation) -> Self {
         Self(runner: runner, zip: zip, unzip: unzip, signingKey: signingKey, workspaceBase: workspaceBase,
-             workspaces: workspaces, cancellation: token, isToolAvailable: isToolAvailable)
+             workspaces: workspaces, cancellation: token, toolchain: toolchain, isToolAvailable: isToolAvailable)
     }
     public func checkCancellation() throws { try cancellation?.check() }
 
     public static var desktop: Self {
-        Self(runner: DesktopCommandRunner(), zip: "/usr/bin/zip", unzip: "/usr/bin/unzip",
+        let toolchain = DesktopToolchain()
+        #if os(Windows)
+        let zip = toolchain.locate("zip"), unzip = toolchain.locate("unzip")
+        #else
+        let zip = "/usr/bin/zip", unzip = "/usr/bin/unzip"
+        #endif
+        return Self(runner: DesktopCommandRunner(), zip: zip, unzip: unzip,
              signingKey: {
                  try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                     appropriateFor: nil, create: true).appendingPathComponent("VKPatchStudio/local-test.p12")
-             })
+             }, toolchain: toolchain)
     }
 }

@@ -44,7 +44,7 @@ import Foundation
         willSet { stateWillChange() }
         didSet { if let preferenceDefaults { preferences.save(defaults: preferenceDefaults) } }
     }
-    public var tools: Tools { preferences.tools }
+    public var tools: Tools { preferences.customTools ?? runtime.toolchain.discover() }
     public var locked: Bool { busy || checkingTools }
     public var ready: Bool { !locked && (universalAdMode ? canUseUniversalAds : profile != nil && !selected.isEmpty) }
     public var readyToModify: Bool { ready && (!universalAdMode || approvedAdSHA != nil) }
@@ -71,7 +71,7 @@ import Foundation
     }
     public func resetPreferences() { preferences = StudioPreferences(); resetToolChecks() }
     public func setCustomToolsEnabled(_ enabled: Bool) {
-        preferences.customTools = enabled ? Tools.discover() : nil
+        preferences.customTools = enabled ? runtime.toolchain.discover() : nil
         resetToolChecks()
     }
     public func setToolPath(_ keyPath: WritableKeyPath<Tools, String>, value: String) {

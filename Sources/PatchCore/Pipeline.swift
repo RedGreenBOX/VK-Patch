@@ -7,30 +7,11 @@ public struct Tools: Sendable, Codable, Equatable {
     public var apksigner: String
     public var keytool: String
     public init(apktool: String, zipalign: String, apksigner: String, keytool: String) { self.apktool = apktool; self.zipalign = zipalign; self.apksigner = apksigner; self.keytool = keytool }
-    /// Only trust the preflight helper next to the application's own bundled
-    /// Apktool, not a similarly named executable next to a custom tool.
     func bundledJavaCheck(resourceURL: URL? = Bundle.main.resourceURL) -> String? {
-        guard let bin = resourceURL?.appendingPathComponent("Toolchain/bin", isDirectory: true),
-              !apktool.isEmpty,
-              URL(fileURLWithPath: apktool).standardizedFileURL == bin.appendingPathComponent("apktool").standardizedFileURL else { return nil }
-        return bin.appendingPathComponent("java-check").path
+        DesktopToolchain(resourceURL: resourceURL).javaCheck(for: self)
     }
     public static func discover(resourceURL: URL? = Bundle.main.resourceURL) -> Tools {
-        let env = ProcessInfo.processInfo.environment, fm = FileManager.default
-        let home = fm.homeDirectoryForCurrentUser.path
-        let roots = [env["ANDROID_SDK_ROOT"], env["ANDROID_HOME"], home + "/Library/Android/sdk"].compactMap { $0 }
-        let buildTools = roots.flatMap { root -> [String] in
-            let folder = root + "/build-tools"
-            return ((try? fm.contentsOfDirectory(atPath: folder)) ?? []).sorted { $0.compare($1, options: .numeric) == .orderedDescending }.map { folder + "/" + $0 }
-        }
-        let path = (env["PATH"] ?? "").split(separator: ":").map(String.init) + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
-        func locate(_ name: String, _ extra: [String] = []) -> String { (extra + path).map { $0 + "/" + name }.first { fm.isExecutableFile(atPath: $0) } ?? "" }
-        if let bundled = resourceURL?.appendingPathComponent("Toolchain/bin", isDirectory: true).path,
-           ["apktool", "zipalign", "apksigner", "keytool"].allSatisfy({ fm.isExecutableFile(atPath: bundled + "/" + $0) }) {
-            return Tools(apktool: bundled + "/apktool", zipalign: bundled + "/zipalign", apksigner: bundled + "/apksigner", keytool: bundled + "/keytool")
-        }
-        let java = env["JAVA_HOME"].map { [$0 + "/bin"] } ?? []
-        return Tools(apktool: locate("apktool"), zipalign: locate("zipalign", buildTools), apksigner: locate("apksigner", buildTools), keytool: locate("keytool", java))
+        DesktopToolchain(resourceURL: resourceURL).discover()
     }
 }
 public struct Event: Sendable {
@@ -185,7 +166,7 @@ public enum Pipeline {
             }
             try APKArchive.checkSpace(folder, required: inventory.archiveSize * 2)
         }
-        let requiredTools = analysis ? [tools.apktool] : [tools.apktool, tools.zipalign, tools.apksigner, tools.keytool]
+        let requiredTools = analysis ? [tools.apktool, runtime.unzip] : [tools.apktool, tools.zipalign, tools.apksigner, tools.keytool, runtime.unzip]
         for path in requiredTools {
             guard runtime.isToolAvailable(path) else {
                 throw PatchError("Отсутствует исполняемый инструмент: \(path.isEmpty ? "пустой путь" : path)")
@@ -242,13 +223,13 @@ public enum Pipeline {
         }
         event(0, "Проверка Java и инструментов…")
         do {
-            if let check = tools.bundledJavaCheck() {
+            if let check = runtime.toolchain.javaCheck(for: tools) {
                 _ = try run(check, [], 0)
             }
             // Also verify the actual Apktool launcher (including custom paths).
             _ = try run(tools.apktool, ["v"], -1)
         } catch {
-            throw PatchError("Не удалось запустить Java или Apktool. Проверьте совместимость macOS и встроенного JDK.\n\(error.localizedDescription)")
+            throw PatchError("Не удалось запустить Java или Apktool. Проверьте совместимость инструментов с операционной системой.\n\(error.localizedDescription)")
         }
         activity("Проверка Java и Apktool пройдена.")
         activity("Проверка CRC исходного APK…")
@@ -405,7 +386,7 @@ public enum Pipeline {
         }
         var markerOriginal = markerRemoved.isEmpty ? nil : try UniversalSDKUtilityClass.snapshot(apk:input,archive:inventory)
         let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
-        let rawCommand = tools.bundledJavaCheck() != nil ? "--raw-build" : "b"
+        let rawCommand = runtime.toolchain.rebuildCommand(for: tools)
         let rebuildJobs = javaJobs()
         activity("Пересборка: до \(rebuildJobs)/\(workerLimit) потоков с учётом памяти.")
         _ = try run(tools.apktool, [rawCommand, "--jobs", String(rebuildJobs), "-p", framework.path, "-o", unsigned.path, decoded.path], 3)

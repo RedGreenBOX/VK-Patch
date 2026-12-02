@@ -33,7 +33,7 @@ extension Pipeline {
                 onCheck(ToolCheck(id: id, title: title, state: .failed, detail: error.localizedDescription + "\n" + output))
             }
         }
-        if let java = tools.bundledJavaCheck() {
+        if let java = runtime.toolchain.javaCheck(for: tools) {
             check("java", "Oracle Java", java, [])
             onCheck(ToolCheck(id: "aapt2", title: "AAPT2", state: .notChecked, detail: "Для штатной обработки не требуется. Запуск не выполняется."))
         } else {
@@ -64,7 +64,7 @@ extension Pipeline {
     /// Explicit user-requested execution of the same compiler used by full builds.
     /// No approval is persisted by this app: the OS decides on every launch.
     public static func checkAAPT2(tools: Tools, runtime: PatchRuntime = .desktop) -> AAPT2Check {
-        guard tools.bundledJavaCheck() != nil else {
+        guard runtime.toolchain.javaCheck(for: tools) != nil else {
             return AAPT2Check(state: .unavailable, detail: "Для внешнего Apktool эта проверка недоступна. Выберите встроенные инструменты.")
         }
         var output = ""

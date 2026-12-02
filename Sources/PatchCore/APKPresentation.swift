@@ -72,7 +72,7 @@ public struct APKPresentation: Sendable {
             return
         }
         var candidates: [String] = []
-        if let aapt2 = Self.aapt2(tools), let workspace = try? runtime.workspaces.create(base: runtime.workspaceBase) {
+        if let aapt2 = runtime.toolchain.aapt2(for: tools), let workspace = try? runtime.workspaces.create(base: runtime.workspaceBase) {
             defer { _ = workspace.cleanup() }
             func dump(_ arguments: [String], log: String) -> String? {
                 try? runtime.runner.execute(aapt2, ["dump"] + arguments,
@@ -170,12 +170,4 @@ public struct APKPresentation: Sendable {
         return paths
     }
 
-    private static func aapt2(_ tools: Tools) -> String? {
-        let fm = FileManager.default
-        let directories = [tools.zipalign, tools.apktool].filter { $0.hasPrefix("/") }
-            .map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
-        let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
-            .map(String.init).filter { $0.hasPrefix("/") }
-        return (directories + path).map { $0 + "/aapt2" }.first { fm.isExecutableFile(atPath: $0) }
-    }
 }
