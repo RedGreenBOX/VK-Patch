@@ -11,14 +11,22 @@ on:
       - scripts/stage-android-libs.py
       - .github/workflows/android-dev.yml
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish persistently signed Android dev APK (requires signing secrets)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
   group: android-dev-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   apk:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7.0.1
@@ -64,10 +72,25 @@ jobs:
       - name: Assemble development APK
         working-directory: android
         run: gradle --no-daemon -PvkpatchBuild="$GITHUB_RUN_NUMBER" :app:testDebugUnitTest :app:assembleDebug
+      - name: Assemble unsigned release
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        working-directory: android
+        run: gradle --no-daemon -PvkpatchBuild="$GITHUB_RUN_NUMBER" :app:assembleRelease
+      - name: Sign release using persistent key
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          VKPATCH_ANDROID_KEYSTORE_B64: ${{ secrets.VKPATCH_ANDROID_KEYSTORE_B64 }}
+          VKPATCH_ANDROID_STORE_PASSWORD: ${{ secrets.VKPATCH_ANDROID_STORE_PASSWORD }}
+          VKPATCH_ANDROID_KEY_PASSWORD: ${{ secrets.VKPATCH_ANDROID_KEY_PASSWORD }}
+          VKPATCH_ANDROID_KEY_ALIAS: ${{ vars.VKPATCH_ANDROID_KEY_ALIAS }}
+          VKPATCH_ANDROID_CERT_SHA256: ${{ vars.VKPATCH_ANDROID_CERT_SHA256 }}
+        run: bash scripts/sign-android-release.sh
       - name: Verify native packaging
         run: |
           mkdir -p artifacts
-          cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/VK-Patch-dev-android-arm64.apk
+          if [[ ! -f artifacts/VK-Patch-dev-android-arm64.apk ]]; then
+            cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/VK-Patch-dev-android-arm64.apk
+          fi
           python3 - <<'PY'
           import zipfile
           with zipfile.ZipFile("artifacts/VK-Patch-dev-android-arm64.apk") as z:
@@ -81,3 +104,44 @@ jobs:
           name: VK-Patch-dev-android-arm64
           path: artifacts/VK-Patch-dev-android-arm64.apk
           if-no-files-found: error
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: apk
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: VK-Patch-dev-android-arm64
+          path: artifacts
+      - name: Publish Android-only prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset=artifacts/VK-Patch-dev-android-arm64.apk
+          repo="$GITHUB_REPOSITORY"
+          tag=android-dev
+          current="$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            relation="$(gh api "repos/$repo/compare/$GITHUB_SHA...$current" --jq .status)"
+            [[ "$relation" == ahead || "$relation" == identical ]] || exit 1
+          fi
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            old="$(gh release view "$tag" --repo "$repo" --json body --jq .body | sed -n 's/^Build: \([0-9][0-9]*\)$/\1/p')"
+            [[ "$old" =~ ^[0-9]+$ ]]
+            if (( 10#$old >= 10#$GITHUB_RUN_NUMBER )); then
+              echo "Same or newer Android build already published."
+              exit 0
+            fi
+          fi
+          digest="$(sha256sum "$asset" | awk '{print $1}')"
+          notes="$(printf 'Commit: %s\nBuild: %s\nAPK SHA256: %s\n\nAndroid ARM64 development build. Device validation required.\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$digest")"
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            gh release upload "$tag" "$asset" --clobber --repo "$repo"
+            gh api --method PATCH "repos/$repo/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit "$tag" --repo "$repo" --title "Android development build" --prerelease --latest=false --notes "$notes"
+          else
+            gh release create "$tag" "$asset" --repo "$repo" --target "$GITHUB_SHA" --title "Android development build" --prerelease --latest=false --notes "$notes"
+          fi

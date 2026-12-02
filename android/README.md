@@ -160,3 +160,19 @@ to the system installer only after explicit user action; no silent updates,
 embedded token or automatic release download. Debug build numbers follow CI
 run numbers. A persistent release signing key and publication of Android
 release assets are still required for a usable automatic update channel.
+
+## Persistent Android release signing
+
+Only an explicit `workflow_dispatch` with `publish=true` signs and publishes
+an Android release. Normal builds upload debug artifacts and never replace the
+release. The separate `android-dev` prerelease does not modify macOS `dev`.
+Create a persistent PKCS12 key on a trusted machine, back it up offline and set
+repository Actions secrets `VKPATCH_ANDROID_KEYSTORE_B64`,
+`VKPATCH_ANDROID_STORE_PASSWORD`, `VKPATCH_ANDROID_KEY_PASSWORD`; variables
+`VKPATCH_ANDROID_KEY_ALIAS` and `VKPATCH_ANDROID_CERT_SHA256` (64 lowercase hex
+characters, no colons). The signing script fails if any input is missing, checks
+the actual certificate against the pinned fingerprint and verifies alignment.
+The private key must never be committed. A fresh key is not generated in CI.
+Use the same signing identity for all updates; debug APKs cannot migrate in
+place to a different signing certificate. This is separate from the local key
+used for patching third-party APKs.
