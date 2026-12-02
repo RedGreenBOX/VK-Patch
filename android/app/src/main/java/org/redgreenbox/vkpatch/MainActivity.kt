@@ -125,6 +125,7 @@ private fun Studio(model: StudioModel) {
                     Preset("Рекомендуемые", "Подбор для этого приложения", enabled, enabled && model.selected == model.profile?.recommended, model::recommended)
                     Preset("Все патчи", "Расширенная обработка", enabled, enabled && model.selected == model.profile?.compatible, model::allCompatible)
                     Preset("Настроить", "Выбор отдельных правил", enabled, enabled && model.selected != model.profile?.recommended && model.selected != model.profile?.compatible) { rules = true }
+                    if (model.isGis) GisAdvancedPanel(model)
                     if (model.canUseUniversal) OutlinedButton(onClick = { model.setUniversalMode(true) },enabled = !model.locked) {
                         Text("Универсальный аудит приватности")
                     }

@@ -127,3 +127,9 @@ unknown packages. Category choices and SHA-256 approval originate from the core
 analysis; modification requires an applicable report and a nonempty selection.
 The marker-cleanup category is selected separately. Split packages remain
 excluded from this experimental mode, matching the desktop pipeline.
+
+The 2GIS advanced panel mirrors the desktop ARM64, native category and nested
+music SDK controls. Availability is based on the shared preview and native
+audit, dynamic mode needs a confirmed digest, and the final request uses the
+core's existing strict validation. Options are transient per input. Android
+compatibility of these experimental modifications is still unverified.

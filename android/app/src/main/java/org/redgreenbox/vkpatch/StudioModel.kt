@@ -23,7 +23,9 @@ import java.util.UUID
 data class Rule(val id: String, val title: String, val detail: String)
 data class Profile(val id: String, val title: String, val rules: List<Rule>,
                    val recommended: Set<String>, val compatible: Set<String>)
-data class Source(val name: String, val identity: JSONObject, val icon: Bitmap? = null)
+data class Source(val name: String, val identity: JSONObject, val icon: Bitmap? = null,
+                  val knownBuild: Boolean = false, val canRemoveARM32: Boolean = false,
+                  val supportedNative: Boolean = false)
 data class JournalEntry(val timestamp: String, val text: String)
 data class ToolStatus(val id: String, val title: String, val state: String, val detail: String)
 
@@ -63,7 +65,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     var toolCheckError by mutableStateOf<String?>(null)
         private set
-    val canModifyCompatible get() = !universalMode && canAnalyze && report?.optBoolean("analysisOnly") == true &&
+    val canModifyCompatible get() = !universalMode && canModify && report?.optBoolean("analysisOnly") == true &&
         reportSummary?.optBoolean("canApply") == false &&
         (reportSummary?.optJSONArray("compatiblePatches")?.length() ?: 0) > 0
     var step by mutableIntStateOf(0)
@@ -87,12 +89,33 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     private val approvedUniversalSHA: String? get() =
         universalSummary?.takeIf { report?.optBoolean("analysisOnly") == true }
             ?.optString("approvedSHA","")?.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
-    val canAnalyze get() = ready && !locked && if (universalMode) canUseUniversal else profile != null && selected.isNotEmpty()
+    var gisOptions by mutableStateOf(GisOptions())
+        private set
+    val isGis get() = !universalMode && profile?.id == "ru.dublgis.dgismobile" && imported?.extension == "apk"
+    val gisDynamicSHA get() = reportSummary?.takeIf { report?.optBoolean("analysisOnly") == true }
+        ?.optString("gisDynamicSHA","")?.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
+    val gisFixed get() = source?.let { it.knownBuild || it.supportedNative } == true
+    val gisCanUseARM64 get() = isGis && source?.canRemoveARM32 == true && (gisFixed || gisDynamicSHA != null)
+    val gisCanUseNative get() = gisCanUseARM64 && gisOptions.arm64 && (source?.supportedNative == true || (gisOptions.dynamic && gisDynamicSHA != null))
+    val gisCanBlockStartup get() = gisCanUseNative && source?.knownBuild == true && !gisOptions.dynamic &&
+        "zvukFlags" in gisOptions.native && gisOptions.cleanup && gisOptions.isolation
+    fun setGisOptions(value: GisOptions) {
+        if (locked || !isGis) return
+        gisOptions = value
+        discardOutput()
+        if (report?.optBoolean("analysisOnly") != true) {
+            report = null; reportSummary = null; step = 0; total = 0; status = ""
+        }
+    }
+    val canAnalyze get() = ready && !locked && (if (universalMode) canUseUniversal else profile != null && selected.isNotEmpty())
     val canModify get() = canAnalyze && (!universalMode || (approvedUniversalSHA != null &&
-        universalCategories.isNotEmpty() && availableUniversal.containsAll(universalCategories)))
+        universalCategories.isNotEmpty() && availableUniversal.containsAll(universalCategories))) &&
+        (!isGis || !gisOptions.arm64 || (gisCanUseARM64 &&
+            (if (gisOptions.dynamic) gisDynamicSHA != null && gisOptions.native.isNotEmpty() else gisFixed)))
     fun setUniversalMode(enabled: Boolean) {
         if (locked || (enabled && !canUseUniversal) || (!enabled && profile == null)) return
         universalMode = enabled
+        gisOptions = GisOptions()
         universalCategories = emptySet()
         discardOutput()
         report = null; reportSummary = null; step = 0; total = 0; status = ""
@@ -287,7 +310,9 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
                         } else null
                     }
-                    Source(name, result.getJSONObject("identity"), icon)
+                    val preview = result.optJSONObject("preview")
+                    Source(name, result.getJSONObject("identity"), icon, result.optBoolean("knownBuild"),
+                        preview?.optBoolean("canRemoveARM32") == true, preview?.optBoolean("hasSupportedNativeLibrary") == true)
                 }
                 discardOutput()
                 imported?.delete()
@@ -298,6 +323,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                 report = null; reportSummary = null; step = 0; total = 0; status = "Исходный файл распознан."
                 selected = profile?.recommended.orEmpty()
                 universalCategories = emptySet()
+                gisOptions = GisOptions()
                 universalMode = profile == null && canUseUniversal
                 log("Распознано: " + result.identity.optString("package"))
             } catch (e: Exception) {
@@ -316,6 +342,8 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         val universal = universalMode
         val categories = universalCategories.toSet()
         val approval = if (universal && modify) approvedUniversalSHA else null
+        val advanced = if (modify && isGis) gisOptions.request(gisCanUseARM64, gisCanUseNative, gisCanBlockStartup, gisDynamicSHA) else null
+        if (!modify && isGis) gisOptions = gisOptions.copy(dynamic = false, arm64 = gisOptions.arm64 && gisFixed)
         val selection = selected.toSet()
         val workerLimit = effectiveWorkers
         busy = true
@@ -348,7 +376,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         target = File(folder,UUID.randomUUID().toString()+"."+input.extension)
                         check(!target!!.exists())
                     }
-                    NativeCore.run(cache, getApplication<Application>().filesDir, input, selection, target, workerLimit, compatibleOnly, universal, categories, approval) { event ->
+                    NativeCore.run(cache, getApplication<Application>().filesDir, input, selection, target, workerLimit, compatibleOnly, universal, categories, approval, advanced) { event ->
                         runBlocking { events.send(event) }
                     }
                 }

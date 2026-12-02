@@ -40,7 +40,8 @@ object NativeCore {
 
     fun run(cache: File, files: File, input: File, selected: Set<String>, output: File? = null,
             workers: Int = 2, compatibleOnly: Boolean = false, universal: Boolean = false,
-            categories: Set<String> = emptySet(), approvedSHA: String? = null, onProgress: (JSONObject) -> Unit): JSONObject {
+            categories: Set<String> = emptySet(), approvedSHA: String? = null, advanced: JSONObject? = null,
+            onProgress: (JSONObject) -> Unit): JSONObject {
         check(apiVersion() == 1) { "Несовместимая версия ядра" }
         val host = AndroidToolHost(cache, files, onProgress)
         val tools = JSONObject().put("apktool", "apktool").put("zipalign", "zipalign")
@@ -51,6 +52,12 @@ object NativeCore {
         if (universal) {
             run.put("universalAds", true).put("universalCategories", org.json.JSONArray(categories.sorted()))
             if (output != null) run.put("approvedAdSHA", requireNotNull(approvedSHA))
+        }
+        if (output != null && !universal && advanced != null) {
+            for (key in listOf("arm64Only","nativeOptionIDs","dynamicNativeSHA","musicCleanup","musicIsolation",
+                "musicBlockStartup","musicPruning","musicGroupPruning","musicCompactOnly","musicMembersOnly")) {
+                if (advanced.has(key)) run.put(key,advanced.get(key))
+            }
         }
         val request = JSONObject().put("version", 1).put("operation", "run").put("run", run)
         val bytes = executeHosted(request.toString().encodeToByteArray(), host.configuration().toString().encodeToByteArray(), host)
