@@ -63,7 +63,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     var toolCheckError by mutableStateOf<String?>(null)
         private set
-    val canModifyCompatible get() = canAnalyze && report?.optBoolean("analysisOnly") == true &&
+    val canModifyCompatible get() = !universalMode && canAnalyze && report?.optBoolean("analysisOnly") == true &&
         reportSummary?.optBoolean("canApply") == false &&
         (reportSummary?.optJSONArray("compatiblePatches")?.length() ?: 0) > 0
     var step by mutableIntStateOf(0)
@@ -72,7 +72,37 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     var status by mutableStateOf("")
         private set
-    val canAnalyze get() = ready && !locked && profile != null && selected.isNotEmpty()
+    var universalMode by mutableStateOf(false)
+        private set
+    var universalCategories by mutableStateOf<Set<String>>(emptySet())
+        private set
+    val canUseUniversal get() = source?.identity?.optBoolean("isSplit",true) == false && imported?.extension == "apk"
+    val universalSummary get() = reportSummary?.optJSONObject("universal")
+    private val availableUniversal: Set<String> get() {
+        val categories = universalSummary?.optJSONArray("categories") ?: return emptySet()
+        return (0 until categories.length()).mapNotNull { i ->
+            categories.getJSONObject(i).takeIf { it.optInt("available") > 0 }?.getString("id")
+        }.toSet()
+    }
+    private val approvedUniversalSHA: String? get() =
+        universalSummary?.takeIf { report?.optBoolean("analysisOnly") == true }
+            ?.optString("approvedSHA","")?.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
+    val canAnalyze get() = ready && !locked && if (universalMode) canUseUniversal else profile != null && selected.isNotEmpty()
+    val canModify get() = canAnalyze && (!universalMode || (approvedUniversalSHA != null &&
+        universalCategories.isNotEmpty() && availableUniversal.containsAll(universalCategories)))
+    fun setUniversalMode(enabled: Boolean) {
+        if (locked || (enabled && !canUseUniversal) || (!enabled && profile == null)) return
+        universalMode = enabled
+        universalCategories = emptySet()
+        discardOutput()
+        report = null; reportSummary = null; step = 0; total = 0; status = ""
+    }
+    fun toggleUniversal(id: String) {
+        if (locked || !universalMode || report?.optBoolean("analysisOnly") != true || id !in availableUniversal) return
+        universalCategories = if (id in universalCategories) universalCategories - id
+            else if (id == "sdkEmptyMarkers") setOf(id)
+            else (universalCategories - "sdkEmptyMarkers") + id
+    }
     var followJournal by mutableStateOf(prefs.getBoolean("followJournal", true))
         private set
     var animateJournal by mutableStateOf(prefs.getBoolean("animateJournal", true))
@@ -267,6 +297,8 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                 source = result
                 report = null; reportSummary = null; step = 0; total = 0; status = "Исходный файл распознан."
                 selected = profile?.recommended.orEmpty()
+                universalCategories = emptySet()
+                universalMode = profile == null && canUseUniversal
                 log("Распознано: " + result.identity.optString("package"))
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -280,7 +312,10 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     fun modifyCompatible() { if (canModifyCompatible) process(true,true) }
     private fun process(modify: Boolean, compatibleOnly: Boolean = false) {
         val input = imported ?: return
-        if (!canAnalyze) return
+        if (!canAnalyze || (modify && !canModify) || (universalMode && compatibleOnly)) return
+        val universal = universalMode
+        val categories = universalCategories.toSet()
+        val approval = if (universal && modify) approvedUniversalSHA else null
         val selection = selected.toSet()
         val workerLimit = effectiveWorkers
         busy = true
@@ -313,7 +348,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         target = File(folder,UUID.randomUUID().toString()+"."+input.extension)
                         check(!target!!.exists())
                     }
-                    NativeCore.run(cache, getApplication<Application>().filesDir, input, selection, target, workerLimit, compatibleOnly) { event ->
+                    NativeCore.run(cache, getApplication<Application>().filesDir, input, selection, target, workerLimit, compatibleOnly, universal, categories, approval) { event ->
                         runBlocking { events.send(event) }
                     }
                 }
@@ -329,7 +364,14 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                     output = completed
                     target = null
                     status = "Готово: проверенный файл можно сохранить."
-                } else status = "Анализ завершён."
+                } else {
+                    if (universal) {
+                        val found = availableUniversal
+                        universalCategories = categories.intersect(found)
+                        if (categories.isEmpty() && "banners" in found) universalCategories = setOf("banners")
+                    }
+                    status = "Анализ завершён."
+                }
                 step = total
                 log(status)
             } catch (e: Exception) {
@@ -428,7 +470,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     fun toggle(rule: String) = changeSelection("set", rule)
     private fun changeSelection(action: String, rule: String? = null) {
         val current = profile ?: return
-        if (locked) return
+        if (locked || universalMode) return
         selectionBusy = true
         val request = JSONObject().put("package", current.id).put("action", action)
             .put("selected", JSONArray(selected.toList()))

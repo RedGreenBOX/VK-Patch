@@ -113,6 +113,9 @@ private fun Studio(model: StudioModel) {
                     model.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
                     if (!model.ready && !model.locked) OutlinedButton(onClick = model::loadCatalog) { Text("Повторить") }
                     HorizontalDivider(color = colors.onSurface.copy(alpha = .09f))
+                    if (model.universalMode) {
+                        UniversalPanel(model)
+                    } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Модификации", fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
@@ -122,6 +125,10 @@ private fun Studio(model: StudioModel) {
                     Preset("Рекомендуемые", "Подбор для этого приложения", enabled, enabled && model.selected == model.profile?.recommended, model::recommended)
                     Preset("Все патчи", "Расширенная обработка", enabled, enabled && model.selected == model.profile?.compatible, model::allCompatible)
                     Preset("Настроить", "Выбор отдельных правил", enabled, enabled && model.selected != model.profile?.recommended && model.selected != model.profile?.compatible) { rules = true }
+                    if (model.canUseUniversal) OutlinedButton(onClick = { model.setUniversalMode(true) },enabled = !model.locked) {
+                        Text("Универсальный аудит приватности")
+                    }
+                    }
                     Text("Анализ и модификация APK — экспериментально. Результат подписывается локальным ключом.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     model.report?.let { report ->
                         HorizontalDivider(color = colors.onSurface.copy(alpha = .09f))
@@ -168,7 +175,7 @@ private fun Studio(model: StudioModel) {
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = model::analyze, enabled = model.canAnalyze, modifier = Modifier.weight(1f)) { Text("Анализ APK") }
-                    Box(Modifier.weight(1f)) { Primary("Модифицировать", model.canAnalyze) { confirmModify = true } }
+                    Box(Modifier.weight(1f)) { Primary("Модифицировать", model.canModify) { confirmModify = true } }
                 }
             }
         }
@@ -193,7 +200,7 @@ private fun Studio(model: StudioModel) {
         if (confirmModify) AlertDialog(onDismissRequest = { confirmModify = false },
             title = { Text("Модифицировать APK?") },
             text = { Text("Исходный файл сохраняется. Результат будет подписан локальным ключом; обновить установленное приложение с другим сертификатом нельзя.") },
-            confirmButton = { TextButton(onClick = { confirmModify = false; model.modify() }, enabled = model.canAnalyze) { Text("Модифицировать") } },
+            confirmButton = { TextButton(onClick = { confirmModify = false; model.modify() }, enabled = model.canModify) { Text("Модифицировать") } },
             dismissButton = { TextButton(onClick = { confirmModify = false }) { Text("Отмена") } })
         if (rules) Dialog(onDismissRequest = { rules = false }) {
             Surface(shape = RoundedCornerShape(22.dp)) {

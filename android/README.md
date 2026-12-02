@@ -121,3 +121,9 @@ metrics, core-provided component diagnostics and expandable report details.
 The compatible-only action uses the core's own eligibility decision and requests
 a fresh verified run. Desktop-only Finder and custom executable paths are not
 emulated. The UI remains experimental until built and tested on a device.
+
+The universal privacy audit screen is available for standalone APKs, including
+unknown packages. Category choices and SHA-256 approval originate from the core
+analysis; modification requires an applicable report and a nonempty selection.
+The marker-cleanup category is selected separately. Split packages remain
+excluded from this experimental mode, matching the desktop pipeline.
