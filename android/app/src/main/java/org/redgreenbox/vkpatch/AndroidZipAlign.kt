@@ -123,12 +123,15 @@ internal object AndroidZipAlign {
     private fun validated(f: RandomAccessFile, d: Directory): List<Pair<Entry,Local>> {
         val entries = d.entries.sortedBy { it.offset }
         var previous = 0L
+        var extraBytes = 0L
         val result = ArrayList<Pair<Entry,Local>>(entries.size)
         entries.forEachIndexed { index, e ->
             require(e.offset == previous) { "Перекрытие или промежуток записей ZIP" }
             val limit = entries.getOrNull(index+1)?.offset ?: d.offset
             val l = local(f,e,limit)
             previous = l.end
+            extraBytes += l.extra.size
+            require(extraBytes <= 64L * 1024 * 1024) { "Слишком много дополнительных полей ZIP" }
             result += e to l
         }
         signingGap(f,previous,d.offset)
@@ -142,7 +145,7 @@ internal object AndroidZipAlign {
         val out = java.io.ByteArrayOutputStream(extra.size)
         var p = 0
         while (p < extra.size) {
-            if (extra.copyOfRange(p,extra.size).all { it == 0.toByte() }) break
+            if (extra[p] == 0.toByte() && (p until extra.size).all { extra[it] == 0.toByte() }) break
             require(p+4 <= extra.size)
             val id = u16(extra,p)
             val n = u16(extra,p+2)
