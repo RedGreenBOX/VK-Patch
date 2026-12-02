@@ -53,6 +53,7 @@ private fun Studio(model: StudioModel) {
     MaterialTheme(colorScheme = colors) {
         var settings by rememberSaveable { mutableStateOf(false) }
         var diagnostics by rememberSaveable { mutableStateOf(false) }
+        var updates by rememberSaveable { mutableStateOf(false) }
         var rules by rememberSaveable { mutableStateOf(false) }
         var confirmModify by remember { mutableStateOf(false) }
         var confirmCompatible by remember { mutableStateOf(false) }
@@ -67,8 +68,12 @@ private fun Studio(model: StudioModel) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Wordmark()
-                    Spacer(Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) {
+                        Wordmark()
+                        TextButton(onClick = { updates = true },enabled = !model.locked,contentPadding = PaddingValues(0.dp)) {
+                            Text("Версия и обновления",style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                     IconButton(onClick = { diagnostics = true },enabled = !model.locked) {
                         Icon(androidx.compose.material.icons.Icons.Default.Info,contentDescription = "Диагностика Android")
                     }
@@ -222,6 +227,7 @@ private fun Studio(model: StudioModel) {
                 }
             }
         }
+        if (updates) StudioUpdates { updates = false }
         if (diagnostics) AndroidDiagnostics(model.profiles) { diagnostics = false }
         if (settings) StudioSettings(model) { settings = false }
     }

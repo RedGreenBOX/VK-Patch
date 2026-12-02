@@ -149,3 +149,14 @@ original/candidate snapshots and export JSON. It never uninstalls or replaces
 apps. Results are in-memory for the dialog session. This is not the desktop ADB
 report format: other processes' logcat, CPU, PSS, ANR and traffic are unavailable
 without additional privileges and are not fabricated.
+
+## Android update preparation
+
+The version dialog opens the private repository's release page in the user's
+browser. An explicitly selected APK is copied into private cache and checked
+for package identity, increasing versionCode, a verified APK signature and
+exact equality of the installed signing certificates. Installation is handed
+to the system installer only after explicit user action; no silent updates,
+embedded token or automatic release download. Debug build numbers follow CI
+run numbers. A persistent release signing key and publication of Android
+release assets are still required for a usable automatic update channel.
