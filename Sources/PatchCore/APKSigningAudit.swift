@@ -35,9 +35,9 @@ public struct APKSigningAudit: Codable, Sendable {
         return .init(verified: true, currentSigners: signers.values.sorted(), error: nil)
     }
 
-    static func read(_ apk: URL, tools: Tools, log: URL) -> APKSigningAudit {
+    static func read(_ apk: URL, tools: Tools, log: URL, runtime: PatchRuntime = .desktop) -> APKSigningAudit {
         do {
-            let output = try Pipeline.command(tools.apksigner, ["verify", "--verbose", "--print-certs", apk.path], log: log)
+            let output = try runtime.runner.execute(tools.apksigner, ["verify", "--verbose", "--print-certs", apk.path], log: log, temporaryDirectory: nil, captureOutput: true, onOutput: { _ in })
             return try parseVerified(output)
         } catch {
             return .init(verified: false, currentSigners: [], error: error.localizedDescription)

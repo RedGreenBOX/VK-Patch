@@ -39,7 +39,7 @@ release and an assembled APK is not proof of on-device execution.
 The new Android host ABI invokes only explicitly advertised tools. ZIP verification
 checks every entry's decompressed size and CRC, and split packaging uses stored
 entries. No desktop process, shell, or third-party ZIP binary is needed. The
-CRC action is not an APK signature or safety check. APKSigner and Keytool are not advertised or enabled yet; full modification stays
+CRC action is not an APK signature or safety check. Keytool is not advertised or enabled yet; full modification stays
 unavailable until these tools have real implementations and integration tests.
 
 ## Experimental mobile DEX adapter
@@ -69,3 +69,14 @@ unsupported gaps fail closed. An existing recognized APK signing block is
 removed only when producing a new unsigned output for the later signing stage;
 verification never modifies a file. CRC and alignment are checked on output.
 This does not change ELF segment alignment inside shared libraries.
+
+## Mobile APK signing
+
+Google apksig 8.13.2 is linked directly; no desktop JAR launcher or shell.
+The host reads only the application's private PKCS12 key (alias vkpatch),
+signs a new output with schemes v1/v2/v3 and verifies the output against the
+signing certificate, CRC and ZIP alignment. Verification derives minimum SDK
+from the real manifest and requires a cryptographically verified result.
+Certificate SHA-256 lines match the common core's existing audit contract.
+The signing key generation stage is not implemented yet; modification stays
+unavailable. The local certificate is not the original developer certificate.

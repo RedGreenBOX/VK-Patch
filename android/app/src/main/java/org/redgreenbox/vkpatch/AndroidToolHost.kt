@@ -9,7 +9,7 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
     private val cacheRoot = cache.canonicalFile
     private val filesRoot = files.canonicalFile
     private val dexTools = AndroidDexTools()
-    private val available = setOf("zip", "unzip", "apktool", "zipalign")
+    private val available = setOf("zip", "unzip", "apktool", "zipalign", "apksigner")
 
     fun configuration(): JSONObject = JSONObject()
         .put("cacheDirectory", cacheRoot.path)
@@ -20,6 +20,14 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
         require(path.startsWith('/'))
         val file = File(path).canonicalFile
         require(file.path.startsWith(cacheRoot.path + File.separator)) { "Путь вне рабочего каталога" }
+        return file
+    }
+
+    private fun signingFile(path: String): File {
+        require(path.startsWith('/'))
+        val file = File(path).canonicalFile
+        val expected = File(filesRoot, "signing/local-test.p12").absoluteFile
+        require(file == expected && file.isFile) { "Недоступен локальный ключ подписи" }
         return file
     }
 
@@ -65,6 +73,22 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                             log.appendText("Zipalign: проверено записей: " + count + "\n")
                         }
                         else -> error("Неподдерживаемая команда Zipalign")
+                    }
+                }
+                "apksigner" -> {
+                    when {
+                        args == listOf("version") -> log.appendText("Android apksig 8.13.2\n")
+                        args.size == 12 && args[0] == "sign" && args[1] == "--ks" &&
+                            args.subList(3,10) == listOf("--ks-key-alias", "vkpatch", "--ks-pass", "pass:android",
+                                "--key-pass", "pass:android", "--out") -> {
+                            AndroidApkSigner.sign(privateFile(args[11]), privateFile(args[10]), signingFile(args[2]))
+                            log.appendText("APK подписан; подпись, сертификат и выравнивание проверены.\n")
+                        }
+                        (args.size == 4 && args.take(3) == listOf("verify", "--verbose", "--print-certs")) ||
+                            (args.size == 3 && args.take(2) == listOf("verify", "--print-certs")) -> {
+                            log.appendText(AndroidApkSigner.verify(privateFile(args.last())).report())
+                        }
+                        else -> error("Неподдерживаемая команда APKSigner")
                     }
                 }
                 "unzip" -> {

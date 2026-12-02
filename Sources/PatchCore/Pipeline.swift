@@ -277,7 +277,7 @@ public enum Pipeline {
         }
         if profile == .maxMessenger && !allowSplitBase {
             activity("MAX: проверка сертификатов исходного APK…")
-            report.sourceSigning = APKSigningAudit.read(input, tools: tools, log: root.appendingPathComponent("source-signing.log"))
+            report.sourceSigning = APKSigningAudit.read(input, tools: tools, log: root.appendingPathComponent("source-signing.log"), runtime: runtime)
             if analysis {
                 activity("MAX: инвентаризация именованных SDK и компонентов манифеста…")
                 report.maxPrivacyAudit = MAXPrivacyScanner.inspect(input, archive: inventory)
