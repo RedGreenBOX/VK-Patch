@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -121,7 +123,7 @@ internal fun StudioUpdates(close: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(token,{ token = it; release = null },modifier = Modifier.fillMaxWidth(),singleLine = true,
                         enabled = !busy,label = { Text("GitHub-токен (необязательно для открытого релиза)") },
-                        visualTransformation = PasswordVisualTransformation())
+                        visualTransformation = PasswordVisualTransformation(),keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                     OutlinedButton(onClick = {
                         busy = true
                         release = null
@@ -149,7 +151,7 @@ internal fun StudioUpdates(close: () -> Unit) {
                                 var downloaded: File? = null
                                 try {
                                     downloaded = AndroidReleaseTransport.download(context.cacheDir,available,token.trim())
-                                    val verified = AndroidUpdateFiles.stage(context,Uri.fromFile(downloaded))
+                                    val verified = AndroidUpdateFiles.stage(context,Uri.fromFile(requireNotNull(downloaded)))
                                     if (verified.build != available.build || verified.sha256 != available.sha256) {
                                         verified.file.delete()
                                         error("Метаданные APK не совпадают с релизом")

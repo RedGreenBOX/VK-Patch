@@ -8,7 +8,7 @@ public struct StudioRelease: Codable, Equatable, Sendable {
     public let sha256: String
     public static let assetName = "VK-Patch-dev-arm64.dmg"
 
-    public enum Platform: Sendable { case macOS, android }
+    public enum Platform: Equatable, Sendable { case macOS, android }
     private struct Payload: Decodable {
         let tag_name: String
         let draft: Bool
@@ -34,7 +34,7 @@ public struct StudioRelease: Codable, Equatable, Sendable {
         let builds = lines.filter { $0.hasPrefix("Build: ") }
         let digests = lines.filter { $0.hasPrefix(digestPrefix) }
         guard builds.count == 1, let build = Int(builds[0].dropFirst(7)), build > 0,
-              digests.count == 1 else { throw Invalid.metadata }
+              (platform != .android || build <= 2_100_000_000), digests.count == 1 else { throw Invalid.metadata }
         let digest = String(digests[0].dropFirst(digestPrefix.count))
         guard digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { throw Invalid.metadata }
         let assets = release.assets.filter { $0.name == name && $0.state == "uploaded" }
