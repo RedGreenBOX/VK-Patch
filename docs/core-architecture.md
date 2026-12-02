@@ -18,9 +18,14 @@ Next stages:
   custom tool paths and cleanup now live in StudioSession rather than SwiftUI.
 - PatchRuntime injects the command runner, ZIP paths and signing-key location
   into APK/APKS processing. DesktopCommandRunner preserves existing subprocess semantics.
-- Extend runtime injection to previews, diagnostics and workspace/locking.
-- Abstract tool execution, workspace and preferences for other OS targets.
-- Define a versioned C ABI with explicit ownership and asynchronous event delivery.
+- Runtime injection now covers preview and tool diagnostics, the workspace root,
+  executable availability and signing-key location. StudioSession accepts isolated
+  preferences or a caller-provided UserDefaults store.
+- CoreAPI v1 and the dynamic VKPatchCoreABI product provide JSON identify,
+  profiles and run calls, with synchronous progress callbacks and explicit ownership.
+  See docs/core-api-v1.md.
+- Still required: native Android/Windows runners, platform-specific secure workspace
+  locking, tool discovery, update/install adapters, JNI and C# wrappers and cancellation.
 - Validate Android and Windows builds before implementing their native interfaces.
 
 The macOS DMG pipeline and visual layout are intentionally unchanged.

@@ -1,0 +1,142 @@
+import Foundation
+
+/// Versioned, UI-independent request. Missing optional fields use Pipeline defaults.
+public struct CoreRunRequest: Codable, Sendable {
+    public var input: String
+    public var output: String?
+    public var selected: Set<Patch>
+    public var tools: Tools
+    public var autoSelect: Bool?
+    public var compatibleOnly: Bool?
+    public var scanWorkers: Int?
+    public var arm64Only: Bool?
+    public var nativeOptions: GISNativeOptions?
+    public var dynamicNativeSHA: String?
+    public var musicCleanup: Bool?
+    public var musicIsolation: Bool?
+    public var musicBlockStartup: Bool?
+    public var musicPruning: Bool?
+    public var musicGroupPruning: Bool?
+    public var musicCompactOnly: Bool?
+    public var musicMembersOnly: Bool?
+    public var universalAds: Bool?
+    public var approvedAdSHA: String?
+    public var universalCategories: Set<UniversalModification>?
+
+    public init(input: String, output: String? = nil, selected: Set<Patch> = [], tools: Tools) {
+        self.input = input; self.output = output; self.selected = selected; self.tools = tools
+    }
+}
+
+public enum CoreAPI {
+    public static let version = 1
+
+    public struct Request: Codable, Sendable {
+        public var version: Int
+        public var operation: String
+        public var input: String?
+        public var run: CoreRunRequest?
+        public init(operation: String, input: String? = nil, run: CoreRunRequest? = nil, version: Int = CoreAPI.version) {
+            self.version = version; self.operation = operation; self.input = input; self.run = run
+        }
+    }
+
+    public struct Response: Codable, Sendable {
+        public let version: Int
+        public let ok: Bool
+        public let error: String?
+        public let identity: APKIdentity?
+        public let report: Report?
+        public let profiles: [Profile]?
+    }
+
+    public struct Profile: Codable, Sendable {
+        public let package: String
+        public let title: String
+        public let patches: [Rule]
+        public let recommended: [Patch]
+        public let allCompatible: [Patch]
+    }
+
+    public struct Rule: Codable, Sendable {
+        public let id: Patch
+        public let title: String
+        public let detail: String
+    }
+
+    public struct Progress: Codable, Sendable {
+        public let kind: String
+        public let step: Int
+        public let total: Int
+        public let message: String
+        public let scanned: Int?
+        public let matches: Int?
+
+        public init(_ event: Event) {
+            switch event.kind {
+            case .stage: kind = "stage"
+            case .activity: kind = "activity"
+            case .output: kind = "output"
+            }
+            step = event.step; total = event.total; message = event.message
+            scanned = event.scanned; matches = event.matches
+        }
+    }
+
+    public static func run(_ r: CoreRunRequest, runtime: PatchRuntime = .desktop,
+                           progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+        guard !r.input.isEmpty, !r.input.contains("\0"), r.output.map({ !$0.isEmpty && !$0.contains("\0") }) ?? true else {
+            throw PatchError("Invalid input or output path")
+        }
+        return try Pipeline.run(input: URL(fileURLWithPath: r.input), output: r.output.map { URL(fileURLWithPath: $0) },
+            selected: r.selected, tools: r.tools, autoSelect: r.autoSelect ?? false,
+            compatibleOnly: r.compatibleOnly ?? false, scanWorkers: r.scanWorkers, arm64Only: r.arm64Only ?? false,
+            nativeOptions: r.nativeOptions ?? [], dynamicNativeSHA: r.dynamicNativeSHA,
+            musicCleanup: r.musicCleanup ?? false, musicIsolation: r.musicIsolation ?? false,
+            musicBlockStartup: r.musicBlockStartup ?? false, musicPruning: r.musicPruning ?? false,
+            musicGroupPruning: r.musicGroupPruning ?? false, musicCompactOnly: r.musicCompactOnly ?? false,
+            musicMembersOnly: r.musicMembersOnly ?? false, universalAds: r.universalAds ?? false,
+            approvedAdSHA: r.approvedAdSHA, universalCategories: r.universalCategories ?? [.banners],
+            runtime: runtime, progress: progress)
+    }
+
+    public static func execute(_ request: Request, runtime: PatchRuntime = .desktop,
+                               progress: @escaping @Sendable (Progress) -> Void = { _ in }) throws -> Response {
+        guard request.version == version else { throw PatchError("Unsupported core API version") }
+        var identity: APKIdentity?, report: Report?, profiles: [Profile]?
+        switch request.operation {
+        case "identify":
+            guard let input = request.input, !input.isEmpty, !input.contains("\0") else { throw PatchError("Missing or invalid input path") }
+            let url = URL(fileURLWithPath: input)
+            if url.pathExtension.lowercased() == "apks" {
+                identity = try APKPackageSet.withExtracted(url, workspaceBase: runtime.workspaceBase) { $0.presentationIdentity }
+            } else { identity = try APKInspector.identify(url) }
+        case "profiles":
+            profiles = ApplicationProfile.allCases.map { p in
+                Profile(package: p.rawValue, title: p.title,
+                        patches: p.patches.map { Rule(id: $0, title: $0.title, detail: $0.detail) },
+                        recommended: p.recommended.sorted { $0.rawValue < $1.rawValue },
+                        allCompatible: p.allCompatibleSelection.sorted { $0.rawValue < $1.rawValue })
+            }
+        case "run":
+            guard let runRequest = request.run else { throw PatchError("Missing run request") }
+            report = try run(runRequest, runtime: runtime) { progress(Progress($0)) }
+        default: throw PatchError("Unknown core API operation")
+        }
+        return Response(version: version, ok: true, error: nil, identity: identity, report: report, profiles: profiles)
+    }
+
+    public static func executeJSON(_ data: Data, runtime: PatchRuntime = .desktop,
+                                   progress: @escaping @Sendable (Progress) -> Void = { _ in }) -> Data {
+        let response: Response
+        do {
+            response = try execute(JSONDecoder().decode(Request.self, from: data), runtime: runtime, progress: progress)
+        } catch {
+            response = Response(version: version, ok: false, error: error.localizedDescription,
+                                identity: nil, report: nil, profiles: nil)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(response)) ?? Data("{\"version\":1,\"ok\":false,\"error\":\"Response encoding failed\"}".utf8)
+    }
+}
