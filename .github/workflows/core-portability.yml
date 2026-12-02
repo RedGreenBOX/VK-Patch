@@ -36,13 +36,22 @@ jobs:
           curl -fSL --retry 3 https://dl.google.com/android/repository/android-ndk-r30-linux.zip -o "$RUNNER_TEMP/ndk.zip"
           unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP"
           echo "ANDROID_NDK_HOME=$RUNNER_TEMP/android-ndk-r30" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$RUNNER_TEMP/android-ndk-r30" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/android-sdk/ndk"
+          ln -s "$RUNNER_TEMP/android-ndk-r30" "$RUNNER_TEMP/android-sdk/ndk/$(sed -n 's/^Pkg.Revision = //p' "$RUNNER_TEMP/android-ndk-r30/source.properties" | tr -d '\r')"
+          echo "ANDROID_HOME=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
       - name: Compile Android shared library
         shell: bash
         run: |
           set -o pipefail
           mkdir -p diagnostics
-          # Never use host zlib pkg-config flags in an Android target.
-          PKG_CONFIG_LIBDIR=/nonexistent PKG_CONFIG_PATH= swift build --product VKPatchCoreABI --swift-sdk swift-6.4.3-RELEASE_android --triple aarch64-unknown-linux-android28 2>&1 | tee diagnostics/build.log
+          # The default Swift Build backend selected host linker paths on the
+          # previous run. Use SwiftPM native cross-compilation and NDK zlib.
+          cat "$ANDROID_NDK_HOME/source.properties"
+          sdk_setup="$(find "$HOME/.config/swiftpm/swift-sdks" -name setup-android-sdk.sh -print -quit)"
+          if [[ -n "$sdk_setup" ]]; then bash "$sdk_setup"; fi
+          PKG_CONFIG_LIBDIR=/nonexistent PKG_CONFIG_PATH= swift build --build-system native --product VKPatchCoreABI --swift-sdk swift-6.4.3-RELEASE_android --triple aarch64-unknown-linux-android28 --verbose 2>&1 | tee diagnostics/build.log
           lib="$(find .build -type f -name libVKPatchCoreABI.so -print -quit)"
           test -n "$lib"
           readelf -h "$lib" | tee diagnostics/elf.txt
@@ -78,7 +87,7 @@ jobs:
           # vcpkg zlib versions may name the import library zlib, zlib1 or z.
           $libs = @(Get-ChildItem "$root/lib" -File -Filter "*.lib")
           $libs | Select-Object Name, Length | Format-Table
-          $import = @($libs | Where-Object { $_.Name -in @("z.lib","zlib.lib","zlib1.lib","zlibstatic.lib","zlibwapi.lib") })
+          $import = @($libs | Where-Object { $_.Name -in @("z.lib","libz.lib","zlib.lib","zlib1.lib","zlibstatic.lib","zlibwapi.lib") })
           if ($import.Count -ne 1) { throw "Expected one zlib import library; found $($import.Count)" }
           if ($import[0].Name -ne "z.lib") { Copy-Item $import[0].FullName "$root/lib/z.lib" -Force }
           "VKPATCH_ZLIB=$root" >> $env:GITHUB_ENV
