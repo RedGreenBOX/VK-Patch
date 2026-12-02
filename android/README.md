@@ -10,7 +10,10 @@ the workspace scrolls vertically and the action row remains at the bottom.
 
 - Read-only APK/APKS identification and catalog from the native core through JNI.
 - Android system document picker, bounded private input copy, no broad storage permission.
-- Recommended/all/custom selection preview, journal and persisted appearance.
+- Shared core selection policy, application icons from Swift, full session journal,
+  native log export and persisted appearance/journal preferences.
+- Five matching settings sections; real appearance, journal, core diagnostics and
+  stale workspace cleanup actions. Unsupported processing options are clearly labeled.
 - Analysis, modification, signing, full settings, update indicator, report export,
   advanced patch options and real device verification are not implemented yet.
   Disabled processing actions do not claim a successful patch.

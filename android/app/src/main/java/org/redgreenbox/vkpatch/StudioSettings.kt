@@ -1,0 +1,122 @@
+package org.redgreenbox.vkpatch
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+
+private val sections = listOf("Основные", "Производительность", "Внешний вид", "Компоненты", "Дополнительно")
+@Composable
+fun StudioSettings(model: StudioModel, close: () -> Unit) {
+    var section by remember { mutableIntStateOf(2) }
+    var reset by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxWidth().padding(12.dp).heightIn(max = 700.dp), shape = RoundedCornerShape(22.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Настройки", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = close) { Text("Готово") }
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    sections.forEachIndexed { index, title ->
+                        FilterChip(selected = section == index, onClick = { section = index }, label = { Text(title) })
+                    }
+                }
+                HorizontalDivider()
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (section) {
+                        0 -> {
+                            SettingsPanel("Результат обработки") {
+                                Text("Сохранение через системный диалог Android.", style = MaterialTheme.typography.bodySmall)
+                                Text("Исходный APK никогда не перезаписывается.")
+                                Text("Настройки сохранения будут доступны после подключения обработки.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            SettingsPanel("Безопасность обработки") {
+                                Text("Проверки совместимости находятся в общем ядре.")
+                                Text("Модификация и подпись пока недоступны.", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        1 -> {
+                            SettingsPanel("Режим производительности") {
+                                Text("Количество потоков")
+                                Text("Авто — рекомендуется", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Управление потоками будет подключено к ядру вместе с обработкой.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            SettingsPanel("Ресурсы APK") {
+                                Text("Распознавание и чтение ресурсов выполняет Swift-ядро.")
+                            }
+                        }
+                        2 -> {
+                            SettingsPanel("Оформление") {
+                                listOf("system" to "Системная", "light" to "Светлая", "dark" to "Тёмная").forEach { (id, label) ->
+                                    Row(Modifier.fillMaxWidth().clickable { model.setAppearance(id) }, verticalAlignment = Alignment.CenterVertically) {
+                                        RadioButton(model.appearance == id, onClick = null)
+                                        Spacer(Modifier.width(10.dp)); Text(label)
+                                    }
+                                }
+                            }
+                            SettingsPanel("Журнал выполнения") {
+                                JournalToggle("Автопрокрутка", "Следовать за новыми сообщениями.", model.followJournal) { model.setJournalOption("followJournal", it) }
+                                JournalToggle("Анимация строк", "Плавная прокрутка журнала.", model.animateJournal) { model.setJournalOption("animateJournal", it) }
+                                JournalToggle("Время сообщений", "Показывать время каждой строки.", model.journalTimestamps) { model.setJournalOption("journalTimestamps", it) }
+                                Text("Полный журнал сохраняется независимо от оформления.", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        3 -> {
+                            SettingsPanel("Проверка работоспособности") {
+                                Text(if (model.ready) "Swift-ядро подключено · C ABI v1" else "Swift-ядро недоступно")
+                                OutlinedButton(onClick = model::loadCatalog, enabled = !model.locked) { Text("Проверить ядро") }
+                                Text("Java, Apktool, Zipalign и APKSigner ещё не подключены.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            SettingsPanel("Версии встроенного комплекта") { Text("ARM64 · Swift 6.4.3 · Dev") }
+                        }
+                        4 -> {
+                            SettingsPanel("Пути к инструментам") { Text("Мобильный комплект находится в разработке.") }
+                            SettingsPanel("Обслуживание") {
+                                OutlinedButton(onClick = model::cleanWorkspaces, enabled = model.ready && !model.locked) { Text("Временные файлы") }
+                                Text("Только старые неактивные рабочие каталоги.", style = MaterialTheme.typography.bodySmall)
+                                OutlinedButton(onClick = { reset = true }, enabled = !model.locked) { Text("Сбросить настройки…") }
+                                Text("Исходные файлы и журнал не удаляются.", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider()
+                Text("Настройки сохраняются автоматически. · ARM64 Dev", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    if (reset) AlertDialog(onDismissRequest = { reset = false },
+        title = { Text("Восстановить настройки по умолчанию?") },
+        text = { Text("Исходные APK и журнал не удаляются.") },
+        confirmButton = { TextButton(onClick = { model.resetPreferences(); reset = false }) { Text("Сбросить настройки") } },
+        dismissButton = { TextButton(onClick = { reset = false }) { Text("Отмена") } })
+}
+
+@Composable
+private fun SettingsPanel(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.onSurface.copy(alpha = .045f), RoundedCornerShape(16.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, fontWeight = FontWeight.SemiBold)
+        content()
+    }
+}
+@Composable
+private fun JournalToggle(title: String, detail: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { change(!checked) }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Medium)
+            Text(detail, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}

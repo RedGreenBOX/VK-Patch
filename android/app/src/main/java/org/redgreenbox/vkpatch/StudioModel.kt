@@ -2,6 +2,12 @@ package org.redgreenbox.vkpatch
 
 import android.app.Application
 import android.net.Uri
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import org.json.JSONArray
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import android.provider.OpenableColumns
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
@@ -14,7 +20,8 @@ import java.util.UUID
 data class Rule(val id: String, val title: String, val detail: String)
 data class Profile(val id: String, val title: String, val rules: List<Rule>,
                    val recommended: Set<String>, val compatible: Set<String>)
-data class Source(val name: String, val identity: JSONObject)
+data class Source(val name: String, val identity: JSONObject, val icon: Bitmap? = null)
+data class JournalEntry(val timestamp: String, val text: String)
 
 class StudioModel(app: Application) : AndroidViewModel(app) {
     private val cache = app.cacheDir
@@ -31,10 +38,19 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     var ready by mutableStateOf(false)
         private set
-    var journal by mutableStateOf<List<String>>(emptyList())
+    var journal by mutableStateOf<List<JournalEntry>>(emptyList())
         private set
     var error by mutableStateOf<String?>(null)
         private set
+    var followJournal by mutableStateOf(prefs.getBoolean("followJournal", true))
+        private set
+    var animateJournal by mutableStateOf(prefs.getBoolean("animateJournal", true))
+        private set
+    var journalTimestamps by mutableStateOf(prefs.getBoolean("journalTimestamps", true))
+        private set
+    var selectionBusy by mutableStateOf(false)
+        private set
+    val locked get() = busy || selectionBusy
     private var imported: File? = null
     val profile: Profile? get() = source?.identity?.let { identity ->
         if (identity.optBoolean("isSplit")) null else profiles.firstOrNull { it.id == identity.optString("package") }
@@ -45,7 +61,52 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         appearance = value
         prefs.edit().putString("appearance", value).apply()
     }
-    private fun log(message: String) { journal = (journal + message).takeLast(300) }
+    private fun log(message: String) {
+        val time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
+        journal = journal + JournalEntry(time, message)
+    }
+    fun setJournalOption(key: String, value: Boolean) {
+        when (key) {
+            "followJournal" -> followJournal = value
+            "animateJournal" -> animateJournal = value
+            "journalTimestamps" -> journalTimestamps = value
+            else -> return
+        }
+        prefs.edit().putBoolean(key, value).apply()
+    }
+    fun resetPreferences() {
+        setAppearance("system")
+        for (key in listOf("followJournal", "animateJournal", "journalTimestamps")) setJournalOption(key, true)
+    }
+    fun cleanWorkspaces() {
+        if (locked || !ready) return
+        busy = true
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { NativeCore.request(cache, "cleanup").getJSONObject("cleanup") }
+                log("Удалено: " + result.getInt("removed") + " · Ошибок: " + result.getInt("failed"))
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                log(e.localizedMessage ?: "Ошибка очистки")
+            } finally { busy = false }
+        }
+    }
+    fun exportJournal(uri: Uri) {
+        val text = journal.joinToString("\n") { it.timestamp + " " + it.text } + "\n"
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use {
+                        it.write(text.encodeToByteArray())
+                    } ?: error("Не удалось сохранить журнал")
+                }
+                log("Журнал сохранён.")
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                log(e.localizedMessage ?: "Ошибка сохранения журнала")
+            }
+        }
+    }
     fun clearJournal() { journal = emptyList() }
     fun loadCatalog() {
         if (busy) return
@@ -79,7 +140,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun open(uri: Uri) {
-        if (busy || !ready) return
+        if (locked || !ready) return
         busy = true
         error = null
         log("Распознавание исходного файла…")
@@ -110,7 +171,18 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                             }
                         }
                     } ?: error("Не удалось открыть файл")
-                    Source(name, NativeCore.request(cache, "identify", file).getJSONObject("identity"))
+                    val result = NativeCore.request(cache, "preview", file)
+                    val icon = result.optJSONObject("preview")?.optString("icon", "")?.takeIf { it.isNotBlank() }?.let {
+                        val bytes = Base64.decode(it, Base64.DEFAULT)
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        if (bounds.outWidth in 1..8192 && bounds.outHeight in 1..8192) {
+                            var sample = 1
+                            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 256) sample *= 2
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                        } else null
+                    }
+                    Source(name, result.getJSONObject("identity"), icon)
                 }
                 imported?.delete()
                 imported = next
@@ -125,11 +197,28 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             } finally { next?.delete(); busy = false }
         }
     }
-    fun recommended() { selected = profile?.recommended.orEmpty() }
-    fun allCompatible() { selected = profile?.compatible.orEmpty() }
-    fun toggle(rule: String) {
-        if (profile?.rules?.none { it.id == rule } != false) return
-        selected = if (rule in selected) selected - rule else selected + rule
+    fun recommended() = changeSelection("recommended")
+    fun allCompatible() = changeSelection("all")
+    fun clearSelection() = changeSelection("clear")
+    fun toggle(rule: String) = changeSelection("set", rule)
+    private fun changeSelection(action: String, rule: String? = null) {
+        val current = profile ?: return
+        if (locked) return
+        selectionBusy = true
+        val request = JSONObject().put("package", current.id).put("action", action)
+            .put("selected", JSONArray(selected.toList()))
+        rule?.let { request.put("patch", it).put("enabled", it !in selected) }
+        viewModelScope.launch {
+            try {
+                selected = withContext(Dispatchers.IO) {
+                    val array = NativeCore.request(cache, "selection", selection = request).getJSONArray("selected")
+                    List(array.length()) { array.getString(it) }.toSet()
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                log(e.localizedMessage ?: "Ошибка выбора патча")
+            } finally { selectionBusy = false }
+        }
     }
     override fun onCleared() {
         imported?.delete()

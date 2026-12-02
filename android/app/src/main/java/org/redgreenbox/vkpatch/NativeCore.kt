@@ -9,10 +9,11 @@ object NativeCore {
     external fun apiVersion(): Int
     private external fun read(request: ByteArray, directory: ByteArray): ByteArray?
 
-    fun request(cache: File, operation: String, input: File? = null): JSONObject {
+    fun request(cache: File, operation: String, input: File? = null, selection: JSONObject? = null): JSONObject {
         check(apiVersion() == 1) { "Несовместимая версия ядра" }
         val request = JSONObject().put("version", 1).put("operation", operation)
         input?.let { request.put("input", it.absolutePath) }
+        selection?.let { request.put("selection", it) }
         val bytes = read(request.toString().encodeToByteArray(), cache.absolutePath.encodeToByteArray())
             ?: error("Ядро не вернуло ответ")
         val response = JSONObject(bytes.decodeToString())

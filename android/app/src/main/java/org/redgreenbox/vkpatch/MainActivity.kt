@@ -16,6 +16,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
@@ -44,6 +48,7 @@ private fun Studio(model: StudioModel) {
         var settings by remember { mutableStateOf(false) }
         var rules by remember { mutableStateOf(false) }
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(model::open) }
+        val saveLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri -> uri?.let(model::exportJournal) }
         Box(Modifier.fillMaxSize().background(if (dark) Color(0xFF141620) else Color(0xFFECF1FC))) {
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Blue.copy(alpha = .23f), Color.Transparent, Violet.copy(alpha = .22f)))))
             Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Cyan.copy(alpha = .13f), Color.Transparent), radius = 800f)))
@@ -64,18 +69,18 @@ private fun Studio(model: StudioModel) {
                             Text("Выберите APK или APKS", fontWeight = FontWeight.SemiBold)
                             Text("ВКонтакте, VK Видео, 2ГИС, MAX и Яндекс Браузер", style = MaterialTheme.typography.bodySmall)
                             Spacer(Modifier.height(12.dp))
-                            Primary("Открыть файл…", model.ready && !model.busy) { pick.launch(arrayOf("*/*")) }
+                            Primary("Открыть файл…", model.ready && !model.locked) { pick.launch(arrayOf("*/*")) }
                         }
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Glyph("APK")
+                            if (source.icon != null) Image(source.icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(9.dp))) else Glyph("APK")
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(model.profile?.title ?: source.identity.optString("package"), fontWeight = FontWeight.SemiBold)
                                 Text(listOf(source.identity.optString("versionName", ""), source.identity.optString("versionCode", ""), source.name).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, enabled = model.ready && !model.busy) { Text("Заменить файл…") }
+                        OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, enabled = model.ready && !model.locked) { Text("Заменить файл…") }
                     }
                     HorizontalDivider(color = colors.onSurface.copy(alpha = .09f))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -85,14 +90,14 @@ private fun Studio(model: StudioModel) {
                         Text(if (model.busy) "Распознавание…" else if (model.ready) "Ядро подключено" else "Ядро недоступно")
                     }
                     model.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
-                    if (!model.ready && !model.busy) OutlinedButton(onClick = model::loadCatalog) { Text("Повторить") }
+                    if (!model.ready && !model.locked) OutlinedButton(onClick = model::loadCatalog) { Text("Повторить") }
                     HorizontalDivider(color = colors.onSurface.copy(alpha = .09f))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Модификации", fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
                         Text("${model.selected.size} из ${model.profile?.rules?.size ?: 0} выбрано", style = MaterialTheme.typography.bodySmall)
                     }
-                    val enabled = model.profile != null && !model.busy
+                    val enabled = model.profile != null && !model.locked
                     Preset("Рекомендуемые", "Подбор для этого приложения", enabled, enabled && model.selected == model.profile?.recommended, model::recommended)
                     Preset("Все патчи", "Расширенная обработка", enabled, enabled && model.selected == model.profile?.compatible, model::allCompatible)
                     Preset("Настроить", "Выбор отдельных правил", enabled, enabled && model.selected != model.profile?.recommended && model.selected != model.profile?.compatible) { rules = true }
@@ -101,10 +106,23 @@ private fun Studio(model: StudioModel) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Журнал выполнения", fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
-                        TextButton(onClick = model::clearJournal, enabled = !model.busy) { Text("Очистить") }
+                        TextButton(onClick = { saveLog.launch("VK-Patch.log") }, enabled = model.journal.isNotEmpty()) { Text("Сохранить") }
+                        TextButton(onClick = model::clearJournal, enabled = !model.locked) { Text("Очистить") }
                     }
                     if (model.journal.isEmpty()) Text("Журнал пуст", style = MaterialTheme.typography.bodySmall)
-                    model.journal.forEach { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+                    val logState = rememberLazyListState()
+                    LaunchedEffect(model.journal.size, model.followJournal) {
+                        if (model.followJournal && model.journal.isNotEmpty()) {
+                            if (model.animateJournal) logState.animateScrollToItem(model.journal.lastIndex)
+                            else logState.scrollToItem(model.journal.lastIndex)
+                        }
+                    }
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(min = 70.dp, max = 240.dp), state = logState) {
+                        itemsIndexed(model.journal) { _, entry ->
+                            Text((if (model.journalTimestamps) entry.timestamp + "  " else "") + entry.text,
+                                fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.weight(1f)) { Text("Анализ APK") }
@@ -118,36 +136,21 @@ private fun Studio(model: StudioModel) {
                     Text("Модификации", fontWeight = FontWeight.Bold)
                     Column(Modifier.weight(1f, fill = false).heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
                         model.profile?.rules.orEmpty().forEach { rule ->
-                            Row(Modifier.fillMaxWidth().clickable { model.toggle(rule.id) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().clickable(enabled = !model.locked) { model.toggle(rule.id) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(rule.id in model.selected, onCheckedChange = null)
                                 Spacer(Modifier.width(12.dp))
                                 Column { Text(rule.title, fontWeight = FontWeight.Medium); Text(rule.detail, style = MaterialTheme.typography.bodySmall) }
                             }
                         }
                     }
-                    TextButton(onClick = { rules = false }, modifier = Modifier.align(Alignment.End)) { Text("Готово") }
-                }
-            }
-        }
-        if (settings) Dialog(onDismissRequest = { settings = false }) {
-            Surface(shape = RoundedCornerShape(22.dp)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Настройки", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    Text("Внешний вид", fontWeight = FontWeight.SemiBold)
-                    listOf("system" to "Системная", "light" to "Светлая", "dark" to "Тёмная").forEach { (id, label) ->
-                        Row(Modifier.fillMaxWidth().clickable { model.setAppearance(id) }, verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = model.appearance == id, onClick = { model.setAppearance(id) })
-                            Text(label)
-                        }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onClick = model::clearSelection, enabled = !model.locked) { Text("Снять все") }
+                        TextButton(onClick = { rules = false }) { Text("Готово") }
                     }
-                    HorizontalDivider()
-                    Text("Основные · Производительность · Компоненты · Дополнительно", style = MaterialTheme.typography.bodySmall)
-                    Text("Остальные разделы будут доступны после подключения мобильного инструментария.", style = MaterialTheme.typography.bodySmall)
-                    Text("ARM64 · Dev", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                    TextButton(onClick = { settings = false }, modifier = Modifier.align(Alignment.End)) { Text("Готово") }
                 }
             }
         }
+        if (settings) StudioSettings(model) { settings = false }
     }
 }
 
