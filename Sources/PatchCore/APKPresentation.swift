@@ -6,16 +6,16 @@ public struct APKPresentation: Sendable {
     public let canRemoveARM32: Bool
     public let hasSupportedNativeLibrary: Bool
 
-    public static func preparePackageSet(_ input: URL, tools: Tools) throws -> (APKIdentity, APKPresentation?) {
+    public static func preparePackageSet(_ input: URL, tools: Tools, runtime: PatchRuntime = .desktop) throws -> (APKIdentity, APKPresentation?) {
         let cacheKey = APKIconCache.key(input)
-        return try APKPackageSet.withExtracted(input) { package in
+        return try APKPackageSet.withExtracted(input, workspaceBase: runtime.workspaceBase) { package in
             let identity = package.presentationIdentity
             if let cached = APKIconCache.load(cacheKey) { return (identity,APKPresentation(packagedIcons:cached)) }
             let sources = ([package.base] + package.configurations).map {
                 APKIconLookup.Source(url: $0.url, archive: $0.inventory)
             }
             let native = APKIconLookup.icons(sources: sources)
-            let preview = native.isEmpty ? (try? APKPresentation(input:package.base.url,identity:identity,tools:tools)) : nil
+            let preview = native.isEmpty ? (try? APKPresentation(input:package.base.url,identity:identity,tools:tools,runtime:runtime)) : nil
             var icons: [Data] = []
             for item in native + (preview?.icons ?? []) where APKIconLookup.validRaster(item) && !icons.contains(item) {
                 icons.append(item)
@@ -45,9 +45,9 @@ public struct APKPresentation: Sendable {
         hasSupportedNativeLibrary = false
     }
 
-    public init(input: URL, identity: APKIdentity, tools: Tools) throws {
+    public init(input: URL, identity: APKIdentity, tools: Tools, runtime: PatchRuntime = .desktop) throws {
         if input.pathExtension.lowercased() == "apks" {
-            let (_, preview) = try Self.preparePackageSet(input, tools: tools)
+            let (_, preview) = try Self.preparePackageSet(input, tools: tools, runtime: runtime)
             icons = preview?.icons ?? []
             canRemoveARM32 = false
             hasSupportedNativeLibrary = false
@@ -72,11 +72,11 @@ public struct APKPresentation: Sendable {
             return
         }
         var candidates: [String] = []
-        if let aapt2 = Self.aapt2(tools), let workspace = try? Workspace() {
+        if let aapt2 = Self.aapt2(tools), let workspace = try? Workspace(base: runtime.workspaceBase) {
             defer { _ = workspace.cleanup() }
             func dump(_ arguments: [String], log: String) -> String? {
-                try? Pipeline.command(aapt2, ["dump"] + arguments,
-                    log: workspace.root.appendingPathComponent(log))
+                try? runtime.runner.execute(aapt2, ["dump"] + arguments,
+                    log: workspace.root.appendingPathComponent(log), temporaryDirectory: nil, captureOutput: true, onOutput: { _ in })
             }
             if let output = dump(["badging", input.path], log: "badging.log") {
                 candidates = Self.iconPaths(from: output)

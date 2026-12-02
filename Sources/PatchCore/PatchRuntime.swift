@@ -66,10 +66,16 @@ public struct PatchRuntime: Sendable {
     public let zip: String
     public let unzip: String
     public let signingKey: @Sendable () throws -> URL
+    public let workspaceBase: URL
+    public let isToolAvailable: @Sendable (String) -> Bool
 
     public init(runner: any PatchCommandRunner, zip: String, unzip: String,
-                signingKey: @escaping @Sendable () throws -> URL) {
+                signingKey: @escaping @Sendable () throws -> URL,
+                workspaceBase: URL? = nil,
+                isToolAvailable: @escaping @Sendable (String) -> Bool = { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) }) {
         self.runner = runner; self.zip = zip; self.unzip = unzip; self.signingKey = signingKey
+        self.workspaceBase = workspaceBase ?? Workspace.base()
+        self.isToolAvailable = isToolAvailable
     }
 
     public static var desktop: Self {

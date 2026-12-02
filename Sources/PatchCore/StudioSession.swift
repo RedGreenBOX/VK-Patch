@@ -40,9 +40,9 @@ import Foundation
     public var profile: ApplicationProfile? { identity?.profile }
     public var availablePatches: [Patch] { profile?.patches ?? [] }
     public var allCompatibleSelection: Set<Patch> { profile?.allCompatibleSelection ?? [] }
-    public var preferences = StudioPreferences.load() {
+    public var preferences: StudioPreferences {
         willSet { stateWillChange() }
-        didSet { preferences.save() }
+        didSet { if let preferenceDefaults { preferences.save(defaults: preferenceDefaults) } }
     }
     public var tools: Tools { preferences.tools }
     public var locked: Bool { busy || checkingTools }
@@ -83,8 +83,9 @@ import Foundation
     public func cleanWorkspaces() {
         guard !locked, !cleaning else { return }
         cleaning = true
+        let runtime = self.runtime
         Task {
-            let result = await Task.detached(priority: .utility) { Pipeline.cleanupStaleWorkspaces() }.value
+            let result = await Task.detached(priority: .utility) { Pipeline.cleanupStaleWorkspaces(runtime: runtime) }.value
             cleanupMessage = "Удалено: \(result.removed) · Ошибок: \(result.failed)"
             cleaning = false
         }
@@ -95,18 +96,18 @@ import Foundation
     public var aapt2Check: AAPT2Check? { willSet { stateWillChange() } }
     public func diagnoseAAPT2() {
         guard !busy, !checkingTools else { return }
-        let snapshot = tools
+        let snapshot = tools, runtime = self.runtime
         checkingTools = true
         aapt2Check = nil
         Task {
-            let result = await Task.detached(priority: .utility) { Pipeline.checkAAPT2(tools: snapshot) }.value
+            let result = await Task.detached(priority: .utility) { Pipeline.checkAAPT2(tools: snapshot, runtime: runtime) }.value
             aapt2Check = result
             checkingTools = false
         }
     }
     public func diagnoseTools() {
         guard !busy, !checkingTools else { return }
-        let snapshot = tools
+        let snapshot = tools, runtime = self.runtime
         checkingTools = true; toolChecks = []; toolCheckError = nil
         let (events, continuation) = AsyncStream<ToolCheck>.makeStream()
         Task {
@@ -114,7 +115,7 @@ import Foundation
             do {
                 try await Task.detached(priority: .utility) {
                     defer { continuation.finish() }
-                    try Pipeline.diagnose(tools: snapshot) { continuation.yield($0) }
+                    try Pipeline.diagnose(tools: snapshot, runtime: runtime) { continuation.yield($0) }
                 }.value
             } catch { toolCheckError = error.localizedDescription }
             await consumer.value
@@ -169,11 +170,15 @@ import Foundation
     open func presentationDidChange() {}
 
     private let runtime: PatchRuntime
-    public init(cleanupStaleWorkspaces: Bool = true, runtime: PatchRuntime = .desktop) {
+    private let preferenceDefaults: UserDefaults?
+    public init(cleanupStaleWorkspaces: Bool = true, runtime: PatchRuntime = .desktop,
+                preferences: StudioPreferences? = nil, preferenceDefaults: UserDefaults? = .standard) {
         self.runtime = runtime
+        self.preferenceDefaults = preferenceDefaults
+        self.preferences = preferences ?? preferenceDefaults.map { StudioPreferences.load(defaults: $0) } ?? StudioPreferences()
         guard cleanupStaleWorkspaces else { return }
         Task {
-            let result = await Task.detached(priority: .utility) { Pipeline.cleanupStaleWorkspaces() }.value
+            let result = await Task.detached(priority: .utility) { Pipeline.cleanupStaleWorkspaces(runtime: runtime) }.value
             if !busy, input == nil, result.removed > 0 {
                 status = "Автоочистка: удалено старых рабочих каталогов \(result.removed). Выберите APK."
             }
@@ -193,9 +198,9 @@ import Foundation
             defer { busy = false }
             do {
                 let isPackageSet = url.pathExtension.lowercased() == "apks"
-                let settings = tools
+                let settings = tools, runtime = self.runtime
                 let (info, packagePreview) = try await Task.detached(priority: .userInitiated) { () throws -> (APKIdentity, APKPresentation?) in
-                    if isPackageSet { return try APKPresentation.preparePackageSet(url, tools: settings) }
+                    if isPackageSet { return try APKPresentation.preparePackageSet(url, tools: settings, runtime: runtime) }
                     return (try APKInspector.identify(url), nil)
                 }.value
                 identity = info
@@ -204,7 +209,7 @@ import Foundation
                 } else {
                     presentationTask = Task {
                         let preview = await Task.detached(priority: .utility) {
-                            try? APKPresentation(input: url, identity: info, tools: settings)
+                            try? APKPresentation(input: url, identity: info, tools: settings, runtime: runtime)
                         }.value
                         guard !Task.isCancelled, self.input == url else { return }
                         self.apkPresentation = preview

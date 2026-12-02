@@ -18,7 +18,7 @@ struct APKPackageSet {
                            versionCode: source.versionCode, isSplit: false)
     }
 
-    static func withExtracted<T>(_ input: URL, use: (Self) throws -> T) throws -> T {
+    static func withExtracted<T>(_ input: URL, workspaceBase: URL = Workspace.base(), use: (Self) throws -> T) throws -> T {
         let archive = try APKArchive.read(input, content: .packageSet)
         let names = archive.entries.keys.filter { $0.lowercased().hasSuffix(".apk") }.sorted()
         let invalid = PatchError("APKS должен содержать один самостоятельный APK или одну базу и её конфигурационные APK без кода.")
@@ -31,7 +31,7 @@ struct APKPackageSet {
             throw invalid
         }
         try APKArchive.checkSpace(FileManager.default.temporaryDirectory, required: archive.expandedSize)
-        let workspace = try Workspace()
+        let workspace = try Workspace(base: workspaceBase)
         defer { _ = workspace.cleanup() }
         var members: [Member] = []
         for (name, basename) in zip(names, basenames) {

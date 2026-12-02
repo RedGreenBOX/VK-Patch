@@ -66,7 +66,7 @@ struct LiveOutputBuffer {
 }
 public enum Pipeline {
     public static func totalStages(analysis: Bool) -> Int { analysis ? 3 : 8 }
-    public static func cleanupStaleWorkspaces() -> CleanupResult { Workspace.sweep() }
+    public static func cleanupStaleWorkspaces(runtime: PatchRuntime = .desktop) -> CleanupResult { Workspace.sweep(base: runtime.workspaceBase) }
     static func command(_ path: String, _ args: [String], log: URL, temporaryDirectory: URL? = nil, captureOutput: Bool = true, onOutput: (String) -> Void = { _ in }) throws -> String {
         try DesktopCommandRunner().execute(path, args, log: log, temporaryDirectory: temporaryDirectory, captureOutput: captureOutput, onOutput: onOutput)
     }
@@ -186,7 +186,7 @@ public enum Pipeline {
         }
         let requiredTools = analysis ? [tools.apktool] : [tools.apktool, tools.zipalign, tools.apksigner, tools.keytool]
         for path in requiredTools {
-            guard path.hasPrefix("/"), fm.isExecutableFile(atPath: path) else {
+            guard runtime.isToolAvailable(path) else {
                 throw PatchError("Отсутствует исполняемый инструмент: \(path.isEmpty ? "пустой путь" : path)")
             }
         }
@@ -199,9 +199,9 @@ public enum Pipeline {
         let jobs = javaJobs()
         activity("Декомпиляция: до \(jobs)/\(workerLimit) потоков. Оценка рабочего места: \(required / 1_048_576) МиБ.")
         activity("Проверка оставшихся рабочих каталогов…")
-        let cleanup = Workspace.sweep()
+        let cleanup = Workspace.sweep(base: runtime.workspaceBase)
         activity("Автоочистка: удалено старых каталогов \(cleanup.removed), ошибок \(cleanup.failed).")
-        let workspace = try Workspace()
+        let workspace = try Workspace(base: runtime.workspaceBase)
         defer {
             activity("Очистка временных файлов и кэша…")
             let ok = workspace.cleanup()
@@ -560,7 +560,7 @@ public enum Pipeline {
             }
         }
         progress(Event(step: 0, total: total, message: "Проверка состава APKS…"))
-        return try APKPackageSet.withExtracted(input) { package in
+        return try APKPackageSet.withExtracted(input, workspaceBase: runtime.workspaceBase) { package in
             let root = package.workspace
             let staging = root.appendingPathComponent("signed-members", isDirectory: true)
             try fm.createDirectory(at: staging, withIntermediateDirectories: false)

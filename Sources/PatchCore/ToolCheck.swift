@@ -11,13 +11,13 @@ public struct ToolCheck: Identifiable, Sendable {
 extension Pipeline {
     /// Explicit, read-only tool diagnostics. No APK, no signing key changes,
     /// no network downloads and no modification of Gatekeeper.
-    public static func diagnose(tools: Tools, onCheck: @Sendable (ToolCheck) -> Void) throws {
-        let workspace = try Workspace()
+    public static func diagnose(tools: Tools, runtime: PatchRuntime = .desktop, onCheck: @Sendable (ToolCheck) -> Void) throws {
+        let workspace = try Workspace(base: runtime.workspaceBase)
         defer { workspace.cleanup() }
         let temp = workspace.root.appendingPathComponent("tmp")
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
         func check(_ id: String, _ title: String, _ path: String, _ args: [String]?) {
-            guard path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) else {
+            guard runtime.isToolAvailable(path) else {
                 onCheck(ToolCheck(id: id, title: title, state: .failed, detail: "Не найден исполняемый файл: " + path))
                 return
             }
@@ -27,7 +27,7 @@ extension Pipeline {
             }
             var output = ""
             do {
-                _ = try command(path, args, log: workspace.root.appendingPathComponent(id + ".log"), temporaryDirectory: temp) { output += $0 }
+                _ = try runtime.runner.execute(path, args, log: workspace.root.appendingPathComponent(id + ".log"), temporaryDirectory: temp, captureOutput: true) { output += $0 }
                 onCheck(ToolCheck(id: id, title: title, state: .passed, detail: output.isEmpty ? "Запуск успешен." : output))
             } catch {
                 onCheck(ToolCheck(id: id, title: title, state: .failed, detail: error.localizedDescription + "\n" + output))
@@ -63,16 +63,16 @@ public struct AAPT2Check: Sendable {
 extension Pipeline {
     /// Explicit user-requested execution of the same compiler used by full builds.
     /// No approval is persisted by this app: the OS decides on every launch.
-    public static func checkAAPT2(tools: Tools) -> AAPT2Check {
+    public static func checkAAPT2(tools: Tools, runtime: PatchRuntime = .desktop) -> AAPT2Check {
         guard tools.bundledJavaCheck() != nil else {
             return AAPT2Check(state: .unavailable, detail: "Для внешнего Apktool эта проверка недоступна. Выберите встроенные инструменты.")
         }
         var output = ""
         do {
-            let workspace = try Workspace()
+            let workspace = try Workspace(base: runtime.workspaceBase)
             defer { workspace.cleanup() }
-            _ = try command(tools.apktool, ["--check-aapt2"],
-                log: workspace.root.appendingPathComponent("aapt2.log")) { output += $0 }
+            _ = try runtime.runner.execute(tools.apktool, ["--check-aapt2"],
+                log: workspace.root.appendingPathComponent("aapt2.log"), temporaryDirectory: nil, captureOutput: true) { output += $0 }
             return AAPT2Check(state: AAPT2Check.classify(output, success: true), detail: output)
         } catch {
             return AAPT2Check(state: AAPT2Check.classify(output, success: false),
