@@ -96,7 +96,15 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force diagnostics | Out-Null
-          swift build --product VKPatchCoreABI -Xcc "-I$env:VKPATCH_ZLIB/include" -Xlinker "-LIBPATH:$env:VKPATCH_ZLIB/lib" 2>&1 | Tee-Object diagnostics/build.log
+          $libDir = Join-Path $env:VKPATCH_ZLIB "lib"
+          $includeDir = Join-Path $env:VKPATCH_ZLIB "include"
+          $zlib = Join-Path $libDir "z.lib"
+          if (!(Test-Path -LiteralPath $zlib -PathType Leaf)) { throw "zlib import library missing: $zlib" }
+          # Use a compiler library-search flag, not a raw MSVC flag interpreted
+          # as a Swift driver option. Preserve the existing MSVC SDK search path.
+          $env:LIB = "$libDir;$env:LIB"
+          Write-Host "zlib import library: $zlib"
+          swift build --build-system native --product VKPatchCoreABI -Xcc "-I$includeDir" -Xswiftc "-L$libDir" --verbose 2>&1 | Tee-Object diagnostics/build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $dll = Get-ChildItem .build -Recurse -Filter VKPatchCoreABI.dll | Select-Object -First 1
           if (!$dll) { throw "Core DLL missing" }
