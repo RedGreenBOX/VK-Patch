@@ -17,3 +17,9 @@ The five chronological request sites were verified in the supplied DEX. Both leg
 The Lego config field order and named toString fields are retained, and the theme state constructor is unchanged. The global selector has the same 3-register guard; the local selector now has 3 parameter registers and new availability gates (BuildInfo.s, osf1.v/u, lt70.b). The new guard checks all of these references and the two config booleans. Four canonical design sites remain required for strict application, and actual UI behavior still requires Android comparison.
 
 The initial 15 reported incompatibilities are addressed in source, plus the 5 chronology and 4 design sites. This is a DEX-backed source adaptation, not a successful full engine run. Full regression suite, end-to-end transformation, signing and Android runtime tests remain pending.
+
+## Independent recheck
+
+Read-only reinspection of the original APK's 21 DEX entries found all 105 adapted target definitions. A separate raw-bytecode check matched the expected access flags, method references, field accesses, register counts and relevant instruction sequences for these 105 methods, including all six injected AppMetrica builder setter definitions. No old canonical or previously supported alias identity for the ten changed targets also occurred in this input. This check is not execution of Engine.inspect on Apktool Smali and does not check all annotations or prove runtime behavior.
+
+The full CI job failed in both attempts before any step was recorded (approximately four seconds per attempt); logs unavailable. No Swift suite or Android runtime success is claimed. Coordinated chronological feed and design patches now explicitly require strict mode for both application and report approval, preventing a legacy non-strict caller from approving an incomplete set. Regression cases cover mixed-build duplicate chronology IDs and non-strict rejection.

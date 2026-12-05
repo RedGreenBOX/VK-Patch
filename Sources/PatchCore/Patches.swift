@@ -231,7 +231,7 @@ public struct Report: Codable, Sendable {
     public var canApply: Bool {
         if let universalAds { return universalAds.canApply }
         guard !selected.isEmpty, !hits.isEmpty, !VKDesignProfile.conflicts(Set(selected)) else { return false }
-        if !strict { return true }
+        if !strict { return !CompatibilityCatalog.requiresStrictModification(Set(selected)) }
         return skippedFiles == 0 &&
             compatibility.count == selected.count &&
             Set(compatibility.map(\.patch)) == Set(selected) &&
@@ -716,8 +716,8 @@ public enum Engine {
         }
         let selected = profile.selectionForOperation(requested: requested, autoSelect: autoSelect, analysisOnly: analysisOnly)
         guard !VKDesignProfile.conflicts(selected) else { throw PatchError("Выберите только один вариант дизайна приложения.") }
-        if !analysisOnly, !strict, VKDesignProfile.mode(selected) != nil {
-            throw PatchError("Переключение глобального дизайна требует строгой проверки всех точек патча.")
+        if !analysisOnly, !strict, CompatibilityCatalog.requiresStrictModification(selected) {
+            throw PatchError("Изменение порядка ленты или глобального дизайна требует строгой проверки всех точек патча.")
         }
         guard selected.isSubset(of: Set(profile.patches)) else { throw PatchError("Выбранные модификации не относятся к \(profile.title).") }
         let scanManifest = FeatureManifest.canChangeManifest(Array(selected))

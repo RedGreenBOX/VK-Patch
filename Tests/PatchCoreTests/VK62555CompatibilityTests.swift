@@ -125,3 +125,38 @@ extension VK62555CompatibilityTests {
         XCTAssertNil(MusicLimitProfile.transform(cls: MusicLimitProfile.newestOwner, signature: MusicLimitProfile.signature, modifiers: ["public"], body: bad))
     }
 }
+
+
+extension VK62555CompatibilityTests {
+    func testCoordinatedVKPatchesRequireStrictMode() throws {
+        for patch in [Patch.vkSmartFeed, .vkOldDesign, .vkNewDesign] {
+            XCTAssertTrue(CompatibilityCatalog.requiresStrictModification([.music, patch]))
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let manifest = root.appendingPathComponent("AndroidManifest.xml")
+            let original = "<manifest package=\"com.vkontakte.android\"/>"
+            try original.write(to: manifest, atomically: true, encoding: .utf8)
+            XCTAssertThrowsError(try Engine.inspect(root: root, selected: [patch], analysisOnly: false, strict: false))
+            XCTAssertEqual(try String(contentsOf: manifest, encoding: .utf8), original)
+            let hit = Hit(patch: patch, file: "x", target: "partial", ruleID: "partial")
+            let report = Report(package: "com.vkontakte.android", analysisOnly: true, selected: [patch],
+                                hits: [hit], scannedFiles: 1, skippedFiles: 0,
+                                candidates: [], compatibility: [], strict: false)
+            XCTAssertFalse(report.canApply)
+        }
+        XCTAssertFalse(CompatibilityCatalog.requiresStrictModification([.music, .video, .feed]))
+    }
+
+    func testNewestChronologyRejectsMixedBuildDuplicate() {
+        let hits = VKChronology62293.newestSites.map { site, _ in
+            Hit(patch: .vkSmartFeed, file: "new", target: site, ruleID: VKChronology62293.id(site))
+        }
+        XCTAssertEqual(hits.count, 5)
+        XCTAssertTrue(CompatibilityCatalog.assess(selected: [.vkSmartFeed], hits: hits, candidates: [], profile: .vk, versionCode: "62555")[0].ready)
+        let duplicate = Hit(patch: .vkSmartFeed, file: "old", target: VKChronology62293.preference, ruleID: VKChronology62293.id(VKChronology62293.preference))
+        let result = CompatibilityCatalog.assess(selected: [.vkSmartFeed], hits: hits + [duplicate], candidates: [], profile: .vk, versionCode: "62555")[0]
+        XCTAssertFalse(result.ready)
+        XCTAssertEqual(result.ambiguousRules, [VKChronology62293.id(VKChronology62293.preference)])
+    }
+}

@@ -27,6 +27,12 @@ enum CompatibilityCatalog {
         .mapValues { Set($0.map(\.ruleID)) }
 
     static func expected(_ patch: Patch) -> Set<String> { rulesByPatch[patch] ?? [] }
+
+    /// Coordinated feed and design rules must never be applied partially,
+    /// even when the caller explicitly requests legacy heuristic mode.
+    static func requiresStrictModification(_ selected: Set<Patch>) -> Bool {
+        !selected.isDisjoint(with: [.vkSmartFeed, .vkOldDesign, .vkNewDesign])
+    }
     static func assess(selected: [Patch], hits: [Hit], candidates: [Hit], profile: ApplicationProfile? = nil, versionCode: String? = nil) -> [Compatibility] {
         let rules = Dictionary(grouping: hits, by: \.patch)
         let leads = Dictionary(grouping: candidates, by: \.patch)
