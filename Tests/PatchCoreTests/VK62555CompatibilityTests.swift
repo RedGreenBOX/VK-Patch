@@ -142,6 +142,7 @@ extension VK62555CompatibilityTests {
             let hit = Hit(patch: patch, file: "x", target: "partial", ruleID: "partial")
             let report = Report(package: "com.vkontakte.android", analysisOnly: true, selected: [patch],
                                 hits: [hit], scannedFiles: 1, skippedFiles: 0,
+                                versionName: "10.1", versionCode: "62555",
                                 candidates: [], compatibility: [], strict: false)
             XCTAssertFalse(report.canApply)
         }
