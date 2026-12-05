@@ -396,17 +396,16 @@ public enum Engine {
             self.tabbarAccessor = selected.contains(.vkClips) ? tabbarAccessor : nil
             var identities = Set(PrivacyProfile.rules.filter { selected.contains($0.patch) }.map(\.id))
             identities.formUnion(VK62293Aliases.identities(selected: selected))
-            if VKDesignProfile.mode(selected) != nil { identities.formUnion(VKDesignProfile.sites) }
+            if VKDesignProfile.mode(selected) != nil { identities.formUnion(VKDesignProfile.scanSites) }
             if selected.contains(.localMusicLimit) {
-                identities.insert(MusicLimitProfile.owner + "->" + MusicLimitProfile.signature)
-                identities.insert(MusicLimitProfile.alternateOwner + "->" + MusicLimitProfile.signature)
+                identities.formUnion(MusicLimitProfile.owners.map { $0 + "->" + MusicLimitProfile.signature })
             }
             if selected.contains(.banners) {
                 identities.formUnion(structuralOnly ? CompatibilityCatalog.sdkRules : Engine.sdk)
             }
             scanPopups = selected.contains(.vkPopups)
             scanSmartFeed = selected.contains(.vkSmartFeed)
-            if scanSmartFeed { identities.formUnion(VKChronology62293.sites) }
+            if scanSmartFeed { identities.formUnion(VKChronology62293.scanSites) }
             if selected.contains(.vkClips) {
                 let rule = VKFeatureRules.clipsRecommendation
                 identities.insert(rule.owner + "->" + rule.constructor)

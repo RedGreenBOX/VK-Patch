@@ -35,7 +35,7 @@ enum CompatibilityCatalog {
             var expected = expected(patch)
             if patch == .vkSmartFeed {
                 let exact = Set(VKChronology62293.sites.map(VKChronology62293.id))
-                expected = versionCode == "62293" || !Set(groups.keys).isDisjoint(with: exact) ? exact : [VKNewsfeedProfile.smartID]
+                expected = versionCode == "62293" || versionCode == "62555" || !Set(groups.keys).isDisjoint(with: exact) ? exact : [VKNewsfeedProfile.smartID]
             }
             if profile == .video { expected.remove(VKFeatureRules.clipsTabID) }
             if profile == .maxMessenger && patch == .videoMyTracker { expected = MAX6936Profile.eventIDs }

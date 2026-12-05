@@ -7,6 +7,8 @@ import Foundation
 enum VKDesignProfile {
     static let config = "Lxsna/zt70;"
     static let state = "Lcom/vk/core/ui/themes/a;"
+    static let newestConfig = "Lxsna/sn70;"
+    static let newestSelector = "Lxsna/tn70;"
     static let selector = "Lxsna/au70;"
     static let preset = "Lcom/vk/toggle/data/LegoScreenPreset;"
     static let configSignature = "<init>(Ljava/util/List;ZZZZZ" + preset + "ZLjava/lang/Integer;ZZLjava/lang/Integer;)V"
@@ -18,6 +20,13 @@ enum VKDesignProfile {
         selector + "->" + globalSignature, selector + "->" + selectionSignature
     ]
 
+    static let newestSites: [String: String] = [
+        newestConfig + "->" + configSignature: config + "->" + configSignature,
+        newestSelector + "->" + globalSignature: selector + "->" + globalSignature,
+        newestSelector + "->" + selectionSignature: selector + "->" + selectionSignature
+    ]
+    static let scanSites = sites.union(newestSites.keys)
+
     static func conflicts(_ selected: Set<Patch>) -> Bool {
         selected.contains(.vkOldDesign) && selected.contains(.vkNewDesign)
     }
@@ -25,7 +34,7 @@ enum VKDesignProfile {
         guard !conflicts(selected) else { return nil }
         return selected.contains(.vkOldDesign) ? .vkOldDesign : selected.contains(.vkNewDesign) ? .vkNewDesign : nil
     }
-    static func id(_ patch: Patch, _ site: String) -> String { site + ":design:" + patch.rawValue }
+    static func id(_ patch: Patch, _ site: String) -> String { (newestSites[site] ?? site) + ":design:" + patch.rawValue }
 
     /// The complete trivial constructors are deliberately matched, including
     /// parameter order and field types. No arbitrary obfuscated field search.
@@ -44,7 +53,7 @@ enum VKDesignProfile {
 
     static func transform(cls: String, signature: String, modifiers: [String], body: [String], patch: Patch) -> [String]? {
         let identity = cls + "->" + signature
-        guard sites.contains(identity), patch == .vkOldDesign || patch == .vkNewDesign,
+        guard scanSites.contains(identity), patch == .vkOldDesign || patch == .vkNewDesign,
               !modifiers.contains("native"), !modifiers.contains("abstract"),
               !modifiers.contains("synchronized"), !modifiers.contains("declared-synchronized"),
               let parsed = PrivacyProfile.parse(body) else { return nil }
@@ -53,13 +62,14 @@ enum VKDesignProfile {
         let value = enable ? "0x1" : "0x0"
         let reg = parsed.registers.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if cls == config || cls == state {
+        let isConfig = cls == config || cls == newestConfig
+        if isConfig || cls == state {
             guard !modifiers.contains("static"), modifiers.contains("constructor") else { return nil }
-            let types = cls == config ? configTypes : stateTypes
+            let types = isConfig ? configTypes : stateTypes
             let expected = constructorInstructions(owner: cls, types: types)
             guard code == expected, [".locals 0", ".registers " + String(types.count + 1)].contains(reg) else { return nil }
             var injected: [String] = []
-            if cls == config {
+            if isConfig {
                 // isEnabledEverywhere, isDisabled, usesScreenMask,
                 // isScreenSelectionValid, minBuildVer, isForced, activationEnabled.
                 // Keep font/accent options for new design; remove Lego-specific
@@ -90,13 +100,23 @@ enum VKDesignProfile {
                 injected.map { "    " + $0 } + expected.dropFirst().map { "    " + $0 }
         }
 
-        guard cls == selector, modifiers.contains("static") else { return nil }
+        guard (cls == selector || cls == newestSelector), modifiers.contains("static") else { return nil }
+        let activeConfig = cls == newestSelector ? newestConfig : config
         let requirements: [String]
         if signature == globalSignature {
             guard [".locals 3", ".registers 3"].contains(reg) else { return nil }
-            requirements = [selector + "->h()Z", selector + "->a:" + selector,
-                            selector + "->d(Z)Lcom/vk/toggle/b$d;", "Lcom/vk/core/apps/BuildInfo;->g:I",
-                            selector + "->" + selectionSignature]
+            requirements = [cls + "->h()Z", cls + "->a:" + cls,
+                            cls + "->d(Z)Lcom/vk/toggle/b$d;", "Lcom/vk/core/apps/BuildInfo;->g:I",
+                            cls + "->" + selectionSignature]
+        } else if cls == newestSelector {
+            // 62555 uses three parameter registers and new availability gates.
+            // Require every observed gate, both config flags, and control flow.
+            guard signature == selectionSignature, [".locals 0", ".registers 3"].contains(reg) else { return nil }
+            requirements = [cls + "->f(Lcom/vk/toggle/b$d;IZ)Z",
+                            cls + "->m(Lcom/vk/toggle/b$d;I)" + activeConfig,
+                            activeConfig + "->j:Z", activeConfig + "->k:Z",
+                            "Lcom/vk/core/apps/BuildInfo;->s()Z", "Lxsna/osf1;->v()Z",
+                            "Lxsna/lt70;->b()Z", "Lxsna/osf1;->u()Z"]
         } else {
             guard signature == selectionSignature, [".locals 1", ".registers 4"].contains(reg) else { return nil }
             requirements = [selector + "->f(Lcom/vk/toggle/b$d;IZ)Z",

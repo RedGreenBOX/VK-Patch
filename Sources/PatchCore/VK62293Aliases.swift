@@ -5,6 +5,10 @@ import Foundation
 /// semantic rule; if both definitions match, preflight rejects ambiguity.
 enum VK62293Aliases {
     static let canonical: [String: String] = [
+        "Lxsna/lrp;->n(Ljava/lang/String;Lxsna/qwv;Lcom/vk/dto/common/id/UserId;)Z":
+            "Lxsna/fqp;->n(Ljava/lang/String;Lxsna/fwv;Lcom/vk/dto/common/id/UserId;)Z",
+        "Lxsna/lrp;->c(Ljava/lang/String;Lxsna/imm0;)Lxsna/pqz0;":
+            "Lxsna/fqp;->c(Ljava/lang/String;Lxsna/yim0;)Lxsna/fkz0;",
         "Lcom/google/firebase/crashlytics/FirebaseCrashlytics;->recordException(Ljava/lang/Throwable;Lxsna/sfp;)V":
             "Lcom/google/firebase/crashlytics/FirebaseCrashlytics;->recordException(Ljava/lang/Throwable;Lxsna/hep;)V",
         "Lcom/google/firebase/crashlytics/FirebaseCrashlytics;->setCustomKeys(Lxsna/sfp;)V":

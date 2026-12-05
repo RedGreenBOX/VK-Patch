@@ -15,18 +15,35 @@ enum VKChronology62293 {
         "Lxsna/ysh0;->m" + generatedSignature("FeedExp"): "newsfeed.getFeedExp"
     ]
     static let sites = Set([preference] + Array(legacy.keys) + Array(generated.keys))
-    static func id(_ site: String) -> String { site + ":chronology" }
+    static let newestPreference = "Lxsna/twg0;->j()Z"
+    static let newestLegacySignature = legacySignature.replacingOccurrences(of: "Lxsna/n2h0;", with: "Lxsna/uwg0;")
+    static func newestGeneratedSignature(_ variant: String) -> String {
+        generatedSignature(variant).replacingOccurrences(of: "Lxsna/u350;", with: "Lxsna/gy40;")
+    }
+    static let newestSites: [String: String] = [
+        newestPreference: preference,
+        "Lxsna/v4h0;->" + newestLegacySignature: "Lxsna/cah0;->" + legacySignature,
+        "Lxsna/w4h0;->" + newestLegacySignature: "Lxsna/dah0;->" + legacySignature,
+        "Lxsna/tnh0;->f" + newestGeneratedSignature("Feed"): "Lxsna/ysh0;->f" + generatedSignature("Feed"),
+        "Lxsna/tnh0;->m" + newestGeneratedSignature("FeedExp"): "Lxsna/ysh0;->m" + generatedSignature("FeedExp")
+    ]
+    static let scanSites = sites.union(newestSites.keys)
+    static func id(_ site: String) -> String { (newestSites[site] ?? site) + ":chronology" }
     private static let stringWrite = "Lxsna/aiu0;->S(Ljava/lang/String;Ljava/lang/String;)V"
     private static let generatedWrite = "Lxsna/u350;->n(Lxsna/u350;Ljava/lang/String;Ljava/lang/String;III)V"
 
     static func transform(cls: String, signature: String, modifiers: [String], body: [String]) -> [String]? {
-        let site = cls + "->" + signature
+        let actualSite = cls + "->" + signature
+        let newest = newestSites[actualSite] != nil
+        let site = newestSites[actualSite] ?? actualSite
+        let stringWrite = newest ? "Lxsna/n9u0;->V(Ljava/lang/String;Ljava/lang/String;)V" : Self.stringWrite
+        let generatedWrite = newest ? "Lxsna/gy40;->m(Lxsna/gy40;Ljava/lang/String;Ljava/lang/String;III)V" : Self.generatedWrite
         guard sites.contains(site), !modifiers.contains("abstract"), !modifiers.contains("native"),
               !modifiers.contains("synchronized"), !modifiers.contains("declared-synchronized") else { return nil }
         if site == preference {
             guard modifiers.contains("static"), let parsed = PrivacyProfile.parse(body) else { return nil }
             let instructions = VK62209Profile.instructions(parsed.code)
-            let required = ["Lxsna/m2h0;->f:Ljava/util/concurrent/atomic/AtomicReference;",
+            let required = [cls + "->f:Ljava/util/concurrent/atomic/AtomicReference;",
                 "Ljava/util/concurrent/atomic/AtomicReference;->get()Ljava/lang/Object;",
                 "Ljava/util/concurrent/atomic/AtomicReference;->set(Ljava/lang/Object;)V",
                 "\"feed_newsfeed\"", "\"newsfeed_is_top\"",

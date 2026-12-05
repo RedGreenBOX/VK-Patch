@@ -47,3 +47,81 @@ final class VK62555CompatibilityTests: XCTestCase {
         }
     }
 }
+
+
+extension VK62555CompatibilityTests {
+    func testNewestChronologyCanonicalIDsAndStrictMissing() {
+        XCTAssertEqual(VKChronology62293.newestSites.count, 5)
+        for (alias, canonical) in VKChronology62293.newestSites {
+            XCTAssertEqual(VKChronology62293.id(alias), VKChronology62293.id(canonical))
+            XCTAssertTrue(VKChronology62293.scanSites.contains(alias))
+        }
+        let result = CompatibilityCatalog.assess(selected: [.vkSmartFeed], hits: [], candidates: [], profile: .vk, versionCode: "62555")[0]
+        XCTAssertEqual(result.expected, 5)
+        XCTAssertFalse(result.ready)
+    }
+
+    func testNewestGeneratedChronology() {
+        let body = [".locals 6", "const-string v3, \"newsfeed.getFeed\"",
+                    "const-string p2, \"forced_feed_type\"", "const/4 p4, 0x0",
+                    "move-object/from16 p3, p14",
+                    "invoke-static/range {p1 .. p6}, Lxsna/gy40;->m(Lxsna/gy40;Ljava/lang/String;Ljava/lang/String;III)V",
+                    "const-string p2, \"feed_type\"", "const/4 p4, 0x0",
+                    "move-object/from16 p3, p15",
+                    "invoke-static/range {p1 .. p6}, Lxsna/gy40;->m(Lxsna/gy40;Ljava/lang/String;Ljava/lang/String;III)V",
+                    "return-object p1"]
+        let sig = "f" + VKChronology62293.newestGeneratedSignature("Feed")
+        let patched = VKChronology62293.transform(cls: "Lxsna/tnh0;", signature: sig, modifiers: ["public"], body: body)
+        XCTAssertEqual(patched?.filter { $0.contains("const-string/jumbo p3") }.count, 2)
+        let bad = body.map { $0.replacingOccurrences(of: "Lxsna/gy40;->m(", with: "Lxsna/other;->m(") }
+        XCTAssertNil(VKChronology62293.transform(cls: "Lxsna/tnh0;", signature: sig, modifiers: ["public"], body: bad))
+    }
+
+    func testNewestDesignConfigAndSelector() {
+        let owner = VKDesignProfile.newestConfig
+        let configBody = [".locals 0"] + VKDesignProfile.constructorInstructions(owner: owner, types: VKDesignProfile.configTypes)
+        for patch in [Patch.vkOldDesign, .vkNewDesign] {
+            XCTAssertNotNil(VKDesignProfile.transform(cls: owner, signature: VKDesignProfile.configSignature, modifiers: ["public", "constructor"], body: configBody, patch: patch))
+            XCTAssertEqual(VKDesignProfile.id(patch, owner + "->" + VKDesignProfile.configSignature), VKDesignProfile.id(patch, VKDesignProfile.config + "->" + VKDesignProfile.configSignature))
+        }
+        let selector = VKDesignProfile.newestSelector
+        let body = [".locals 0",
+                    "invoke-static {p0, p1, p2}, " + selector + "->f(Lcom/vk/toggle/b$d;IZ)Z",
+                    "move-result p2", "if-nez p2, :end",
+                    "invoke-static {p0, p1}, " + selector + "->m(Lcom/vk/toggle/b$d;I)" + owner,
+                    "move-result-object p0", "iget-boolean p1, p0, " + owner + "->j:Z",
+                    "iget-boolean p0, p0, " + owner + "->k:Z",
+                    "invoke-static {}, Lcom/vk/core/apps/BuildInfo;->s()Z",
+                    "invoke-static {}, Lxsna/osf1;->v()Z", "invoke-static {}, Lxsna/lt70;->b()Z",
+                    "invoke-static {}, Lxsna/osf1;->u()Z", ":end", "return p2"]
+        let output = VKDesignProfile.transform(cls: selector, signature: VKDesignProfile.selectionSignature, modifiers: ["public", "static"], body: body, patch: .vkNewDesign)
+        XCTAssertEqual(output, ["    .locals 1", "    const/4 v0, 0x1", "    return v0"])
+        XCTAssertNil(VKDesignProfile.transform(cls: selector, signature: VKDesignProfile.selectionSignature, modifiers: ["public", "static"], body: body.filter { !$0.contains("Lxsna/lt70;") }, patch: .vkNewDesign))
+    }
+
+    func testNewestSAKReadReferencesActualResultType() {
+        let rule = SAKDatabaseProfile.rules[1]
+        let code = SAKDatabaseProfile.readerCalls.map {
+            "invoke-virtual {v0}, " + $0.replacingOccurrences(of: SAKDatabaseProfile.database, with: "Lxsna/lrp;").replacingOccurrences(of: SAKDatabaseProfile.batch, with: "Lxsna/pqz0;")
+        } + SAKDatabaseProfile.readLiterals.map { "const-string v0, \"" + $0 + "\"" } + ["return-object v0"]
+        let prefix = SAKDatabaseProfile.prefix(rule: rule, registers: ".locals 17", code: code, actualOwner: "Lxsna/lrp;")
+        XCTAssertTrue(prefix?.contains("    new-instance v0, Lxsna/pqz0;") == true)
+        XCTAssertNil(SAKDatabaseProfile.prefix(rule: rule, registers: ".locals 16", code: code, actualOwner: "Lxsna/lrp;"))
+    }
+
+    func testNewestMusicParserGuardedBranch() {
+        let body = [".locals 22", "const-string v14, \"audio_background_limit\"",
+                    "invoke-virtual {v9, v14}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z",
+                    "invoke-virtual {v8, v10, v12}, Lorg/json/JSONObject;->optBoolean(Ljava/lang/String;Z)Z",
+                    "move-result v9", "if-eqz v9, :disabled",
+                    "invoke-virtual {v8, v11, v12}, Lorg/json/JSONObject;->optInt(Ljava/lang/String;I)I",
+                    "move-result v8", "goto :join", ":disabled", "const/4 v8, -0x1", ":join",
+                    "sget-object v9, Lxsna/lw61;->S:Lxsna/gbx;",
+                    "invoke-static {v8}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;",
+                    "move-result-object v8", "invoke-virtual {v0, v9, v8}, Lxsna/gqn;->f(Lxsna/zax;Ljava/lang/Object;)V"]
+        let out = MusicLimitProfile.transform(cls: MusicLimitProfile.newestOwner, signature: MusicLimitProfile.signature, modifiers: ["public"], body: body)
+        XCTAssertTrue(out?.contains("    goto/16 :disabled") == true)
+        let bad = body.map { $0.replacingOccurrences(of: "Lxsna/gbx;", with: "Lxsna/other;") }
+        XCTAssertNil(MusicLimitProfile.transform(cls: MusicLimitProfile.newestOwner, signature: MusicLimitProfile.signature, modifiers: ["public"], body: bad))
+    }
+}
