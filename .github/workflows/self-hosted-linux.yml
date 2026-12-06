@@ -1,0 +1,49 @@
+name: Self-hosted Linux verification
+
+# No pull_request trigger: do not run fork/PR code on a persistent host.
+on:
+  push:
+    branches: [main, vk-62555-compatibility]
+    paths-ignore:
+      - 'reports/**'
+  workflow_dispatch:
+    inputs:
+      build_android:
+        description: Also build the Android ARM64 debug APK (requires local SDK/NDK)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vkpatch-self-hosted-linux
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: >-
+      ${{ vars.VKPATCH_SELF_HOSTED == 'true' &&
+          (github.ref == 'refs/heads/main' ||
+           github.ref == 'refs/heads/vk-62555-compatibility') }}
+    runs-on: [self-hosted, linux, x64, vkpatch-linux]
+    timeout-minutes: 90
+    env:
+      VKPATCH_BUILD_JOBS: '4'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify Swift core or build Android APK locally
+        shell: bash
+        env:
+          BUILD_ANDROID: ${{ inputs.build_android || false }}
+        run: |
+          set -euo pipefail
+          mode=core
+          if [[ "$BUILD_ANDROID" == true ]]; then mode=android; fi
+          bash scripts/self-hosted-build.sh "$mode"
+      - name: Results location
+        if: always()
+        shell: bash
+        run: echo 'Logs and successful outputs remain on the runner under ~/vkpatch-results.'
