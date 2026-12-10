@@ -8,6 +8,7 @@ public struct CoreRunRequest: Codable, Sendable {
     public var tools: Tools
     public var autoSelect: Bool?
     public var compatibleOnly: Bool?
+    public var partialRules: Bool?
     public var scanWorkers: Int?
     public var arm64Only: Bool?
     public var nativeOptions: GISNativeOptions?
@@ -277,7 +278,7 @@ public enum CoreAPI {
         let requestedNative = try r.nativeOptions ?? nativeOptions(ids: r.nativeOptionIDs)
         return try Pipeline.run(input: URL(fileURLWithPath: r.input), output: r.output.map { URL(fileURLWithPath: $0) },
             selected: r.selected, tools: r.tools, autoSelect: r.autoSelect ?? false,
-            compatibleOnly: r.compatibleOnly ?? false, scanWorkers: r.scanWorkers, arm64Only: r.arm64Only ?? false,
+            compatibleOnly: r.compatibleOnly ?? false, partialRules: r.partialRules ?? false, scanWorkers: r.scanWorkers, arm64Only: r.arm64Only ?? false,
             nativeOptions: requestedNative, dynamicNativeSHA: r.dynamicNativeSHA,
             musicCleanup: r.musicCleanup ?? false, musicIsolation: r.musicIsolation ?? false,
             musicBlockStartup: r.musicBlockStartup ?? false, musicPruning: r.musicPruning ?? false,

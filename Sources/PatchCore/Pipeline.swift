@@ -87,7 +87,7 @@ public enum Pipeline {
     static func command(_ path: String, _ args: [String], log: URL, temporaryDirectory: URL? = nil, captureOutput: Bool = true, onOutput: (String) -> Void = { _ in }) throws -> String {
         try DesktopCommandRunner().execute(path, args, log: log, temporaryDirectory: temporaryDirectory, captureOutput: captureOutput, onOutput: onOutput)
     }
-    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, musicMembersOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, universalCategories: Set<UniversalModification> = [.banners], runtime: PatchRuntime = .desktop, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
+    public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, partialRules: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, musicMembersOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, universalCategories: Set<UniversalModification> = [.banners], runtime: PatchRuntime = .desktop, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         try runtime.checkCancellation()
         if input.pathExtension.lowercased() == "apks" {
             guard !arm64Only, nativeOptions.isEmpty, dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning, !musicGroupPruning, !musicCompactOnly, !musicMembersOnly, !universalAds, approvedAdSHA == nil else {
@@ -98,7 +98,7 @@ public enum Pipeline {
         }
         func runSingleAPK(_ apk: URL) throws -> Report {
             try runAPK(input: apk, output: output, selected: requested, tools: tools,
-                autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers,
+                autoSelect: autoSelect, compatibleOnly: compatibleOnly, partialRules: partialRules, scanWorkers: scanWorkers,
                 arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, musicMembersOnly: musicMembersOnly, universalAds: universalAds, approvedAdSHA: approvedAdSHA, universalCategories: universalCategories, runtime: runtime, progress: progress)
         }
         if APKZipInput.matches(input) {
@@ -109,7 +109,7 @@ public enum Pipeline {
     }
 
     private static func runAPK(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools,
-                               autoSelect: Bool, compatibleOnly: Bool, scanWorkers: Int?, arm64Only: Bool = false,
+                               autoSelect: Bool, compatibleOnly: Bool, partialRules: Bool = false, scanWorkers: Int?, arm64Only: Bool = false,
                                nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil,
                                musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, musicMembersOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, universalCategories: Set<UniversalModification> = [.banners], allowSplitBase: Bool = false, runtime: PatchRuntime, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         let fm = FileManager.default, analysis = output == nil, total = totalStages(analysis: analysis)
@@ -429,7 +429,7 @@ public enum Pipeline {
             report.universalAds = ads
         } else {
             var neutralDirectories = Set<String>()
-            if !analysis, profile == .vk, !selected.isDisjoint(with: [.music, .video]) {
+            if !analysis, (profile == .vk || profile == .video), !selected.isDisjoint(with: [.music, .video]) {
                 activity("Проверка лимитов ссылок методов DEX…")
                 neutralDirectories = try DEXListReferenceBudget.directories(apk: input, inventory: inventory) {
                     try runtime.checkCancellation()
@@ -438,7 +438,7 @@ public enum Pipeline {
                     activity("DEX: существующий конструктор пустого списка будет использован в " + neutralDirectories.sorted().joined(separator: ", ") + ".")
                 }
             }
-            report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources, allowSplitBase: allowSplitBase, referenceNeutralListDirectories: neutralDirectories) { scanned, matches, message in
+            report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, partialRules: partialRules, scanWorkers: scanWorkers, preserveResources: preserveResources, allowSplitBase: allowSplitBase, referenceNeutralListDirectories: neutralDirectories) { scanned, matches, message in
                 activity(message, scanned: scanned, matches: matches)
             }
         }
@@ -566,8 +566,8 @@ public enum Pipeline {
         var markerOriginal = markerRemoved.isEmpty ? nil : try UniversalSDKUtilityClass.snapshot(apk:input,archive:inventory)
         let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
         var unchangedDEX = Set<String>()
-        if profile == .vk && !universalAds {
-            // Only VK's strict reported edits qualify. GIS and universal modes
+        if (profile == .vk || profile == .video) && !universalAds {
+            // VK/VK Video catalog edits have an exact applied hit inventory. GIS and universal modes
             // can have additional edits outside the ordinary hit inventory.
             unchangedDEX = try SelectiveDEXRebuild.unchanged(dex: inventory.dex, hits: report.hits,
                 applied: Set(report.appliedPatches ?? []))

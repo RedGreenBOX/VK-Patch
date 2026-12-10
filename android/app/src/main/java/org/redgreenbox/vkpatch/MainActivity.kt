@@ -384,7 +384,7 @@ private fun Studio(model: StudioModel, window: Window) {
             dismissButton = { TextButton(onClick = { confirmCompatible = false }) { Text("Отмена") } })
         if (confirmModify) AlertDialog(onDismissRequest = { confirmModify = false },
             title = { Text("Модифицировать APK?") },
-            text = { Text((if (!model.universalMode && model.compatibleByDefault && !strictModify) "Будут применены только подтверждённые совместимые категории. " else "Требуется полное совпадение выбранных правил. ") + "Исходный файл сохраняется. Результат будет подписан локальным ключом; обновить установленное приложение с другим сертификатом нельзя.") },
+            text = { Text((if (!strictModify && model.usesPartialRuleMode) "Будут применены найденные однозначные правила, даже если категория совпала частично. Отсутствующие правила будут пропущены. " else if (!model.universalMode && model.compatibleByDefault && !strictModify) "Будут применены только подтверждённые совместимые категории. " else "Требуется полное совпадение выбранных правил. ") + "Исходный файл сохраняется. Результат будет подписан локальным ключом; обновить установленное приложение с другим сертификатом нельзя.") },
             confirmButton = { TextButton(onClick = { confirmModify = false; if (strictModify) model.modifyStrict() else model.modify() }, enabled = model.canModify) { Text("Модифицировать") } },
             dismissButton = { TextButton(onClick = { confirmModify = false }) { Text("Отмена") } })
         if (rules) Dialog(onDismissRequest = { rules = false }) {

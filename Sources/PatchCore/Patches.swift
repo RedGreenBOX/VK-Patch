@@ -206,6 +206,8 @@ public struct Report: Codable, Sendable {
     public let candidates: [Hit]
     public let compatibility: [Compatibility]
     public let strict: Bool
+    /// Independent, structurally matched VK/VK Video rules may be applied without full catalog coverage.
+    public internal(set) var partialRuleMode: Bool? = nil
     /// Categories actually written into the decoded workspace. Nil in an
     /// analysis-only or rejected operation; not proof of an Android install.
     public internal(set) var appliedPatches: [Patch]? = nil
@@ -259,6 +261,33 @@ public struct Report: Codable, Sendable {
         let ready = Set(compatibility.filter(\.ready).map(\.patch))
         return validatesSubset(ready) ? selected.filter { ready.contains($0) } : []
     }
+    // Coordinated UI and startup changes retain all-or-nothing coverage.
+    // Unknown or ambiguous matches never become writes.
+    private static let independentPartialPatches: Set<Patch> = [
+        .music, .video, .feed, .clips, .banners, .telemetry, .tracking,
+        .extendedTelemetry, .reporterTelemetry, .nativeDiagnostics, .measurementTelemetry,
+        .videoSportAds, .videoBannerRequests, .videoMyTracker, .videoMyTrackerConfig,
+        .videoVKTracker, .videoNetworkAds, .videoAdStats, .videoUsageStats,
+        .installedApps, .deviceData
+    ]
+    public var applicablePatches: [Patch] {
+        guard partialRuleMode == true else { return compatiblePatches }
+        guard strict, skippedFiles == 0,
+              [ApplicationProfile.vk.rawValue, ApplicationProfile.video.rawValue].contains(package),
+              !VKDesignProfile.conflicts(Set(selected)) else { return [] }
+        let grouped = Dictionary(grouping:hits, by:\.patch)
+        let approved = Set(compatibility.compactMap { item -> Patch? in
+            let matches = grouped[item.patch] ?? []
+            guard !matches.isEmpty, item.ambiguousRules.isEmpty, item.unexpectedRules.isEmpty,
+                  item.matched == matches.count,
+                  matches.allSatisfy({ $0.ruleID != nil && $0.rejectedRuleID == nil }),
+                  Set(matches.compactMap(\.ruleID)).count == matches.count else { return nil }
+            return item.ready || Self.independentPartialPatches.contains(item.patch) ? item.patch : nil
+        })
+        let relevant = hits.filter { approved.contains($0.patch) }
+        guard Set(relevant.map { $0.file + "\u{0}" + $0.target }).count == relevant.count else { return [] }
+        return selected.filter { approved.contains($0) }
+    }
     public var excludedPatches: [Patch] {
         guard let appliedPatches else { return [] }
         return selected.filter { !appliedPatches.contains($0) }
@@ -276,6 +305,7 @@ public struct Report: Codable, Sendable {
         }
         guard !analysisOnly, let appliedPatches, !appliedPatches.isEmpty,
               Set(appliedPatches).count == appliedPatches.count else { return false }
+        if partialRuleMode == true { return Set(appliedPatches) == Set(applicablePatches) }
         return validatesSubset(Set(appliedPatches))
     }
     public var matchedRules: Int { compatibility.reduce(0) { $0 + $1.matched } }
@@ -285,7 +315,7 @@ public struct Report: Codable, Sendable {
         if let universalAds {
             return "Точные вызовы: \(universalAds.patchableCalls) · отключено \(universalAds.changedCalls) · параметры автосбора: \(universalAds.startup?.changed ?? 0)/\(universalAds.startup?.available ?? 0) · признаки приватности: \(universalAds.privacy?.total ?? 0)"
         }
-        return "Правил: \(matchedRules)/\(expectedRules) · Категорий к применению: \(compatiblePatches.count)/\(selected.count)"
+        return "Правил: \(matchedRules)/\(expectedRules) · Категорий к применению: \(applicablePatches.count)/\(selected.count)"
     }
     public var signingLines: [String] {
         var lines: [String] = []
@@ -321,6 +351,11 @@ public struct Report: Codable, Sendable {
         if let appliedPatches {
             lines.append("Применено категорий: \(appliedPatches.count)/\(selected.count)")
             lines += excludedPatches.map { "  Исключено: " + $0.title }
+            if partialRuleMode == true {
+                lines += compatibility.filter { appliedPatches.contains($0.patch) && !$0.ready }.map {
+                    "  Частично применено: \($0.patch.title) · \($0.matched)/\($0.expected)"
+                }
+            }
         } else if !analysisOnly {
             lines.append("Патчи не записаны.")
         }
@@ -693,7 +728,7 @@ public enum Engine {
         return path
     }
 
-    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, compatibleOnly: Bool = false, scanWorkers: Int? = nil, preserveResources: Bool = false, allowSplitBase: Bool = false, referenceNeutralListDirectories: Set<String> = [], progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
+    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, compatibleOnly: Bool = false, partialRules: Bool = false, scanWorkers: Int? = nil, preserveResources: Bool = false, allowSplitBase: Bool = false, referenceNeutralListDirectories: Set<String> = [], progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
         progress?(0, 0, "Проверка каталога правил и манифеста…")
         try RuleCatalog.validate()
         let root = root.resolvingSymlinksInPath().standardizedFileURL
@@ -878,8 +913,10 @@ public enum Engine {
         progress?(scanned, hits.count, "Проверка полноты и конфликтов правил…")
         let selection = Patch.allCases.filter { selected.contains($0) }
         var report = Report(package: package, analysisOnly: analysisOnly, selected: selection, hits: hits.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, scannedFiles: scanned, skippedFiles: skipped + enumerationErrors, versionName: actualIdentity?.versionName ?? element?.attribute(forLocalName: "versionName", uri: android)?.stringValue, versionCode: actualIdentity?.versionCode ?? element?.attribute(forLocalName: "versionCode", uri: android)?.stringValue, candidates: candidates.sorted { ($0.file, $0.target) < ($1.file, $1.target) }, compatibility: CompatibilityCatalog.assess(selected: selection, hits: hits, candidates: candidates, profile: profile, versionCode: actualIdentity?.versionCode ?? element?.attribute(forLocalName: "versionCode", uri: android)?.stringValue), strict: strict)
+        if partialRules && strict && [.vk,.video].contains(profile) && !allowSplitBase { report.partialRuleMode = true }
         if !analysisOnly {
-            let approved = report.canApply ? selected : compatibleOnly && strict ? Set(report.compatiblePatches) : []
+            let approved = report.partialRuleMode == true ? Set(report.applicablePatches) :
+                (report.canApply ? selected : compatibleOnly && strict ? Set(report.compatiblePatches) : [])
             if !approved.isEmpty {
                 // A mixed file must be transformed again from the unmodified
                 // source with the approved selection. Never reuse edits for an

@@ -1250,6 +1250,41 @@ extension PatchCoreTests {
 }
 
 extension PatchCoreTests {
+    func testPartialRuleModeWritesIndependentMatchedRules() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = root.appendingPathComponent("smali")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.vkontakte.android\"><application/></manifest>"
+            .write(to: root.appendingPathComponent("AndroidManifest.xml"), atomically: true, encoding: .utf8)
+        let owner = "Lcom/vk/api/generated/audio/dto/AudioAdsConfigDto;"
+        let input = smali(owner, "a()Ljava/util/List;", body: "    .locals 1\n    iget-object v0, p0, \(owner)->sections:Ljava/util/List;\n    return-object v0")
+        let path = dir.appendingPathComponent("Audio.smali")
+        try input.write(to: path, atomically: true, encoding: .utf8)
+        let report = try Engine.inspect(root: root, selected: [.music,.manifestPrivacy], analysisOnly: false, partialRules: true)
+        XCTAssertFalse(report.canApply)
+        XCTAssertTrue(report.canPublish)
+        XCTAssertEqual(Set(report.appliedPatches ?? []), [.music,.manifestPrivacy])
+        XCTAssertNotEqual(try String(contentsOf:path,encoding:.utf8),input)
+        XCTAssertTrue(report.diagnosticLines.contains(where:{ $0.contains("Частично применено:") }))
+    }
+    func testPartialRuleModeRejectsAmbiguousAndCoordinatedPartialCategories() {
+        let hit = Hit(patch:.music,file:"smali/A.smali",target:"A",ruleID:"one")
+        let group = Compatibility(patch:.music,expected:2,matched:1,missingRules:["two"],ambiguousRules:[],unexpectedRules:[],candidateCount:0)
+        var report = Report(package:ApplicationProfile.vk.rawValue,analysisOnly:false,selected:[.music],hits:[hit],
+            scannedFiles:1,skippedFiles:0,versionName:nil,versionCode:nil,candidates:[],compatibility:[group],strict:true)
+        report.partialRuleMode = true
+        XCTAssertEqual(report.applicablePatches,[.music])
+        report.appliedPatches = [.music]
+        XCTAssertTrue(report.canPublish)
+        let coordinated = Compatibility(patch:.vkSmartFeed,expected:2,matched:1,missingRules:["two"],ambiguousRules:[],unexpectedRules:[],candidateCount:0)
+        var blocked = Report(package:ApplicationProfile.vk.rawValue,analysisOnly:false,selected:[.vkSmartFeed],
+            hits:[.init(patch:.vkSmartFeed,file:"smali/A.smali",target:"A",ruleID:"one")],scannedFiles:1,skippedFiles:0,
+            versionName:nil,versionCode:nil,candidates:[],compatibility:[coordinated],strict:true)
+        blocked.partialRuleMode = true
+        XCTAssertTrue(blocked.applicablePatches.isEmpty)
+    }
+
     func testCompatibleOnlyDoesNotWriteIncompleteCategory() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let dir = root.appendingPathComponent("smali")

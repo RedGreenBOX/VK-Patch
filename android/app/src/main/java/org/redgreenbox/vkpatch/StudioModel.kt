@@ -468,10 +468,11 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     }
     fun analyze() = process(false)
     fun analyzeDEX() = process(false, binaryDEXOnly = true)
-    fun modify() = process(true, compatibleByDefault && !universalMode)
+    val usesPartialRuleMode get() = !universalMode && isSingleApk && source?.identity?.optString("package") in setOf("com.vkontakte.android", "com.vk.vkvideo")
+    fun modify() = process(true, compatibleByDefault && !universalMode, partialRules = usesPartialRuleMode)
     fun modifyStrict() = process(true,false)
     fun modifyCompatible() { if (canModifyCompatible) process(true,true) }
-    private fun process(modify: Boolean, compatibleOnly: Boolean = false, binaryDEXOnly: Boolean = false) {
+    private fun process(modify: Boolean, compatibleOnly: Boolean = false, binaryDEXOnly: Boolean = false, partialRules: Boolean = false) {
         val input = imported ?: return
         if (!(if (binaryDEXOnly) canAnalyzeDEX else canAnalyze) || (modify && !canModify) || (universalMode && compatibleOnly)) return
         val universal = universalMode && !binaryDEXOnly
@@ -546,7 +547,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         target = File(folder, UUID.randomUUID().toString() + "." + outputExtension)
                         check(!target!!.exists())
                     }
-                    NativeCore.run(cache, getApplication<Application>().filesDir, input, selection, target, workerLimit, compatibleOnly, universal, categories, approval, advanced, binaryDEXOnly = binaryDEXOnly) { event ->
+                    NativeCore.run(cache, getApplication<Application>().filesDir, input, selection, target, workerLimit, compatibleOnly, universal, categories, approval, advanced, binaryDEXOnly = binaryDEXOnly, partialRules = partialRules) { event ->
                         if (!events.trySend(event).isSuccess) runBlocking { events.send(event) }
                     }
                 }
