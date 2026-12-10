@@ -224,6 +224,7 @@ public struct Report: Codable, Sendable {
     public internal(set) var universalAds: UniversalAdReport? = nil
     public internal(set) var gpuDEXAudit: GPUDEXAudit? = nil
     public internal(set) var binaryDEXAudit: BinaryDEXAudit? = nil
+    public internal(set) var binaryRuleAudit: BinaryRuleAudit? = nil
     public internal(set) var maxPrivacyAudit: MAXPrivacyAudit? = nil
     public internal(set) var maxMethodAudit: MAXMethodAudit? = nil
     public internal(set) var maxDEXVerification: MAXDEXVerificationResult? = nil
@@ -324,6 +325,7 @@ public struct Report: Codable, Sendable {
             lines.append("Патчи не записаны.")
         }
         lines += signingLines
+        if let binaryRuleAudit { lines += binaryRuleAudit.lines }
         if let gpuDEXAudit { lines += gpuDEXAudit.lines }
         if let maxPrivacyAudit { lines += maxPrivacyAudit.lines }
         if let maxMethodAudit { lines += maxMethodAudit.lines }

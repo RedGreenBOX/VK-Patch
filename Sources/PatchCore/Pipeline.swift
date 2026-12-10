@@ -207,7 +207,23 @@ public enum Pipeline {
         }
         let manifestOnly = canAnalyzeManifestOnly(profile: profile, selected: selected,
             analysis: analysis, universal: universalAds, split: allowSplitBase || identity.isSplit)
-        let required: UInt64 = manifestOnly ? 64 * 1_048_576 :
+        let reviewedOwners = selectiveAnalysisOwners(profile: profile, selected: selected,
+            analysis: analysis, universal: universalAds, split: allowSplitBase || identity.isSplit)
+        var binaryRules: BinaryRuleAudit?
+        if let owners = reviewedOwners,
+           let ids = BinaryRuleScanner.identities(selected: selected, owners: owners) {
+            activity("DEX: предварительная проверка точных объявлений без Smali…")
+            binaryRules = try BinaryRuleScanner.scan(apk: input, archive: inventory, identities: ids,
+                cancellation: { try runtime.checkCancellation() }) { done,total in
+                activity("DEX: разделы \(done)/\(total)")
+            }
+        }
+        // A complete negative declaration scan is sufficient only for the
+        // explicitly reviewed owner-local subset. Positive or partial evidence
+        // always retains the existing structural analysis.
+        let absentBinaryTargets = binaryRules.map { $0.complete && $0.sites.isEmpty } ?? false
+        let directAnalysis = manifestOnly || absentBinaryTargets
+        let required: UInt64 = directAnalysis ? 64 * 1_048_576 :
             (analysis ? inventory.estimatedWorkspaceBytes - inventory.archiveSize * 3 : inventory.estimatedWorkspaceBytes)
         try APKArchive.checkSpace(runtime.workspaceBase.deletingLastPathComponent(), required: required)
         if let output {
@@ -218,7 +234,7 @@ public enum Pipeline {
             }
             try APKArchive.checkSpace(folder, required: inventory.archiveSize * 2)
         }
-        let requiredTools = manifestOnly ? [runtime.unzip] :
+        let requiredTools = directAnalysis ? [runtime.unzip] :
             (analysis ? [tools.apktool, runtime.unzip] : [tools.apktool, tools.zipalign, tools.apksigner, tools.keytool, runtime.unzip])
         for path in requiredTools {
             guard runtime.isToolAvailable(path) else {
@@ -232,8 +248,8 @@ public enum Pipeline {
                                             available: ScanConcurrency.availableMemory(), expansion: 4)
         }
         let jobs = javaJobs()
-        if manifestOnly {
-            activity("Быстрый анализ манифеста: декомпиляция DEX не требуется. Рабочее место: \(required / 1_048_576) МиБ.")
+        if directAnalysis {
+            activity("Быстрый анализ: только манифест и бинарные таблицы DEX.  декомпиляция DEX не требуется. Рабочее место: \(required / 1_048_576) МиБ.")
         } else {
             activity("Декомпиляция: до \(jobs)/\(workerLimit) потоков. Оценка рабочего места: \(required / 1_048_576) МиБ.")
         }
@@ -250,11 +266,11 @@ public enum Pipeline {
                 progress(Event(step: total, total: total, message: "Все этапы завершены."))
             }
         }
-        if needsCaseSensitive && !manifestOnly {
+        if needsCaseSensitive && !directAnalysis {
             activity("APK содержит имена, различающиеся регистром. Подготовка чувствительной к регистру рабочей области…")
         }
-        let root = try workspace.processingRoot(caseSensitive: needsCaseSensitive && !manifestOnly, requiredBytes: required)
-        if needsCaseSensitive && !manifestOnly {
+        let root = try workspace.processingRoot(caseSensitive: needsCaseSensitive && !directAnalysis, requiredBytes: required)
+        if needsCaseSensitive && !directAnalysis {
             activity("Рабочая область проверена: имена с разным регистром сохраняются отдельно.")
         }
         let framework = root.appendingPathComponent("framework")
@@ -278,7 +294,7 @@ public enum Pipeline {
             completed = step
             progress(Event(step: step, total: total, message: message))
         }
-        if manifestOnly {
+        if directAnalysis {
             // Validate the entire input just as in the normal pipeline, but
             // use the literal binary manifest directly. The shared Engine
             // still validates identity, catalog, and every selected rule.
@@ -289,13 +305,14 @@ public enum Pipeline {
             try fm.createDirectory(at: decoded, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             try APKInspector.readManifest(input).write(to: decoded.appendingPathComponent("AndroidManifest.xml"))
             event(1, "Структурный анализ AndroidManifest.xml…")
-            let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: true,
+            var report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: true,
                 identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers,
                 preserveResources: true) { scanned,matches,message in
                     activity(message, scanned: scanned, matches: matches)
                 }
             try runtime.checkCancellation()
-            activity("Проверены все записи ZIP; Smali не создавались. Анализ ограничен выбранной категорией манифеста.")
+            report.binaryRuleAudit = binaryRules
+            activity(absentBinaryTargets ? "Все целевые объявления отсутствуют во всех DEX; Smali не создавались. CRC архива проверен." : "Проверены все записи ZIP; Smali не создавались. Анализ ограничен выбранной категорией манифеста.")
             progress(Event(step: completed, total: total, message: report.diagnosticLines.joined(separator: "\n"), kind: .output))
             event(2, "Анализ завершён · " + report.analysisSummary)
             return report
@@ -416,6 +433,7 @@ public enum Pipeline {
                 activity(message, scanned: scanned, matches: matches)
             }
         }
+        report.binaryRuleAudit = binaryRules
         if let dexGPU {
             if !universalAds {
                 try dexGPU.scan(apk: input, archive: inventory) { try runtime.checkCancellation() }

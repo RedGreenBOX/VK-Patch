@@ -1,0 +1,108 @@
+import Foundation
+
+/// Evidence for exact catalog identities, not an authorization to modify.
+public struct BinaryRuleAudit: Codable, Sendable {
+    public struct Site: Codable, Sendable {
+        public let ruleID: String
+        public let actualID: String
+        public let dex: String
+        public let flags: Int
+        public let codeWords: Int
+        public var instructions: Int? = nil
+        public var invokes: Int? = nil
+        public var state: String = "declaration"
+    }
+    public let expected: [String]
+    public var sites: [Site] = []
+    public var partitions = 0
+    public var expectedPartitions: Int
+    public var error: String? = nil
+    public var complete: Bool { error == nil && partitions == expectedPartitions }
+    public var missing: [String] {
+        complete ? Array(Set(expected).subtracting(sites.map(\.ruleID))).sorted() : []
+    }
+    public var lines: [String] {
+        var result = ["DEX · точные правила: \(expected.count), объявлений \(sites.count), разделов \(partitions)/\(expectedPartitions)."]
+        if complete { result.append("  Отсутствуют объявления: \(missing.count).") }
+        else { result.append("  Покрытие неполное: " + (error ?? "не все DEX прочитаны")) }
+        let decoded = sites.filter { $0.instructions != nil }.count
+        result.append("  Декодировано тел: \(decoded)/\(sites.count); это диагностические совпадения, не подтверждение совместимости патчей.")
+        return result
+    }
+}
+
+enum BinaryRuleScanner {
+    /// Only the reviewed, owner-local catalog subset participates. Do not
+    /// infer exclusions from raw strings, GPU results or unresolved references.
+    static func identities(selected: Set<Patch>, owners: Set<String>) -> [String:String]? {
+        let rules = RuleCatalog.entries.filter { selected.contains($0.patch) }
+        var result: [String:String] = [:]
+        for rule in rules where !ManifestPrivacy.ruleIDs.contains(rule.ruleID) {
+            guard let exact = PrivacyProfile.byID[rule.ruleID], exact.patch == rule.patch,
+                  owners.contains(exact.owner), result.updateValue(rule.ruleID, forKey: rule.ruleID) == nil else { return nil }
+        }
+        guard !result.isEmpty else { return nil }
+        for (alias, canonical) in VK62293Aliases.canonical where result[canonical] != nil {
+            guard let split = alias.range(of: "->"), owners.contains(String(alias[..<split.lowerBound])),
+                  result.updateValue(canonical, forKey: alias) == nil else { return nil }
+        }
+        return result
+    }
+
+    static func scan(apk: URL, archive: APKArchive, identities: [String:String],
+                     cancellation: @escaping () throws -> Void,
+                     progress: (Int,Int) -> Void) throws -> BinaryRuleAudit {
+        let names = archive.dex.sorted()
+        var audit = BinaryRuleAudit(expected: Set(identities.values).sorted(), expectedPartitions: names.count)
+        guard !names.isEmpty, names.count <= 64 else {
+            audit.error = "Число DEX вне бюджета"; return audit
+        }
+        let owners = Set(identities.keys.compactMap { key in
+            key.range(of: "->").map { String(key[..<$0.lowerBound]) }
+        })
+        var seenClasses = Set<String>(), seenSites = Set<String>()
+        var bytes: UInt64 = 512 * 1024 * 1024
+        var words = 8_000_000
+        for name in names {
+            try cancellation()
+            do {
+                guard let size = archive.entries[name]?.size, size <= UInt64(GISMusicDEX.maxDexBytes),
+                      size <= bytes else { throw PatchError("Превышен бюджет DEX") }
+                bytes -= size
+                let data = try APKInspector.readDEX(apk, name: name, maxBytes: GISMusicDEX.maxDexBytes, expectedSize: size)
+                var duplicate = false
+                var indices: [String:Int] = [:]
+                var visited = 0
+                _ = try GISMusicDEX.inspect(data, name: name, visitClass: { owner in
+                    if owners.contains(owner), !seenClasses.insert(owner).inserted { duplicate = true }
+                }, visitMethod: { key, method in
+                    visited += 1
+                    if visited % 256 == 0 { try cancellation() }
+                    guard let rule = identities[key] else { return }
+                    guard seenSites.insert(key).inserted, audit.sites.count < 8192 else {
+                        throw PatchError("Дублирование или лимит целевых методов DEX")
+                    }
+                    indices[key] = audit.sites.count
+                    var site = BinaryRuleAudit.Site(ruleID: rule, actualID: key, dex: name, flags: method.flags, codeWords: method.codeUnits)
+                    if method.codeUnits == 0 || method.flags & 0x20520 != 0 { site.state = "unsupportedFlagsOrNoCode" }
+                    else if method.returnVoidOnly { site.state = "returnVoidOnly" }
+                    audit.sites.append(site)
+                }, memberOwnerFilter: { owners.contains($0) }, visitDependencyCode: { key, code, methodCount, fieldCount, _, _ in
+                    guard let i = indices[key], let code, code.count <= words else { return }
+                    words -= code.count
+                    guard let body = UniversalSDKInvokeReview.decode(code, methodCount: methodCount, fieldCount: fieldCount, countOpcodes: true) else { return }
+                    audit.sites[i].instructions = body.instructionCount
+                    audit.sites[i].invokes = body.calls.count + body.dynamic
+                }, dependencyCodeFilter: { identities[$0] != nil })
+                guard !duplicate else { throw PatchError("Повторное объявление целевого класса") }
+                audit.partitions += 1
+                progress(audit.partitions,names.count)
+            } catch {
+                try cancellation()
+                audit.error = error.localizedDescription
+                break
+            }
+        }
+        return audit
+    }
+}
