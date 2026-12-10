@@ -140,6 +140,27 @@ final class BinaryRuleScannerTests: XCTestCase {
         XCTAssertNil(Pipeline.mobileVideoSelection(profile:.video,selected:selected.union([.music]),universal:false,split:false))
     }
 
+    func testScalarRegisterFlowMergesBranchesAndLoops() {
+        let h = BinaryRuleBody.Header(flags:9,registers:2,incoming:1,outgoing:0,tries:0,debugInfo:0,annotations:0)
+        // v0 = 1; move v1,v0; return v1
+        let linear = BinaryDEXRegisterFlow.inspect([0x1012,0x0101,0x010f],header:h)
+        XCTAssertEqual(linear?.constantReads,2)
+        XCTAssertEqual(linear?.maybeUndefinedReads,0)
+        // v1 is a parameter. Only one branch initializes v0.
+        let branch = BinaryDEXRegisterFlow.inspect([0x0138,3,0x1012,0x000f],header:h)
+        XCTAssertEqual(branch?.maybeUndefinedReads,1)
+        XCTAssertEqual(branch?.constantReads,0)
+        // Both branches initialize v0 with the same literal.
+        let same = BinaryDEXRegisterFlow.inspect([0x0138,4,0x1012,0x0228,0x1012,0x000f],header:h)
+        XCTAssertEqual(same?.constantReads,1)
+        XCTAssertEqual(same?.maybeUndefinedReads,0)
+        let loop = BinaryDEXRegisterFlow.inspect([0x0012,0x0138,3,0xfd28,0x000f],header:h)
+        XCTAssertEqual(loop?.constantReads,1)
+        XCTAssertEqual(loop?.maybeUndefinedReads,0)
+        XCTAssertNil(BinaryDEXRegisterFlow.inspect([0x0212,0x000e],header:h))
+        XCTAssertNil(BinaryDEXRegisterFlow.inspect([0x0071,0,0,0x000e],header:h))
+    }
+
     func testIncompleteAuditNeverReportsAbsence() {
         var audit = BinaryRuleAudit(expected: ["rule"], expectedPartitions: 2)
         audit.partitions = 1

@@ -1,6 +1,12 @@
 import Foundation
 
 /// Evidence for exact catalog identities, not an authorization to modify.
+public struct BinaryDEXRegisterFlowSummary: Codable, Sendable {
+    public let reachableInstructions: Int
+    public let constantReads: Int
+    public let maybeUndefinedReads: Int
+    public let iterations: Int
+}
 public struct BinaryRuleAudit: Codable, Sendable {
     public struct Site: Codable, Sendable {
         public let ruleID: String
@@ -11,6 +17,7 @@ public struct BinaryRuleAudit: Codable, Sendable {
         public var instructions: Int? = nil
         public var invokes: Int? = nil
         public var state: String = "declaration"
+        public var registerFlow: BinaryDEXRegisterFlowSummary? = nil
     }
     public let expected: [String]
     public var sites: [Site] = []
@@ -41,6 +48,10 @@ public struct BinaryRuleAudit: Codable, Sendable {
         let confirmed = sites.filter { $0.state == "confirmed" }.count
         let stub = sites.filter { $0.state == "alreadyStub" }.count
         result.append("  Декодировано тел: \(decoded)/\(sites.count); бинарные условия: \(confirmed), уже пустых: \(stub), остальные требуют Smali. Модификация проверяется отдельно.")
+        let flow = sites.compactMap(\.registerFlow)
+        if !flow.isEmpty {
+            result.append("  Регистры: ограниченный анализ \(flow.count)/\(sites.count) тел; чтений известных констант \(flow.reduce(0) { $0 + $1.constantReads }), возможно неопределённых \(flow.reduce(0) { $0 + $1.maybeUndefinedReads }). Диагностика, не ART-верификация.")
+        }
         return result
     }
 }
@@ -79,6 +90,7 @@ enum BinaryRuleScanner {
         var classCount = 0
         var bytes: UInt64 = 512 * 1024 * 1024
         var words = 8_000_000
+        var flowWords = 1_000_000
         for name in names {
             try cancellation()
             do {
@@ -112,6 +124,13 @@ enum BinaryRuleScanner {
                 }, dependencyCodeFilter: { identities[$0] != nil }, visitRuleCode: { key,header,code,resolve,field,exceptions in
                     guard let i = indices[key] else { return }
                     audit.sites[i].state = try BinaryRuleBody.classify(actualID:key,header:header,words:code,field:field,exceptions:exceptions,resolve:resolve).rawValue
+                    if code.count <= BinaryDEXRegisterFlow.maxUnits, code.count <= flowWords {
+                        flowWords -= code.count
+                        if let flow = BinaryDEXRegisterFlow.inspect(code,header:header) {
+                            audit.sites[i].registerFlow = .init(reachableInstructions:flow.reachableInstructions,
+                                constantReads:flow.constantReads,maybeUndefinedReads:flow.maybeUndefinedReads,iterations:flow.iterations)
+                        }
+                    }
                 })
                 guard !duplicate else { throw PatchError("Повторное объявление целевого класса") }
                 classCount += info.classCount
