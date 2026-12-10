@@ -209,7 +209,8 @@ internal class AndroidDexTools {
                             log("DEX: " + name + " · выбранные классы " + targets.size + "/" + classes.size)
                         } else if (selection != null) {
                             val targets = try {
-                                file.classes.filter(selection::includes).map { it.type }.toSet()
+                                val scoped = selection.forPartition(file)
+                                file.classes.filter(scoped::includes).map { it.type }.toSet()
                             } catch (e: Exception) {
                                 // A decoder limitation cannot mean that a
                                 // class is irrelevant. Full partition fallback.

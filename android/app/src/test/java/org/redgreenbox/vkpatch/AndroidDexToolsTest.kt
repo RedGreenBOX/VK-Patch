@@ -228,6 +228,15 @@ class AndroidDexToolsTest {
         val classes = DexBackedDexFile(null,combined.readBytes()).classes
         val selection = AndroidDexSelection(emptySet(),setOf("adFlag"),setOf("Landroid/content/pm/PackageManager;"))
         assertEquals(setOf("LCaller;","LFlag;"),classes.filter(selection::includes).map { it.type }.toSet())
+        val dex = DexBackedDexFile(null,combined.readBytes())
+        val scoped = AndroidDexSelection(emptySet(),setOf("adFlag","missingFlag"),
+            setOf("Landroid/content/pm/PackageManager;","Lmissing/Owner;")).forPartition(dex)
+        assertEquals(setOf("adFlag"),scoped.flags)
+        assertEquals(setOf("Landroid/content/pm/PackageManager;"),scoped.references)
+        assertEquals(setOf("LCaller;","LFlag;"),classes.filter(scoped::includes).map { it.type }.toSet())
+        val empty = AndroidDexSelection(emptySet(),setOf("missingFlag"),setOf("Lmissing/Owner;")).forPartition(dex)
+        assertTrue(empty.flags.isEmpty() && empty.references.isEmpty())
+        assertTrue(classes.none(empty::includes))
         assertEquals(setOf("LUnrelated;"),classes.filter(AndroidDexSelection(setOf("LUnrelated;"))::includes).map { it.type }.toSet())
     }
 
