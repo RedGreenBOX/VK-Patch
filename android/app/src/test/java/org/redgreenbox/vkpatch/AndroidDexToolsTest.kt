@@ -231,6 +231,39 @@ class AndroidDexToolsTest {
         assertEquals(setOf("LUnrelated;"),classes.filter(AndroidDexSelection(setOf("LUnrelated;"))::includes).map { it.type }.toSet())
     }
 
+    @Test fun inPlaceStubPreservesDexSizeAndOtherClass() = temp { root ->
+        makeDex(root,"Primary")
+        val stub = File(root,"Stub.smali")
+        stub.writeText("""
+            .class public LStub;
+            .super Ljava/lang/Object;
+            .method public static report()V
+                .locals 1
+                const/4 v0, 0x1
+                return-void
+            .end method
+        """.trimIndent())
+        val original = File(root,"original.dex")
+        val opts = SmaliOptions().apply { apiLevel = 23; jobs = 1; outputDexFile = original.path }
+        assertTrue(Smali.assemble(opts,File(root,"Primary.smali").path,stub.path))
+        val before = original.readBytes()
+        val after = before.copyOf()
+        assertTrue(AndroidDEXInPlace.rewrite(after,mapOf("LStub;->report()V" to AndroidDEXInPlace.Stub.VOID)))
+        assertEquals(before.size,after.size)
+        val result = DexBackedDexFile(null,after)
+        val primary = result.classes.first { it.type == "LPrimary;" }.methods.single()
+        assertEquals(1,(primary.implementation!!.instructions.first() as com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction).narrowLiteral)
+        val report = result.classes.first { it.type == "LStub;" }.methods.single()
+        assertEquals(listOf("NOP","RETURN_VOID"),report.implementation!!.instructions.map { it.opcode.name })
+        val rejected = before.copyOf()
+        assertFalse(AndroidDEXInPlace.rewrite(rejected,mapOf("LStub;->missing()V" to AndroidDEXInPlace.Stub.VOID)))
+        assertArrayEquals(before,rejected)
+        val corrupt = before.copyOf().also { it[8] = (it[8].toInt() xor 1).toByte() }
+        val saved = corrupt.copyOf()
+        assertFalse(AndroidDEXInPlace.rewrite(corrupt,mapOf("LStub;->report()V" to AndroidDEXInPlace.Stub.VOID)))
+        assertArrayEquals(saved,corrupt)
+    }
+
     @Test fun rejectsAmbiguousRawAndSmaliPartition() = temp { root ->
         val input = File(root, "ambiguous.apk")
         val primary = makeDex(root, "Primary")

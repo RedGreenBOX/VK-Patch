@@ -231,6 +231,7 @@ internal class AndroidDexTools {
                                 }
                                 require(destinationDir.walkTopDown().count { it.isFile && it.extension == "smali" } == targets.size)
                                 selectedClasses = targets
+                                AndroidDEXInPlace.snapshot(destinationDir,File(scratch,"baseline-" + name))
                                 preservedClasses += (file.classes.size - targets.size).toLong()
                                 log("DEX: " + name + " · только " + targets.size + "/" + file.classes.size + " классов")
                             } else {
@@ -349,6 +350,17 @@ internal class AndroidDexTools {
         val targets = requireNotNull(dex.selectedClasses)
         require(original.isFile && original.length() == dex.size && magic(original).contentEquals(dex.magic))
         try {
+            val baseline = File(p.scratch,"baseline-" + dex.name)
+            try {
+                val direct = AndroidDEXInPlace.apply(original,source,baseline,target)
+                if (direct > 0) {
+                    log("DEX: " + dex.name + " · прямая запись " + direct + " тел методов без сборки Smali")
+                    return
+                }
+            } catch (e: Exception) {
+                target.delete()
+                log("DEX: " + dex.name + " · прямой путь недоступен (" + e.javaClass.simpleName + ")")
+            }
             // A conservative ART budget prevents the pool from competing
             // with the assembler when heap headroom is low.
             val runtime = Runtime.getRuntime()
