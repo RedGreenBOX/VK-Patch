@@ -93,10 +93,17 @@ private fun Studio(model: StudioModel, window: Window) {
         CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
         var settings by rememberSaveable { mutableStateOf(false) }
         var journalOpen by rememberSaveable { mutableStateOf(false) }
-        var journalExpanded by rememberSaveable { mutableStateOf(true) }
+        var journalExpanded by rememberSaveable { mutableStateOf(false) }
         val workspaceScroll = rememberScrollState()
         val journalViewport = rememberJournalViewport(model)
-        LaunchedEffect(model.source) { workspaceScroll.scrollTo(0) }
+        LaunchedEffect(model.source) {
+            workspaceScroll.scrollTo(0)
+            journalExpanded = false
+            journalOpen = false
+        }
+        LaunchedEffect(model.busy) {
+            if (model.busy) workspaceScroll.scrollTo(0)
+        }
         var diagnostics by rememberSaveable { mutableStateOf(false) }
         var updates by rememberSaveable { mutableStateOf(false) }
         var rules by rememberSaveable { mutableStateOf(false) }
@@ -125,10 +132,16 @@ private fun Studio(model: StudioModel, window: Window) {
                             StudioBrandIcon(30.dp)
                             Wordmark(compact = true)
                         }
-                        TextButton(onClick = { updates = true },enabled = !model.locked,contentPadding = PaddingValues(0.dp)) {
-                            Text("Сборка ${model.installedBuild} · Обновления", color = colors.primary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                        AnimatedVisibility(!model.busy, enter = fadeIn(tween(320)) + expandVertically(tween(320)),
+                            exit = fadeOut(tween(180)) + shrinkVertically(tween(320))) {
+                            TextButton(onClick = { updates = true },enabled = !model.locked,contentPadding = PaddingValues(0.dp)) {
+                                Text("Сборка ${model.installedBuild} · Обновления", color = colors.primary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            }
                         }
                     }
+                    AnimatedVisibility(!model.busy, enter = fadeIn(tween(320)) + expandHorizontally(tween(320)),
+                        exit = fadeOut(tween(180)) + shrinkHorizontally(tween(320))) {
+                    Row {
                     IconButton(onClick = { diagnostics = true },enabled = !model.locked,
                         colors = IconButtonDefaults.iconButtonColors(contentColor = colors.onBackground, disabledContentColor = colors.onSurfaceVariant)) {
                         Icon(androidx.compose.material.icons.Icons.Default.Info,contentDescription = "Диагностика Android")
@@ -136,6 +149,8 @@ private fun Studio(model: StudioModel, window: Window) {
                     IconButton(onClick = { settings = true },
                         colors = IconButtonDefaults.iconButtonColors(contentColor = colors.onBackground)) {
                         Icon(androidx.compose.material.icons.Icons.Default.Settings,contentDescription = "Настройки")
+                    }
+                    }
                     }
                 }
                 AnimatedContent(
@@ -157,8 +172,8 @@ private fun Studio(model: StudioModel, window: Window) {
                             BoxWithConstraints(Modifier.fillMaxSize()) {
                                 // Reserve space for the entire journal panel, including tabs and tools.
                                 // Never enforce a minimum height larger than the available workspace.
-                                val journalHeight = (maxHeight * 0.52f).coerceAtMost(360.dp)
-                                val compactJournal = maxHeight < 380.dp
+                                val journalHeight = (maxHeight * 0.43f).coerceAtMost(300.dp)
+                                val compactJournal = maxHeight < 340.dp
                                 Column(Modifier.fillMaxSize().studioPanel(RoundedCornerShape(22.dp))) {
                                     Column(Modifier.weight(1f).fillMaxWidth()
                                         .verticalScroll(workspaceScroll).padding(14.dp),
@@ -171,6 +186,9 @@ private fun Studio(model: StudioModel, window: Window) {
                                 Text(listOf(source.identity.optString("versionName", ""), source.identity.optString("versionCode", ""), source.name).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                             }
                         }
+                        AnimatedVisibility(!model.busy, enter = fadeIn(tween(320)) + expandVertically(tween(320)),
+                            exit = fadeOut(tween(180)) + shrinkVertically(tween(320))) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = {
                                 if (model.hasUnsavedOutput) pendingSourceAction = "replace"
@@ -182,17 +200,27 @@ private fun Studio(model: StudioModel, window: Window) {
                             if (model.hasUnsavedOutput) pendingSourceAction = "close"
                             else model.closeSource()
                         }, enabled = !model.locked) { Text("Закрыть исходный файл") }
+                        }
+                        }
                     HorizontalDivider(color = colors.outlineVariant)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (model.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else if (model.error != null) Text("!", color = colors.error, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp))
                         else Glyph(if (model.ready) "✓" else "!")
                         Spacer(Modifier.width(8.dp))
-                        Text(if (model.status.isNotBlank() && model.source != null) model.status else if (model.busy) "Распознавание…" else if (model.ready) "Ядро подключено" else "Ядро недоступно", fontWeight = FontWeight.SemiBold)
+                        Text(if (model.error != null) "Ошибка обработки" else if (model.status.isNotBlank()) model.status
+                            else if (model.busy) "Распознавание…" else if (model.ready) "Ядро подключено" else "Ядро недоступно",
+                            color = if (model.error != null) colors.error else colors.onSurface,
+                            fontWeight = FontWeight.SemiBold)
                     }
                     if (model.activity.isNotBlank()) Text(model.activity,style = MaterialTheme.typography.bodySmall,maxLines = 2,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     model.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
                     if (!model.ready && !model.locked) OutlinedButton(onClick = model::loadCatalog) { Text("Повторить") }
+                    AnimatedVisibility(!model.busy, enter = fadeIn(tween(320)) + expandVertically(tween(320)),
+                        exit = fadeOut(tween(180)) + shrinkVertically(tween(320))) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     HorizontalDivider(color = colors.outlineVariant)
                     AnimatedContent(
                         targetState = if (model.universalMode) 2 else if (model.profile != null) 1 else 0,
@@ -225,7 +253,9 @@ private fun Studio(model: StudioModel, window: Window) {
                         }
                         }
                     }
-                    Text("Анализ и модификация APK — экспериментально. Результат подписывается локальным ключом.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text("Результат подписывается локальным ключом.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                    }
                     AnimatedVisibility(visible = model.report != null && !model.busy,
                         enter = fadeIn(tween(320)) + expandVertically(tween(320)),
                         exit = fadeOut(tween(180)) + shrinkVertically(tween(220))) {
@@ -273,7 +303,14 @@ private fun Studio(model: StudioModel, window: Window) {
                     Column(Modifier.fillMaxWidth().padding(bottom = 2.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     HorizontalDivider(color = colors.outlineVariant)
-                    StageTrack(model)
+                    AnimatedVisibility(visible = model.busy || model.total > 0 || model.error != null,
+                        enter = fadeIn(tween(320)) + expandVertically(tween(320)),
+                        exit = fadeOut(tween(180)) + shrinkVertically(tween(320))) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { StageTrack(model) }
+                    }
+                    AnimatedVisibility(visible = !model.busy,
+                        enter = fadeIn(tween(320)) + expandVertically(tween(320, easing = FastOutSlowInEasing)),
+                        exit = fadeOut(tween(180)) + shrinkVertically(tween(320, easing = FastOutSlowInEasing))) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = model::analyze, enabled = model.canAnalyze, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
@@ -285,6 +322,7 @@ private fun Studio(model: StudioModel, window: Window) {
                                 DropdownMenuItem(text = { Text("Требовать совпадения всех категорий") },onClick = { actionsMenu = false; strictModify = true; confirmModify = true })
                             }
                         }
+                    }
                     }
                     }
                     }
@@ -379,9 +417,17 @@ private fun WelcomeScreen(model: StudioModel, choose: () -> Unit) {
                 Text("ВКонтакте, VK Видео, 2ГИС, MAX и Яндекс Браузер",
                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center)
-                Primary(if (model.busy) "Подготовка…" else "Открыть файл…", model.ready && !model.locked,
-                    icon = R.drawable.ic_open_file, action = choose)
-                if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                AnimatedVisibility(!model.busy, enter = fadeIn(tween(320)) + expandVertically(tween(320)),
+                    exit = fadeOut(tween(180)) + shrinkVertically(tween(320))) {
+                    Primary("Открыть файл…", model.ready && !model.locked, icon = R.drawable.ic_open_file, action = choose)
+                }
+                AnimatedVisibility(model.busy, enter = fadeIn(tween(320)) + expandVertically(tween(320)),
+                    exit = fadeOut(tween(180)) + shrinkVertically(tween(320))) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Подготовка…", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                }
                 model.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
                 if (!model.ready && !model.locked) OutlinedButton(onClick = model::loadCatalog) { Text("Повторить подключение") }
             }

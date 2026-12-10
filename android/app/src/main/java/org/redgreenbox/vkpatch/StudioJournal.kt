@@ -57,20 +57,21 @@ private fun marker(level: JournalLevel): String = when (level) {
 }
 
 @Composable
-private fun JournalRow(entry: JournalEntry, timestamps: Boolean, fontSize: Int, highlighted: Boolean = false) {
+private fun JournalRow(entry: JournalEntry, timestamps: Boolean, highlighted: Boolean = false) {
+    val fontSize = JournalPolicy.FONT_SP
     val scheme = MaterialTheme.colorScheme
     val highlight by animateFloatAsState(if (highlighted) 0.12f else 0f,
         animationSpec = tween(if (highlighted) 90 else 320), label = "journal-highlight")
     Row(Modifier.fillMaxWidth()
         .background(scheme.primary.copy(alpha = highlight))
-        .padding(horizontal = 10.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
+        .padding(horizontal = 6.dp, vertical = 1.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.Top) {
         if (timestamps) Text(entry.timestamp, color = scheme.onSurfaceVariant,
-            fontFamily = FontFamily.Monospace, fontSize = (fontSize - 1).sp, lineHeight = (fontSize + 5).sp)
+            fontFamily = FontFamily.Monospace, fontSize = fontSize.sp, lineHeight = (fontSize + 3).sp)
         Text(marker(entry.level), color = levelColor(entry.level), fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold, fontSize = fontSize.sp, lineHeight = (fontSize + 5).sp)
+            fontWeight = FontWeight.Bold, fontSize = fontSize.sp, lineHeight = (fontSize + 3).sp)
         Text(entry.text, modifier = Modifier.weight(1f), color = levelColor(entry.level),
-            fontFamily = FontFamily.Monospace, fontSize = fontSize.sp, lineHeight = (fontSize + 5).sp,
+            fontFamily = FontFamily.Monospace, fontSize = fontSize.sp, lineHeight = (fontSize + 3).sp,
             fontWeight = if (entry.level == JournalLevel.INFO) FontWeight.Normal else FontWeight.SemiBold)
     }
 }
@@ -87,7 +88,8 @@ internal class JournalViewport(val list: LazyListState) {
         filter = JournalFilter.ALL
         query = ""
         paused = false
-        if (model.busy) model.setJournalOption("followJournal", true)
+        searching = false
+        model.setJournalOption("followJournal", true)
         jump++
     }
 }
@@ -137,7 +139,7 @@ private fun JournalContent(model: StudioModel, viewport: JournalViewport, save: 
         else model.journal.filter { JournalPolicy.matches(it, viewport.filter, viewport.query) }
     val count = visible.size
     val tail = visible.lastOrNull()?.id
-    val following = JournalPolicy.follows(model.busy && live, model.followJournal, viewport.paused, viewport.filter, viewport.query)
+    val following = JournalPolicy.follows(live, model.followJournal, viewport.paused, viewport.filter, viewport.query)
     var menu by remember { mutableStateOf(false) }
     var highlighted by remember { mutableStateOf<Long?>(null) }
 
@@ -150,12 +152,12 @@ private fun JournalContent(model: StudioModel, viewport: JournalViewport, save: 
             if (explicit) viewport.consumedJump = viewport.jump
         }
     }
-    LaunchedEffect(tail, following, model.animateJournal) {
-        highlighted = if (following && model.animateJournal) tail else null
+    LaunchedEffect(tail, following, model.animateJournal, model.busy) {
+        highlighted = if (following && model.busy && model.animateJournal) tail else null
         if (highlighted != null) { delay(120); highlighted = null }
     }
 
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         JournalTabs(viewport)
         AnimatedVisibility(visible = viewport.searching, enter = fadeIn(tween(320)) + expandVertically(tween(320)),
             exit = fadeOut(tween(180)) + shrinkVertically(tween(220))) {
@@ -167,9 +169,17 @@ private fun JournalContent(model: StudioModel, viewport: JournalViewport, save: 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("$count / ${model.journal.size}", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
                 color = scheme.onSurfaceVariant)
-            Text(if (following) "● Прямой эфир" else "○ Просмотр",
-                color = if (following) levelColor(JournalLevel.SUCCESS) else scheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            val liveColor by animateColorAsState(if (following) levelColor(JournalLevel.SUCCESS) else scheme.onSurfaceVariant,
+                animationSpec = tween(220), label = "live-color")
+            Row(Modifier.clip(RoundedCornerShape(9.dp))
+                .selectable(selected = following, role = Role.Switch, onClick = {
+                    if (following) viewport.paused = true else viewport.latest(model)
+                }).heightIn(min = 40.dp).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(liveColor))
+                Text("Прямой эфир", color = liveColor, style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (following) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+            }
             Box {
                 TextButton(onClick = { menu = true }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("⋯", fontSize = 20.sp) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -182,11 +192,6 @@ private fun JournalContent(model: StudioModel, viewport: JournalViewport, save: 
                         enabled = model.journal.isNotEmpty())
                     DropdownMenuItem(text = { Text("Очистить") }, onClick = { menu = false; model.clearJournal() },
                         enabled = !model.locked && model.journal.isNotEmpty())
-                    HorizontalDivider()
-                    JournalPolicy.fontSizes.forEach { size ->
-                        DropdownMenuItem(text = { Text((if (model.journalFontSize == size) "✓ " else "") + "Шрифт $size sp") },
-                            onClick = { model.updateJournalFontSize(size); menu = false })
-                    }
                 }
             }
         }
@@ -205,17 +210,11 @@ private fun JournalContent(model: StudioModel, viewport: JournalViewport, save: 
                     }
                 }, contentPadding = PaddingValues(vertical = 3.dp)) {
                     items(visible, key = { it.id }) { entry ->
-                        JournalRow(entry, model.journalTimestamps, model.journalFontSize, highlighted == entry.id)
+                        JournalRow(entry, model.journalTimestamps, highlighted == entry.id)
                     }
                     item(key = "journal-tail") { Spacer(Modifier.height(1.dp)) }
                 }
             }
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Удержание — выделение", Modifier.weight(1f), color = scheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            TextButton(onClick = { if (following) viewport.paused = true else viewport.latest(model) },
-                enabled = model.journal.isNotEmpty()) { Text(if (following) "Пауза" else "К концу ↓") }
         }
     }
 }
@@ -231,7 +230,10 @@ internal fun CollapsibleJournal(model: StudioModel, viewport: JournalViewport, e
                 Text(if (expanded && !compact && !fullscreen) "▾" else "▸", color = scheme.primary)
                 Text("Журнал · ${model.journal.size}", fontWeight = FontWeight.SemiBold)
             }
-            TextButton(onClick = open) { Text("На весь экран") }
+            AnimatedVisibility(expanded || compact, enter = fadeIn(tween(220)) + expandHorizontally(tween(320)),
+                exit = fadeOut(tween(180)) + shrinkHorizontally(tween(320))) {
+                TextButton(onClick = open) { Text("На весь экран") }
+            }
         }
         // Only one LazyColumn is mounted at a time (inline or fullscreen).
         // Size animation is confined to this bounded panel, not the footer.

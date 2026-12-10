@@ -169,3 +169,5 @@ gh workflow run android-dev.yml --repo RedGreenBOX/VK-Patch --ref main -f publis
 Небольшие проверяемые коммиты в main. Не добавляйте отдельный README на каждую версию. Новые правила сопровождайте структурными регрессиями, фиксируйте версию входного APK и уровень доказательства в [совместимости](COMPATIBILITY.md). Не храните сторонние APK, ключи и чувствительные журналы в Git.
 
 Источники инструментов: [Swift](https://www.swift.org/) · [Apktool](https://apktool.org/docs/cli-parameters/) · [Smali](https://github.com/google/smali) · [apksigner](https://developer.android.com/tools/apksigner) · [zipalign](https://developer.android.com/tools/zipalign).
+
+Универсальный аудит вычисляет SHA-256 встроенным потоковым FileSHA256, без /usr/bin/shasum; проверка нативной библиотеки 2ГИС читает ZIP-запись непосредственно. Это сохраняет проверки хеша и убирает зависимость от настольных утилит на Android.

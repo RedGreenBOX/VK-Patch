@@ -170,13 +170,6 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     var journalTimestamps by mutableStateOf(prefs.getBoolean("journalTimestamps", true))
         private set
-    var journalFontSize by mutableIntStateOf(prefs.getInt("journalFontSize", 12).takeIf { it in JournalPolicy.fontSizes } ?: 12)
-        private set
-    fun updateJournalFontSize(value: Int) {
-        if (value !in JournalPolicy.fontSizes) return
-        journalFontSize = value
-        prefs.edit().putInt("journalFontSize", value).apply()
-    }
     var selectionBusy by mutableStateOf(false)
         private set
     val locked get() = busy || selectionBusy
@@ -233,7 +226,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         setProcessingPreference("compatibleByDefault",false)
         updateAppearance("system")
         for (key in listOf("followJournal", "animateJournal", "journalTimestamps")) setJournalOption(key, true)
-        updateJournalFontSize(12)
+        prefs.edit().remove("journalFontSize").apply()
     }
     fun diagnoseTools() {
         if (locked || !ready) return
@@ -552,10 +545,12 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                 events.close()
                 consumer.join()
                 val lastStage = status
+                val lastActivity = activity
                 error = e.localizedMessage ?: if (modify) "Ошибка модификации" else "Ошибка анализа"
-                status = error.orEmpty()
+                status = "Ошибка обработки"
                 log("Последний этап: " + lastStage, JournalLevel.INFO)
-                log(status, JournalLevel.ERROR)
+                if (lastActivity.isNotBlank()) log("Последняя операция: " + lastActivity, JournalLevel.INFO)
+                log(error.orEmpty(), JournalLevel.ERROR)
             } catch (e: LinkageError) {
                 events.close()
                 consumer.join()

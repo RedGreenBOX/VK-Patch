@@ -82,7 +82,7 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
                                 JournalToggle("Автопрокрутка", "Следовать за новыми сообщениями.", model.followJournal) { model.setJournalOption("followJournal", it) }
                                 JournalToggle("Анимация строк", "Краткая подсветка новых строк, без анимации прокрутки.", model.animateJournal) { model.setJournalOption("animateJournal", it) }
                                 JournalToggle("Время сообщений", "Показывать время каждой строки.", model.journalTimestamps) { model.setJournalOption("journalTimestamps", it) }
-                                Text("Размер шрифта: ${model.journalFontSize} sp. Полный журнал сохраняется независимо от оформления.", style = MaterialTheme.typography.bodySmall)
+                                Text("Полный журнал сохраняется независимо от оформления.", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         3 -> {
