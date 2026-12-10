@@ -8,6 +8,10 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,128 +75,182 @@ private fun JournalRow(entry: JournalEntry, timestamps: Boolean, fontSize: Int, 
     }
 }
 
+/** One filter, pause flag and scroll position for both presentations. */
+internal class JournalViewport(val list: LazyListState) {
+    var filter by mutableStateOf(JournalFilter.ALL)
+    var query by mutableStateOf("")
+    var paused by mutableStateOf(false)
+    var searching by mutableStateOf(false)
+    var jump by mutableIntStateOf(0)
+    var consumedJump by mutableIntStateOf(0)
+    fun latest(model: StudioModel) {
+        filter = JournalFilter.ALL
+        query = ""
+        paused = false
+        if (model.busy) model.setJournalOption("followJournal", true)
+        jump++
+    }
+}
+
 @Composable
-internal fun CollapsibleJournal(model: StudioModel, expanded: Boolean, height: Dp,
-                                toggle: () -> Unit, open: () -> Unit) {
+internal fun rememberJournalViewport(model: StudioModel): JournalViewport {
+    val list = rememberLazyListState()
+    val viewport = remember(list) { JournalViewport(list) }
+    LaunchedEffect(model.startedAt) {
+        if (model.startedAt != null && model.busy) {
+            viewport.filter = JournalFilter.ALL
+            viewport.query = ""
+            viewport.paused = false
+        }
+    }
+    return viewport
+}
+
+@Composable
+private fun JournalTabs(viewport: JournalViewport) {
     val scheme = MaterialTheme.colorScheme
-    val state = rememberLazyListState()
-    var paused by rememberSaveable { mutableStateOf(false) }
-    var jump by remember { mutableIntStateOf(0) }
-    var consumedJump by remember { mutableIntStateOf(0) }
-    var highlighted by remember { mutableStateOf<Long?>(null) }
-    val count = model.journal.size
-    val tail = model.journal.lastOrNull()?.id
-    val following = expanded && model.busy && model.followJournal && !paused
-    LaunchedEffect(model.startedAt) { if (model.busy) paused = false }
-    LaunchedEffect(expanded, tail, following, jump) {
-        if (!expanded || count == 0) return@LaunchedEffect
-        val explicit = jump != consumedJump
-        if (explicit) consumedJump = jump
-        if (explicit || following) state.scrollToItem(count)
-    }
-    LaunchedEffect(tail, following, model.animateJournal) {
-        highlighted = if (following && model.animateJournal) tail else null
-        if (highlighted != null) { delay(120); highlighted = null }
-    }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).clickable(onClick = toggle).heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (expanded) "▾" else "▸", color = scheme.primary)
-                Text("Журнал · $count", fontWeight = FontWeight.SemiBold)
+    val shape = RoundedCornerShape(9.dp)
+    Row(Modifier.fillMaxWidth().clip(shape).background(scheme.surfaceVariant)
+        .selectableGroup().padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        JournalFilter.entries.forEach { option ->
+            val selected = viewport.filter == option
+            Box(Modifier.weight(1f).clip(shape)
+                .background(if (selected) studioCardBrush(raised = true, selected = true) else androidx.compose.ui.graphics.SolidColor(Color.Transparent))
+                .selectable(selected = selected, role = Role.Tab, onClick = {
+                    viewport.filter = option
+                    if (option != JournalFilter.ALL) viewport.paused = true
+                }).heightIn(min = 40.dp).padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center) {
+                Text(option.title, fontSize = 12.sp, maxLines = 1,
+                    color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
             }
-            TextButton(onClick = open) { Text("Развернуть") }
-        }
-        AnimatedVisibility(visible = expanded,
-            enter = fadeIn(tween(320)) + expandVertically(tween(320, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(180)) + shrinkVertically(tween(260, easing = FastOutSlowInEasing))) {
-            Column(Modifier.fillMaxWidth()) {
-                JournalMetrics(model)
-                Spacer(Modifier.height(6.dp))
-                val manualReview by rememberUpdatedState(newValue = { paused = true })
-                Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(10.dp))
-                    .background(scheme.surface).border(1.dp, scheme.outlineVariant, RoundedCornerShape(10.dp))) {
-                    if (count == 0) {
-                        Text("Сообщения появятся при обработке APK.", Modifier.align(Alignment.Center).padding(12.dp),
-                            color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    } else SelectionContainer {
-                        LazyColumn(state = state, modifier = Modifier.fillMaxSize().pointerInput(Unit) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                manualReview()
-                            }
-                        }) {
-                            items(model.journal, key = { it.id }) { entry ->
-                                JournalRow(entry, model.journalTimestamps, model.journalFontSize, highlighted == entry.id)
-                            }
-                            item(key = "inline-tail") { Spacer(Modifier.height(1.dp)) }
-                        }
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (following) "● Прямой эфир" else "○ Просмотр",
-                        Modifier.weight(1f), color = if (following) levelColor(JournalLevel.SUCCESS) else scheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = {
-                        if (following) paused = true else {
-                            paused = false
-                            if (model.busy) model.setJournalOption("followJournal", true)
-                            jump++
-                        }
-                    }, enabled = count > 0) { Text(if (following) "Пауза" else "К концу ↓") }
-                }
-            }
-        }
-        if (!expanded && count > 0) {
-            Text(model.journal.last().text, color = scheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(bottom = 6.dp))
         }
     }
 }
 
 @Composable
-internal fun StudioJournal(model: StudioModel, save: () -> Unit, close: () -> Unit) {
-    var filter by rememberSaveable { mutableStateOf(JournalFilter.ALL.name) }
-    var query by rememberSaveable { mutableStateOf("") }
-    var paused by rememberSaveable { mutableStateOf(false) }
-    var jump by remember { mutableIntStateOf(0) }
-    var consumedJump by remember { mutableIntStateOf(0) }
-    var fontMenu by remember { mutableStateOf(false) }
-    var highlightedId by remember { mutableStateOf<Long?>(null) }
-    val state = rememberLazyListState()
-    val active = model.busy
-    val currentFilter = JournalFilter.valueOf(filter)
-    val following = JournalPolicy.follows(active, model.followJournal, paused, currentFilter, query)
-    val visible = if (currentFilter == JournalFilter.ALL && query.isBlank()) model.journal
-        else model.journal.filter { JournalPolicy.matches(it, currentFilter, query) }
-    val tail = visible.lastOrNull()?.id
+private fun JournalContent(model: StudioModel, viewport: JournalViewport, save: () -> Unit,
+                           modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val visible = if (viewport.filter == JournalFilter.ALL && viewport.query.isBlank()) model.journal
+        else model.journal.filter { JournalPolicy.matches(it, viewport.filter, viewport.query) }
     val count = visible.size
-    fun latest() {
-        filter = JournalFilter.ALL.name
-        query = ""
-        paused = false
-        if (active) model.setJournalOption("followJournal", true)
-        jump++
-    }
-    LaunchedEffect(model.startedAt) {
-        if (active) { paused = false; filter = JournalFilter.ALL.name; query = "" }
-    }
-    // One immediate tail reveal after append, never competing animations.
-    LaunchedEffect(tail, count, following, jump) {
-        val explicit = jump != consumedJump
-        if (explicit) consumedJump = jump
-        if ((explicit || following) && count > 0) state.scrollToItem(count)
-    }
-    LaunchedEffect(tail, active, model.animateJournal, following) {
-        highlightedId = if (active && model.animateJournal && following) tail else null
-        if (highlightedId != null) {
-            delay(320)
-            highlightedId = null
+    val tail = visible.lastOrNull()?.id
+    val following = JournalPolicy.follows(model.busy, model.followJournal, viewport.paused, viewport.filter, viewport.query)
+    var menu by remember { mutableStateOf(false) }
+    var highlighted by remember { mutableStateOf<Long?>(null) }
+
+    // Same semantics as the macOS viewport: scroll only on new content,
+    // resuming follow, or an explicit jump. Never animate scrolling itself.
+    LaunchedEffect(tail, count, following, viewport.jump) {
+        val explicit = viewport.jump != viewport.consumedJump
+        if (JournalPolicy.shouldRevealTail(explicit, following, count)) {
+            viewport.list.requestScrollToItem(count)
+            if (explicit) viewport.consumedJump = viewport.jump
         }
     }
+    LaunchedEffect(tail, following, model.animateJournal) {
+        highlighted = if (following && model.animateJournal) tail else null
+        if (highlighted != null) { delay(120); highlighted = null }
+    }
+
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        JournalTabs(viewport)
+        AnimatedVisibility(visible = viewport.searching, enter = fadeIn(tween(320)) + expandVertically(tween(320)),
+            exit = fadeOut(tween(180)) + shrinkVertically(tween(220))) {
+            OutlinedTextField(viewport.query, onValueChange = { viewport.query = it; viewport.paused = true },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("Поиск по журналу") },
+                trailingIcon = { TextButton(onClick = { viewport.query = ""; viewport.searching = false }) { Text("×") } })
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("$count / ${model.journal.size}", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant)
+            Text(if (following) "● Прямой эфир" else "○ Просмотр",
+                color = if (following) levelColor(JournalLevel.SUCCESS) else scheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            Box {
+                TextButton(onClick = { menu = true }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("⋯", fontSize = 20.sp) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Поиск") }, onClick = {
+                        menu = false; viewport.searching = true; viewport.paused = true
+                    })
+                    DropdownMenuItem(text = { Text("Копировать весь журнал") }, onClick = { menu = false; model.copyJournal() },
+                        enabled = model.journal.isNotEmpty())
+                    DropdownMenuItem(text = { Text("Сохранить журнал") }, onClick = { menu = false; save() },
+                        enabled = model.journal.isNotEmpty())
+                    DropdownMenuItem(text = { Text("Очистить") }, onClick = { menu = false; model.clearJournal() },
+                        enabled = !model.locked && model.journal.isNotEmpty())
+                    HorizontalDivider()
+                    JournalPolicy.fontSizes.forEach { size ->
+                        DropdownMenuItem(text = { Text((if (model.journalFontSize == size) "✓ " else "") + "Шрифт $size sp") },
+                            onClick = { model.updateJournalFontSize(size); menu = false })
+                    }
+                }
+            }
+        }
+        val manualReview by rememberUpdatedState(newValue = { viewport.paused = true })
+        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .background(scheme.surface).border(1.dp, scheme.outlineVariant, RoundedCornerShape(10.dp))) {
+            if (count == 0) {
+                Text(if (model.journal.isEmpty()) "Журнал пока пуст" else "Нет подходящих строк",
+                    Modifier.align(Alignment.Center).padding(6.dp), color = scheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall)
+            } else SelectionContainer {
+                LazyColumn(state = viewport.list, modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        manualReview()
+                    }
+                }, contentPadding = PaddingValues(vertical = 3.dp)) {
+                    items(visible, key = { it.id }) { entry ->
+                        JournalRow(entry, model.journalTimestamps, model.journalFontSize, highlighted == entry.id)
+                    }
+                    item(key = "journal-tail") { Spacer(Modifier.height(1.dp)) }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Удержание — выделение", Modifier.weight(1f), color = scheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            TextButton(onClick = { if (following) viewport.paused = true else viewport.latest(model) },
+                enabled = model.journal.isNotEmpty()) { Text(if (following) "Пауза" else "К концу ↓") }
+        }
+    }
+}
+
+@Composable
+internal fun CollapsibleJournal(model: StudioModel, viewport: JournalViewport, expanded: Boolean, compact: Boolean,
+                                height: Dp, toggle: () -> Unit, open: () -> Unit, save: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clickable(onClick = toggle).heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (expanded) "▾" else "▸", color = scheme.primary)
+                Text("Журнал · ${model.journal.size}", fontWeight = FontWeight.SemiBold)
+            }
+            TextButton(onClick = open) { Text("На весь экран") }
+        }
+        // Only one LazyColumn is mounted at a time (inline or fullscreen).
+        // Size animation is confined to this bounded panel, not the footer.
+        if (!compact) {
+            val bodyHeight by animateDpAsState(if (expanded) height else 0.dp,
+                animationSpec = tween(320, easing = FastOutSlowInEasing), label = "journal-size")
+            // During collapse immediately detach the scroll viewport; the
+            // reserved space animates without creating a competing scroll owner.
+            Box(Modifier.fillMaxWidth().height(bodyHeight).clip(RoundedCornerShape(10.dp))) {
+                if (expanded && bodyHeight >= 145.dp) JournalContent(model, viewport, save, Modifier.fillMaxSize())
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StudioJournal(model: StudioModel, viewport: JournalViewport, save: () -> Unit, close: () -> Unit) {
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        StudioSurface(Modifier.fillMaxSize().safeDrawingPadding().padding(8.dp), RoundedCornerShape(22.dp)) {
+        StudioSurface(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(8.dp), RoundedCornerShape(22.dp)) {
             Column(Modifier.fillMaxSize().padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Журнал выполнения", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -200,70 +258,7 @@ internal fun StudioJournal(model: StudioModel, save: () -> Unit, close: () -> Un
                 }
                 JournalMetrics(model)
                 Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    JournalFilter.entries.forEach { option ->
-                        FilterChip(selected = currentFilter == option, onClick = {
-                            filter = option.name
-                            paused = true
-                        }, label = { Text(option.title) }, modifier = Modifier.weight(1f))
-                    }
-                }
-                OutlinedTextField(value = query, onValueChange = { query = it; paused = true },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text("Поиск по журналу") },
-                    trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("×") } })
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${visible.size} / ${model.journal.size} строк", Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall)
-                    Text(if (following) "● Прямой эфир" else "○ Просмотр",
-                        color = if (following) levelColor(JournalLevel.SUCCESS) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall)
-                    Box {
-                        TextButton(onClick = { fontMenu = true }) { Text("Аа") }
-                        DropdownMenu(expanded = fontMenu, onDismissRequest = { fontMenu = false }) {
-                            JournalPolicy.fontSizes.forEach { size ->
-                                DropdownMenuItem(text = { Text("$size sp") }, onClick = {
-                                    model.updateJournalFontSize(size); fontMenu = false
-                                })
-                            }
-                        }
-                    }
-                }
-                val manualReview by rememberUpdatedState(newValue = { paused = true })
-                Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))) {
-                    if (visible.isEmpty()) {
-                        Text(if (model.journal.isEmpty()) "Журнал пока пуст" else "Нет подходящих строк",
-                            Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        SelectionContainer {
-                            LazyColumn(state = state, modifier = Modifier.fillMaxSize().pointerInput(Unit) {
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                    manualReview()
-                                }
-                            }, contentPadding = PaddingValues(vertical = 6.dp)) {
-                                items(visible, key = { it.id }) { entry ->
-                                    JournalRow(entry, model.journalTimestamps, model.journalFontSize,
-                                        highlighted = highlightedId == entry.id)
-                                }
-                                item(key = "journal-tail") { Spacer(Modifier.height(1.dp)) }
-                            }
-                        }
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { if (following) paused = true else latest() },
-                        enabled = model.journal.isNotEmpty()) { Text(if (following) "Пауза" else "К концу ↓") }
-                    TextButton(onClick = model::copyJournal, enabled = model.journal.isNotEmpty()) { Text("Копировать") }
-                    TextButton(onClick = save, enabled = model.journal.isNotEmpty()) { Text("Сохранить") }
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Удержание строки — выделение", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = model::clearJournal, enabled = !model.locked && model.journal.isNotEmpty()) { Text("Очистить") }
-                }
+                JournalContent(model, viewport, save, Modifier.weight(1f).fillMaxWidth())
                 StageTrack(model)
             }
         }

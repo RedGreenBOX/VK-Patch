@@ -19,6 +19,12 @@ class JournalPolicyTest {
         assertFalse(JournalPolicy.follows(true,true,false,JournalFilter.ALL,"dex"))
         assertFalse(JournalPolicy.follows(true,false,false,JournalFilter.ALL,""))
     }
+    @Test fun tailRevealDoesNotInterruptManualReviewOrCompletion() {
+        assertFalse(JournalPolicy.shouldRevealTail(false, false, 150))
+        assertTrue(JournalPolicy.shouldRevealTail(false, true, 150))
+        assertTrue(JournalPolicy.shouldRevealTail(true, false, 150))
+        assertFalse(JournalPolicy.shouldRevealTail(true, true, 0))
+    }
     @Test fun filterIncludesOnlyMatchingLevelsAndText() {
         val e = JournalEntry(10,"00:00:00","DEX failed",JournalLevel.ERROR)
         assertTrue(JournalPolicy.matches(e,JournalFilter.ISSUES," dex "))

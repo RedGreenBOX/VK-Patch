@@ -32,6 +32,8 @@ internal object JournalPolicy {
     }
     fun matches(entry: JournalEntry, filter: JournalFilter, query: String): Boolean =
         filter.includes(entry.level) && (query.isBlank() || entry.text.contains(query.trim(), ignoreCase = true))
+    fun shouldRevealTail(explicitJump: Boolean, following: Boolean, count: Int): Boolean =
+        count > 0 && (explicitJump || following)
     fun follows(active: Boolean, preference: Boolean, paused: Boolean, filter: JournalFilter, query: String): Boolean =
         active && preference && !paused && filter == JournalFilter.ALL && query.isBlank()
 }

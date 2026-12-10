@@ -47,6 +47,12 @@ object NativeCore {
                 zip.closeEntry()
             }
             val host = AndroidToolHost(cache, files) {}
+            // Run a real hosted tool call as well as validating the run envelope.
+            val diagnostics = hosted(JSONObject().put("version",1).put("operation","diagnose"), host).getJSONArray("checks")
+            check((0 until diagnostics.length()).any { i ->
+                val item = diagnostics.getJSONObject(i)
+                item.optString("id") == "apktool" && item.optString("state") == "passed"
+            }) { "JNI: не подтверждён вызов мобильного инструмента" }
             val tools = JSONObject().put("apktool","apktool").put("zipalign","zipalign")
                 .put("apksigner","apksigner").put("keytool","keytool")
             val run = JSONObject().put("input",input.canonicalPath)
@@ -61,10 +67,10 @@ object NativeCore {
             val invalid = JSONObject().put("version",1).put("operation","run").put("run",
                 run.put("output",File(folder,"result.apk").canonicalPath))
             val error = runCatching { hosted(invalid,host) }.exceptionOrNull()
-            check(error != null && !error.message.orEmpty().contains("JNI_EMPTY") &&
-                !error.message.orEmpty().contains("HOST_REQUEST_JSON")) { "Некорректный APK не обработан ядром" }
+            check(error != null && !error.message.orEmpty().contains("JNI_") &&
+                !error.message.orEmpty().contains("HOST_") && !error.message.orEmpty().contains("JNI:")) { "Некорректный APK не обработан ядром" }
             check(!File(folder,"result.apk").exists())
-            return "JNI: запрос модификации, приватный выходной путь и структурированный отказ подтверждены."
+            return "JNI: вызов инструмента, запрос модификации, приватный выходной путь и структурированный отказ подтверждены."
         } finally { folder.deleteRecursively() }
     }
 

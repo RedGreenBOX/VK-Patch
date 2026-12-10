@@ -95,6 +95,8 @@ private fun Studio(model: StudioModel, window: Window) {
         var journalOpen by rememberSaveable { mutableStateOf(false) }
         var journalExpanded by rememberSaveable { mutableStateOf(true) }
         val workspaceScroll = rememberScrollState()
+        val journalViewport = rememberJournalViewport(model)
+        LaunchedEffect(model.source) { workspaceScroll.scrollTo(0) }
         var diagnostics by rememberSaveable { mutableStateOf(false) }
         var updates by rememberSaveable { mutableStateOf(false) }
         var rules by rememberSaveable { mutableStateOf(false) }
@@ -153,7 +155,10 @@ private fun Studio(model: StudioModel, window: Window) {
                         val source = model.source
                         if (source != null) {
                             BoxWithConstraints(Modifier.fillMaxSize()) {
-                                val journalHeight = (maxHeight * 0.39f).coerceIn(100.dp, 280.dp)
+                                // Reserve space for the entire journal panel, including tabs and tools.
+                                // Never enforce a minimum height larger than the available workspace.
+                                val journalHeight = (maxHeight * 0.52f).coerceAtMost(360.dp)
+                                val compactJournal = maxHeight < 380.dp
                                 Column(Modifier.fillMaxSize().studioPanel(RoundedCornerShape(22.dp))) {
                                     Column(Modifier.weight(1f).fillMaxWidth()
                                         .verticalScroll(workspaceScroll).padding(14.dp),
@@ -250,9 +255,12 @@ private fun Studio(model: StudioModel, window: Window) {
                     }
                 }
                                     HorizontalDivider(color = colors.outlineVariant)
-                                    CollapsibleJournal(model, expanded = journalExpanded,
-                                        height = journalHeight, toggle = { journalExpanded = !journalExpanded },
-                                        open = { journalOpen = true })
+                                    CollapsibleJournal(model, viewport = journalViewport,
+                                        expanded = journalExpanded && !compactJournal && !journalOpen,
+                                        compact = compactJournal, height = journalHeight,
+                                        toggle = { if (compactJournal) journalOpen = true else journalExpanded = !journalExpanded },
+                                        open = { journalOpen = true },
+                                        save = { saveLog.launch("VK-Patch.log") })
                                 }
                             }
                         }
@@ -262,7 +270,9 @@ private fun Studio(model: StudioModel, window: Window) {
                     AnimatedVisibility(visible = model.source != null,
                         enter = fadeIn(tween(320)) + expandVertically(tween(320)),
                         exit = fadeOut(tween(180)) + shrinkVertically(tween(220))) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HorizontalDivider(color = colors.outlineVariant)
                     StageTrack(model)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = model::analyze, enabled = model.canAnalyze, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -344,7 +354,8 @@ private fun Studio(model: StudioModel, window: Window) {
                 }
             }
         }
-        if (journalOpen) StudioJournal(model, save = { saveLog.launch("VK-Patch.log") }, close = { journalOpen = false })
+        if (journalOpen && model.source != null) StudioJournal(model, viewport = journalViewport,
+            save = { saveLog.launch("VK-Patch.log") }, close = { journalOpen = false })
         if (updates) StudioUpdates { updates = false }
         if (diagnostics) AndroidDiagnostics(model.profiles) { diagnostics = false }
         if (settings) StudioSettings(model) { settings = false }
@@ -475,9 +486,9 @@ internal fun StageTrack(model: StudioModel) {
         else -> MaterialTheme.colorScheme.primary
     }
     Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
-        Text(if (total > 0) "Выполнено $done из $total · Осталось ${total-done}" else "Ожидание запуска",
+        Text(if (model.error != null) "Ошибка обработки" else if (total > 0) "Выполнено $done из $total · Осталось ${total-done}" else if (model.busy) "Подготовка…" else "Ожидание запуска",
             Modifier.weight(1f),style = MaterialTheme.typography.bodySmall,fontWeight = FontWeight.Medium)
-        Text(if (total > 0) "${done*100/total}%" else "—",color = color,fontWeight = FontWeight.SemiBold)
+        Text(if (model.error != null) "!" else if (total > 0) "${done*100/total}%" else "—",color = color,fontWeight = FontWeight.SemiBold)
     }
     Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         repeat(if (total > 0) total else 8) { i ->

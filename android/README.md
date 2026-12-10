@@ -256,3 +256,7 @@ The main screen contains a compact latest-message preview and a persistent journ
 ## Welcome and workspace
 
 Before importing an APK the app shows a centered welcome card, without unavailable patch presets, an empty journal or disabled processing actions. Successful recognition transitions into the workspace with a 320 ms fade/slide; closing the source returns to welcome. The workspace journal has its own bounded scroll area outside the modifications scroll, collapses with a size/fade transition and preserves scroll state. Full-screen journal remains available. Press feedback and new-line highlight use short animations; Compose respects the platform animator duration scale. No animation moves the log while manually reviewing it.
+
+## Shared journal and native host errors
+
+The embedded and expanded log share one viewport, filter, search and pause state. Tabs are visible in both views; the footer is a separate measured column. Small windows use the compact journal entry rather than a minimum-height panel that can crowd the footer. Host request validation now returns explicit error codes instead of null, resolves the private output parent, and checks the hosted JNI path with a synthetic request and a real tool-version callback in diagnostics. A fatal native process crash cannot be converted into a normal response; real-device modification remains a separate validation step.
