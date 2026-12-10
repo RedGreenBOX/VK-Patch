@@ -14,15 +14,10 @@ enum class JournalFilter(val title: String) {
 data class JournalEntry(val id: Long, val timestamp: String, val text: String, val level: JournalLevel)
 internal object JournalPolicy {
     const val FONT_SP = 11
-    const val AUTO_CLOSE_AFTER_FINISH_MS = 10_000L
-
-    // A running operation has no expiry. Use monotonic completion time,
-    // not the time when the journal was first displayed or recomposed.
-    fun autoCloseRemaining(endedAt: Long?, now: Long): Long? =
-        endedAt?.let { (AUTO_CLOSE_AFTER_FINISH_MS - (now - it).coerceAtLeast(0L)).coerceAtLeast(0L) }
-
-    fun shouldAutoShow(startedAt: Long?, endedAt: Long?, closedAt: Long?, now: Long): Boolean =
-        startedAt != null && startedAt != closedAt && autoCloseRemaining(endedAt, now) != 0L
+    // The operation publishes endedAt in finally, after cleanup.
+    // No timer, estimated duration, or intermediate stage can close the journal.
+    fun shouldAutoShow(startedAt: Long?, endedAt: Long?, closedAt: Long?): Boolean =
+        startedAt != null && endedAt == null && startedAt != closedAt
     fun lines(text: String): List<String> {
         if (text.isEmpty()) return emptyList()
         val parts = text.replace("\r\n", "\n").replace('\r', '\n').split('\n')

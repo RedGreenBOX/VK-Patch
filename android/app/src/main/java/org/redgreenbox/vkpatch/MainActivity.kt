@@ -100,7 +100,7 @@ private fun Studio(model: StudioModel, window: Window) {
         val workspaceScroll = rememberScrollState()
         val journalViewport = rememberJournalViewport(model)
         val journalPreview = model.source != null && JournalPolicy.shouldAutoShow(
-            model.startedAt, model.endedAt, autoClosedAt, SystemClock.elapsedRealtime())
+            model.startedAt, model.endedAt, autoClosedAt)
         LaunchedEffect(model.source) {
             if (displayedSource != model.source) {
                 displayedSource = model.source
@@ -108,16 +108,6 @@ private fun Studio(model: StudioModel, window: Window) {
                 journalExpanded = false
                 journalOpen = false
             }
-        }
-        LaunchedEffect(model.startedAt, model.endedAt, autoClosedAt) {
-            val started = model.startedAt ?: return@LaunchedEffect
-            if (autoClosedAt == started) return@LaunchedEffect
-            val remaining = JournalPolicy.autoCloseRemaining(model.endedAt, SystemClock.elapsedRealtime())
-                ?: return@LaunchedEffect
-            // StartedAt/endedAt key changes cancel the old countdown.
-            // A manual opening is persistent; only the automatic preview expires.
-            delay(remaining)
-            autoClosedAt = started
         }
         LaunchedEffect(model.busy) {
             if (model.busy) workspaceScroll.scrollTo(0)
