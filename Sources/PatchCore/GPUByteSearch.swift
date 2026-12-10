@@ -78,18 +78,34 @@ enum GPUByteSearch {
     // One session per audit. Verify a known boundary/unaligned fixture and
     // compare the first real input with the CPU. Disable if it is slower.
     final class Session {
-        private var usable: Bool?
+        private(set) var usable: Bool?
+        private var checked = false
+        private(set) var acceleratedCalls = 0
         private let progress: (String) -> Void
         init(progress: @escaping (String) -> Void) { self.progress = progress }
 
+        // Called before reading an optional GPU-only inventory, so unsupported
+        // devices never pay for extra DEX decompression.
+        func prepare() -> Bool {
+            if checked { return usable != false }
+            checked = true
+            #if os(macOS) || os(Android)
+            let (fixture,test) = GPUByteSearch.fixture()
+            guard gpu(fixture, patterns: test) == 7 else {
+                usable = false
+                progress("GPU: недоступен или не прошёл контрольный тест; используется CPU.")
+                return false
+            }
+            return true
+            #else
+            usable = false
+            return false
+            #endif
+        }
+
         func mask(_ data: Data, patterns: [UInt32]) -> UInt32? {
-            guard data.count >= minimumBytes, usable != false else { return nil }
+            guard data.count >= minimumBytes, !patterns.isEmpty, patterns.count <= 32, prepare() else { return nil }
             if usable == nil {
-                let (fixture,test) = GPUByteSearch.fixture()
-                guard gpu(fixture, patterns: test) == 7 else {
-                    usable = false; progress("GPU: недоступен или не прошёл контрольный тест; используется CPU.")
-                    return nil
-                }
                 let start = ProcessInfo.processInfo.systemUptime
                 let result = gpu(data, patterns: patterns)
                 let gpuTime = ProcessInfo.processInfo.systemUptime - start
@@ -102,6 +118,7 @@ enum GPUByteSearch {
                     return reference
                 }
                 usable = true
+                acceleratedCalls += 1
                 progress(String(format: "GPU: поиск префиксов %.1f мс, CPU %.1f мс.", gpuTime*1000,cpuTime*1000))
                 return result
             }
@@ -111,6 +128,7 @@ enum GPUByteSearch {
             }
             let valid = patterns.count == 32 ? UInt32.max : (UInt32(1) << patterns.count) - 1
             guard result & ~valid == 0 else { usable = false; return nil }
+            acceleratedCalls += 1
             return result
         }
     }

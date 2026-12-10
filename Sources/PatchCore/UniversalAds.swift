@@ -249,7 +249,7 @@ enum UniversalAds {
                      verificationSource: rewritten,removedTelemetrySetup:cleanup.removed)
     }
 
-    static func expected(apk: URL, archive: APKArchive) throws -> [String: Int] {
+    static func expected(apk: URL, archive: APKArchive, observeDEX: (String, Data) -> Void = { _,_ in }) throws -> [String: Int] {
         let names = archive.dex.sorted()
         guard !names.isEmpty, names.count <= 64 else { throw invalid }
         var result: [String: Int] = [:]
@@ -268,6 +268,7 @@ enum UniversalAds {
                   count == 0 || (offset >= 112 && offset % 4 == 0) else { throw invalid }
             let folder = name == "classes.dex" ? "smali" : "smali_" + String(name.dropLast(4))
             result[folder] = count
+            observeDEX(name, data)
         }
         guard result.values.reduce(0,+) <= 200_000 else { throw invalid }
         return result

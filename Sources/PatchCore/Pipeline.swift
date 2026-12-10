@@ -275,10 +275,15 @@ public enum Pipeline {
             activity("2ГИС: рассчитан экспериментальный план. Совпадение сигнатур не подтверждает работу Android.")
         }
         event(1, "Поиск в Smali: \(selected.count) категорий · \(RuleCatalog.entries.filter { selected.contains($0.patch) }.count) правил каталога; динамические точки подсчитываются при сканировании…")
+        // The extra binary inventory is profile-independent, bounded, and
+        // read-only. The ordinary structural analysis always runs in full.
+        let dexGPU = analysis ? GPUDEXInventory(expected: inventory.dex.count, log: { activity($0) }) : nil
         var report: Report
         if let adSHA {
             guard try GISNativePlan.digestFile(input) == adSHA else { throw PatchError("Исходный APK изменился во время декомпиляции.") }
-            let expected = try UniversalAds.expected(apk: input, archive: inventory)
+            let expected = try UniversalAds.expected(apk: input, archive: inventory, observeDEX: { name, data in
+                dexGPU?.observe(name, data: data)
+            })
             activity("Универсальный анализ рекламы, SDK и признаков сбора данных…")
             let ads = try UniversalAds.run(root: decoded, expected: expected, identity: identity, sha: adSHA, apply: !analysis, categories: analysis ? Set(UniversalModification.allCases) : universalCategories, archive: inventory, sourceAPK: input, nativeProgress: { done,total in
                 activity("Приватность: нативные библиотеки и ресурсы \(done)/\(total)")
@@ -303,6 +308,12 @@ public enum Pipeline {
             report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources, allowSplitBase: allowSplitBase, referenceNeutralListDirectories: neutralDirectories) { scanned, matches, message in
                 activity(message, scanned: scanned, matches: matches)
             }
+        }
+        if let dexGPU {
+            if !universalAds {
+                try dexGPU.scan(apk: input, archive: inventory) { try runtime.checkCancellation() }
+            }
+            report.gpuDEXAudit = dexGPU.result
         }
         if !allowSplitBase && (profile == .maxMessenger || (!analysis && report.canPublish)) {
             activity("Проверка сертификатов исходного APK…")

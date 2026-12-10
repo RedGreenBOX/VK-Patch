@@ -222,6 +222,7 @@ public struct Report: Codable, Sendable {
     public internal(set) var gisMusicPruning: GISMusicPruningResult? = nil
     public internal(set) var arm64Only: Bool? = nil
     public internal(set) var universalAds: UniversalAdReport? = nil
+    public internal(set) var gpuDEXAudit: GPUDEXAudit? = nil
     public internal(set) var maxPrivacyAudit: MAXPrivacyAudit? = nil
     public internal(set) var maxMethodAudit: MAXMethodAudit? = nil
     public internal(set) var maxDEXVerification: MAXDEXVerificationResult? = nil
@@ -296,7 +297,7 @@ public struct Report: Codable, Sendable {
         return lines
     }
     public var diagnosticLines: [String] {
-        if let universalAds { return [analysisSummary] + universalAds.lines + signingLines + (maxPrivacyAudit?.lines ?? []) }
+        if let universalAds { return [analysisSummary] + universalAds.lines + signingLines + (maxPrivacyAudit?.lines ?? []) + (gpuDEXAudit?.lines ?? []) }
         var lines = [analysisSummary,
                      "Проверено файлов: \(scannedFiles) · Пропущено: \(skippedFiles) · Кандидатов: \(candidates.count)"]
         for item in compatibility {
@@ -320,6 +321,7 @@ public struct Report: Codable, Sendable {
             lines.append("Патчи не записаны.")
         }
         lines += signingLines
+        if let gpuDEXAudit { lines += gpuDEXAudit.lines }
         if let maxPrivacyAudit { lines += maxPrivacyAudit.lines }
         if let maxMethodAudit { lines += maxMethodAudit.lines }
         if let maxDEXVerification { lines += maxDEXVerification.lines }
