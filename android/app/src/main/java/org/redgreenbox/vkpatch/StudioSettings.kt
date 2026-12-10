@@ -63,7 +63,7 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
                                     Column { Text((model.memoryBytes / 1073741824L).toString()+" ГБ",fontWeight = FontWeight.SemiBold); Text("ОЗУ",style = MaterialTheme.typography.bodySmall) }
                                     Column { Text(model.effectiveWorkers.toString(),fontWeight = FontWeight.SemiBold); Text("Лимит потоков",style = MaterialTheme.typography.bodySmall) }
                                 }
-                                Text("Память ART: ${model.heapBytes / 1048576} МиБ. Число ядер и число рабочих потоков — разные показатели. Swift ограничивает потоки по ОЗУ, Smali дополнительно снижает их при нехватке памяти.", style = MaterialTheme.typography.bodySmall)
+                                Text("Память ART: ${model.heapBytes / 1048576} МиБ · обычный класс ${model.normalHeapMiB} МиБ · расширенный ${model.largeHeapMiB} МиБ. Запрошен увеличенный heap; фактический предел определяет Android. Параллелизм адаптируется к свободной памяти.", style = MaterialTheme.typography.bodySmall)
                             }
                             SettingsPanel("Ресурсы APK") {
                                 Text("Распознавание и чтение ресурсов выполняет Swift-ядро.")

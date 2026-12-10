@@ -19,6 +19,21 @@ internal object AndroidWorkerPolicy {
         return if (requested == 0) max else requested.coerceIn(1, max)
     }
 
+    // Use real ART headroom, not the requested largeHeap memory class.
+    // No swap, forced GC, system property changes or arbitrary native allocations.
+    fun dexReadLimit(heapMax: Long, heapUsed: Long): Long {
+        val maximum = heapMax.coerceAtLeast(0)
+        val headroom = maximum - heapUsed.coerceIn(0, maximum)
+        val reserve = maxOf(32 * MIB, maximum / 8)
+        return minOf(128 * MIB, maximum / 4, (headroom - reserve).coerceAtLeast(0))
+    }
+    fun operationLimit(requested: Int, available: Long, lowMemory: Boolean): Int {
+        val cap = requested.coerceIn(1, MAX_WORKERS)
+        if (lowMemory) return 1
+        val budget = (available.coerceAtLeast(0) - 256 * MIB).coerceAtLeast(0)
+        return minOf(cap.toLong(), (budget / (128 * MIB)).coerceAtLeast(1)).toInt()
+    }
+
     // One partition at a time; bound concurrent class workers by heap headroom.
     // These are estimates, not an assurance against allocation failure.
     fun dexLimit(requested: Int, processors: Int, heapMax: Long, heapUsed: Long, dexBytes: Long): Int {

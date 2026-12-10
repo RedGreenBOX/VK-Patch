@@ -76,9 +76,11 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean(key,value).apply()
     }
     val cpuCount = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
-    val memoryBytes = ActivityManager.MemoryInfo().also {
-        (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it)
-    }.totalMem
+    private val memoryManager = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+    private fun memoryInfo() = ActivityManager.MemoryInfo().also { memoryManager.getMemoryInfo(it) }
+    val memoryBytes = memoryInfo().totalMem
+    val normalHeapMiB get() = memoryManager.memoryClass
+    val largeHeapMiB get() = memoryManager.largeMemoryClass
     val maxWorkers = AndroidWorkerPolicy.scanLimit(cpuCount, memoryBytes)
     val heapBytes get() = Runtime.getRuntime().maxMemory()
     var workers by mutableIntStateOf(prefs.getInt("workers",0).let { if (it == 0) 0 else it.coerceIn(1, maxWorkers) })
@@ -473,7 +475,8 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         if (!modify && isGis) gisOptions = gisOptions.copy(dynamic = false, arm64 = gisOptions.arm64 && gisFixed)
             .normalized(source?.supportedNative == true,false,source?.knownBuild == true)
         val selection = selected.toSet()
-        val workerLimit = effectiveWorkers
+        val memory = memoryInfo()
+        val workerLimit = AndroidWorkerPolicy.operationLimit(effectiveWorkers, memory.availMem, memory.lowMemory)
         busy = true
         error = null
         discardOutput()
@@ -484,7 +487,8 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         startedAt = SystemClock.elapsedRealtime()
         status = if (modify) "Подготовка модификации…" else "Подготовка анализа…"
         log(status, JournalLevel.STAGE)
-        log("CPU: $cpuCount · предел потоков: $workerLimit · Java heap: ${heapBytes / 1048576} МиБ. Smali адаптирует число потоков к памяти.")
+        log("CPU: $cpuCount · предел потоков: $workerLimit из $effectiveWorkers · Java heap: ${heapBytes / 1048576} МиБ (обычный класс: $normalHeapMiB, расширенный: $largeHeapMiB).")
+        log("ОЗУ доступно системе: ${memory.availMem / 1048576} МиБ · низкая память: ${memory.lowMemory}. Smali адаптирует потоки по фактической памяти.")
         log("Android JNI: подготовка приватного запроса ядра…")
         viewModelScope.launch {
             var target: File? = null

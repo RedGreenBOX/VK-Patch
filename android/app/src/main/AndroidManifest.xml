@@ -8,7 +8,7 @@
         <package android:name="ru.oneme.app"/>
         <package android:name="com.yandex.browser"/>
     </queries>
-    <application android:label="VK Patch Studio" android:allowBackup="false" android:usesCleartextTraffic="false" android:supportsRtl="true" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/Theme.VKPatchStudio">
+    <application android:largeHeap="true" android:label="VK Patch Studio" android:allowBackup="false" android:usesCleartextTraffic="false" android:supportsRtl="true" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/Theme.VKPatchStudio">
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.updates" android:exported="false"
             android:grantUriPermissions="true">

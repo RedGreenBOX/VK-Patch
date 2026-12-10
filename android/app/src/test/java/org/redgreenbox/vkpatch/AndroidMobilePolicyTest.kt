@@ -22,6 +22,17 @@ class AndroidMobilePolicyTest {
         assertEquals(2, AndroidWorkerPolicy.dexLimit(8,2,1024*mib,128*mib,16*mib))
         assertEquals(1, AndroidWorkerPolicy.dexLimit(1,8,1024*mib,128*mib,16*mib))
     }
+    @Test fun memoryPolicyUsesActualHeapAndSystemHeadroom() {
+        assertEquals(128*mib, AndroidWorkerPolicy.dexReadLimit(1024*mib,128*mib))
+        assertEquals(64*mib, AndroidWorkerPolicy.dexReadLimit(256*mib,128*mib))
+        assertEquals(16*mib, AndroidWorkerPolicy.dexReadLimit(256*mib,208*mib))
+        assertEquals(0L, AndroidWorkerPolicy.dexReadLimit(256*mib,250*mib))
+        assertEquals(0L, AndroidWorkerPolicy.dexReadLimit(-1,0))
+        assertEquals(8, AndroidWorkerPolicy.operationLimit(8,2048*mib,false))
+        assertEquals(2, AndroidWorkerPolicy.operationLimit(8,512*mib,false))
+        assertEquals(1, AndroidWorkerPolicy.operationLimit(8,2048*mib,true))
+        assertEquals(1, AndroidWorkerPolicy.operationLimit(8,0,false))
+    }
     @Test fun hostedFixtureContainsRealDexAndManifest() {
         val root = Files.createTempDirectory("host-fixture").toFile()
         try {

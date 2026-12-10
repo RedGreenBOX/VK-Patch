@@ -45,6 +45,12 @@ internal class AndroidDexTools {
     // Allocate exactly the validated expanded size. Avoid a disk round trip
     // and the temporary growing ByteArrayOutputStream in fromInputStream.
     private fun readDex(zip: ZipFile, entry: ZipEntry): ByteArray {
+        val runtime = Runtime.getRuntime()
+        val limit = AndroidWorkerPolicy.dexReadLimit(runtime.maxMemory(), runtime.totalMemory() - runtime.freeMemory())
+        require(entry.size <= limit) {
+            "Недостаточно свободной памяти ART для DEX: " + entry.name +
+                " · требуется " + (entry.size / 1048576) + " МиБ · безопасный предел " + (limit / 1048576) + " МиБ. Закройте другие приложения или повторите обработку."
+        }
         require(entry.size in 8..maxDex && entry.crc in 0..0xffffffffL) {
             "DEX превышает безопасный лимит памяти или имеет неверный размер: " + entry.name
         }
