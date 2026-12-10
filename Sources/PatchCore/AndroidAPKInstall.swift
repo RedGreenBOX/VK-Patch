@@ -16,6 +16,28 @@ public enum AndroidAPKInstall {
               let version = details.identity.versionCode, !version.isEmpty else { throw invalid }
     }
 
+    // Only report known package-manager failure codes; don't expose arbitrary
+    // device output or infer a signature conflict from a generic refusal.
+    static func failure(_ output: String) -> String? {
+        let codes: [(String, String)] = [
+            ("INSTALL_FAILED_UPDATE_INCOMPATIBLE", "Несовместимая подпись или история сертификатов уже установленного пакета."),
+            ("INSTALL_FAILED_SHARED_USER_INCOMPATIBLE", "Несовместимая подпись общего UID."),
+            ("INSTALL_FAILED_CONFLICTING_PROVIDER", "Конфликт authority зарегистрированного ContentProvider."),
+            ("INSTALL_FAILED_DUPLICATE_PERMISSION", "Другое приложение уже объявило несовместимое разрешение."),
+            ("INSTALL_FAILED_ALREADY_EXISTS", "Пакет уже установлен."),
+            ("INSTALL_FAILED_VERSION_DOWNGRADE", "Версия ниже установленной."),
+            ("INSTALL_FAILED_MISSING_SPLIT", "Отсутствует обязательный split APK."),
+            ("INSTALL_FAILED_NO_MATCHING_ABIS", "Нет библиотек для архитектуры устройства."),
+            ("INSTALL_FAILED_INSUFFICIENT_STORAGE", "Недостаточно места."),
+            ("INSTALL_FAILED_INVALID_APK", "Android отклонил структуру APK."),
+            ("INSTALL_PARSE_FAILED_NO_CERTIFICATES", "Android не подтвердил сертификаты APK.")
+        ]
+        for (code, message) in codes where output.contains(code) {
+            return code + ": " + message + " Данные не очищались."
+        }
+        return nil
+    }
+
     static func arguments(serial: String, path: String) -> [String] {
         // Android enforces signature compatibility and version policy.
         // Never uninstall, clear data, grant permissions or request downgrade.
@@ -45,7 +67,7 @@ public enum AndroidAPKInstall {
         let response = try runner(adb, arguments(serial: serial, path: copy.path))
         guard response.split(whereSeparator: \.isNewline).contains(where: { $0.trimmingCharacters(in: .whitespaces) == "Success" }),
               !response.contains("Failure") else {
-            throw PatchError("Android не подтвердил установку. Проверьте подпись, версию, ABI и свободное место. Данные не очищались.")
+            throw PatchError(failure(response) ?? "Android не подтвердил установку. Проверьте подпись, версию, ABI и свободное место. Данные не очищались.")
         }
         return .init(package: details.identity.package, versionCode: details.identity.versionCode!, sourceSHA256: sha)
     }

@@ -151,6 +151,37 @@ class AndroidDexToolsTest {
         assertFalse(output.exists())
     }
 
+    @Test fun analysisOnlySkipsOpaqueResourcesAndCannotRebuild() = temp { root ->
+        val input = File(root, "analysis.apk")
+        val primary = makeDex(root, "Primary")
+        val secondary = makeDex(root, "Secondary")
+        val manifest = byteArrayOf(3,0,8,0,8,0,0,0)
+        ZipOutputStream(input.outputStream()).use { zip ->
+            entry(zip, "classes.dex", primary)
+            entry(zip, "classes2.dex", secondary)
+            entry(zip, "AndroidManifest.xml", manifest, true)
+            entry(zip, "resources.arsc", ByteArray(4096))
+            entry(zip, "assets/example", ByteArray(8192))
+            entry(zip, "lib/arm64-v8a/libexample.so", ByteArray(4096), true)
+        }
+        val framework = File(root, "framework").apply { mkdir() }
+        val decoded = File(root, "decoded")
+        val tools = AndroidDexTools()
+        assertEquals(6, AndroidArchiveTools.verify(input))
+        val messages = mutableListOf<String>()
+        tools.decode(input, decoded, framework, 1, analysisOnly = true) { messages += it }
+        assertTrue(File(decoded, "smali/Primary.smali").isFile)
+        assertTrue(File(decoded, "smali_classes2/Secondary.smali").isFile)
+        assertArrayEquals(manifest, File(decoded, "AndroidManifest.xml").readBytes())
+        assertFalse(File(decoded, "resources.arsc").exists())
+        assertFalse(File(decoded, "assets").exists())
+        assertFalse(File(decoded, "lib").exists())
+        assertTrue(messages.any { it.contains("DEX 2/2") })
+        val output = File(root, "rebuilt.apk")
+        assertThrows(IllegalArgumentException::class.java) { tools.rebuild(decoded, output, framework, 1) }
+        assertFalse(output.exists())
+    }
+
     @Test fun rejectsRawSmaliPathCollision() = temp { root ->
         val input = File(root, "bad.apk")
         val dex = makeDex(root, "Primary")

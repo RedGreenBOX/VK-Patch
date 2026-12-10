@@ -47,16 +47,21 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                 "apktool" -> {
                     when {
                         args == listOf("v") -> log.appendText("VK-Patch raw Smali adapter 3.0.9 (experimental)\n")
-                        args.size == 9 && args[0] == "d" && args[1] == "--jobs" &&
-                            args[3] == "-p" && args[5] == "-o" && args[7] == "--no-res" -> {
-                            dexTools.decode(privateFile(args[8]), privateFile(args[6]), privateFile(args[4]), args[2].toInt()) {
+                        args.size in 9..10 && args[0] == "d" && args[1] == "--jobs" &&
+                            args[3] == "-p" && args[5] == "-o" && args[7] == "--no-res" &&
+                            (args.size == 9 || args[8] == "--analysis-only") -> {
+                            dexTools.decode(privateFile(args.last()), privateFile(args[6]), privateFile(args[4]), args[2].toInt(), analysisOnly = args.size == 10) {
                                 log.appendText(it + "\n")
+                                // HostCommandRunner emits its log only after the
+                                // synchronous call returns. Report DEX progress now.
+                                progress(JSONObject().put("kind", "activity").put("message", it))
                             }
                         }
                         args.size == 8 && args[0] == "b" && args[1] == "--jobs" &&
                             args[3] == "-p" && args[5] == "-o" -> {
                             dexTools.rebuild(privateFile(args[7]), privateFile(args[6]), privateFile(args[4]), args[2].toInt()) {
                                 log.appendText(it + "\n")
+                                progress(JSONObject().put("kind", "activity").put("message", it))
                             }
                         }
                         else -> error("Неподдерживаемая команда мобильного Smali-адаптера")

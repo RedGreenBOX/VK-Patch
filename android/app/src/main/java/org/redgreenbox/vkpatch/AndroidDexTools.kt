@@ -26,7 +26,7 @@ import java.util.zip.ZipOutputStream
 internal class AndroidDexTools {
     private data class Raw(val name: String, val method: Int, val size: Long, val crc: Long)
     private data class Dex(val name: String, val directory: String, val api: Int, val magic: ByteArray, val method: Int, val size: Long)
-    private data class Project(val root: File, val scratch: File, val raw: List<Raw>, val dex: List<Dex>)
+    private data class Project(val root: File, val scratch: File, val raw: List<Raw>, val dex: List<Dex>, val analysisOnly: Boolean)
     private var project: Project? = null
 
     private val maxDex: Long get() = minOf(128L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 4)
@@ -78,7 +78,7 @@ internal class AndroidDexTools {
         }
     }
 
-    fun decode(input: File, output: File, framework: File, jobs: Int, log: (String) -> Unit = {}) {
+    fun decode(input: File, output: File, framework: File, jobs: Int, analysisOnly: Boolean = false, log: (String) -> Unit = {}) {
         check(project == null && !output.exists() && framework.isDirectory)
         require(input.isFile)
         val root = output.canonicalFile
@@ -97,6 +97,9 @@ internal class AndroidDexTools {
                 require(dexEntries.any { it.name == "classes.dex" })
                 val reserved = dexEntries.map { dexDirectory(it.name)!! }.toSet()
                 var expanded = 0L
+                var finishedDex = 0
+                var skippedBytes = 0L
+                var skippedEntries = 0
                 for (entry in entries) {
                     require(entry.size >= 0 && entry.size < 0xffffffffL)
                     expanded += entry.size
@@ -115,6 +118,8 @@ internal class AndroidDexTools {
                     if (directory != null) {
                         require(entry.size in 1..maxDex) { "DEX превышает безопасный лимит памяти: " + name }
                         val source = File(scratch, name)
+                        val started = System.nanoTime()
+                        log("DEX " + (finishedDex + 1) + "/" + dexEntries.size + ": " + name + " · " + (entry.size / 1048576) + " МиБ")
                         try {
                             extract(zip, entry, source)
                             val magic = magic(source)
@@ -134,16 +139,25 @@ internal class AndroidDexTools {
                                 "Не удалось декомпилировать " + name
                             }
                             dex += Dex(name, directory, api, magic, entry.method, entry.size)
-                            log("DEX: " + name + " → " + directory)
+                            finishedDex++
+                            log("DEX " + finishedDex + "/" + dexEntries.size + ": " + name + " готов за " + ((System.nanoTime() - started) / 1000000000) + " с")
                         } finally { source.delete() }
                     } else if (!signature(name)) {
-                        extract(zip, entry, destination)
-                        raw += Raw(name, entry.method, entry.size, entry.crc)
+                        if (analysisOnly && name != "AndroidManifest.xml") {
+                            // The shared pipeline verified full CRC before this
+                            // read-only decode. Never omit any entry during modification.
+                            skippedBytes += entry.size
+                            skippedEntries++
+                        } else {
+                            extract(zip, entry, destination)
+                            raw += Raw(name, entry.method, entry.size, entry.crc)
+                        }
                     }
                 }
+                if (analysisOnly) log("Анализ: не распаковано " + skippedEntries + " ресурсов (" + (skippedBytes / 1048576) + " МиБ).")
             }
             require(raw.any { it.name == "AndroidManifest.xml" })
-            project = Project(root, scratch, raw, dex)
+            project = Project(root, scratch, raw, dex, analysisOnly)
             done = true
         } finally {
             if (!done) { scratch.deleteRecursively(); root.deleteRecursively() }
@@ -171,6 +185,7 @@ internal class AndroidDexTools {
 
     fun rebuild(decoded: File, output: File, framework: File, jobs: Int, log: (String) -> Unit = {}) {
         val p = project ?: error("Нет декомпилированного проекта")
+        require(!p.analysisOnly) { "Проект только для анализа: пересборка запрещена." }
         require(decoded.canonicalFile == p.root && p.scratch.parentFile?.canonicalFile == framework.canonicalFile)
         require(!output.exists() && output.parentFile?.isDirectory == true)
         val generated = mutableListOf<Pair<Dex, File>>()

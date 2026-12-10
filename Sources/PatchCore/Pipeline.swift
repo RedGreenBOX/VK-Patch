@@ -243,6 +243,15 @@ public enum Pipeline {
         event(0, "Декомпиляция APK…")
         var decodeArgs = ["d", "--jobs", String(jobs), "-p", framework.path, "-o", decoded.path]
         if preserveResources { decodeArgs.append("--no-res") }
+        #if os(Android)
+        // The mobile host can avoid writing opaque resources in a read-only
+        // profile analysis. Full CRC verification above still covers all entries.
+        // GIS and universal audits depend on decoded native/resource files.
+        if analysis && profile != .gis && !universalAds {
+            decodeArgs.append("--analysis-only")
+            activity("Android: анализ DEX и манифеста без распаковки неизменяемых ресурсов.")
+        }
+        #endif
         decodeArgs.append(input.path)
         _ = try run(tools.apktool, decodeArgs, 1)
         if !identity.knownBuild && !removedARM32.isEmpty && dynamicNativeSHA == nil {
@@ -285,9 +294,11 @@ public enum Pipeline {
                 activity(message, scanned: scanned, matches: matches)
             }
         }
-        if profile == .maxMessenger && !allowSplitBase {
-            activity("MAX: проверка сертификатов исходного APK…")
+        if !allowSplitBase && (profile == .maxMessenger || (!analysis && report.canPublish)) {
+            activity("Проверка сертификатов исходного APK…")
             report.sourceSigning = APKSigningAudit.read(input, tools: tools, log: root.appendingPathComponent("source-signing.log"), runtime: runtime)
+        }
+        if profile == .maxMessenger && !allowSplitBase {
             if analysis {
                 activity("MAX: инвентаризация именованных SDK и компонентов манифеста…")
                 report.maxPrivacyAudit = MAXPrivacyScanner.inspect(input, archive: inventory)
@@ -470,13 +481,12 @@ public enum Pipeline {
         _ = try run(tools.apksigner, ["sign", "--ks", key.path, "--ks-key-alias", "vkpatch", "--ks-pass", "pass:android", "--key-pass", "pass:android", "--out", signed.path, aligned.path], 6)
         event(6, "Проверка подписи и выравнивания…")
         let signingOutput = try run(tools.apksigner, ["verify", "--verbose", "--print-certs", signed.path], 7, captureOutput: true)
-        if profile == .maxMessenger && !allowSplitBase {
-            // Verification is still mandatory. A changed output format should
-            // not be mistaken for an identified signer.
+        // All standalone APKs get the same certificate comparison, not only MAX.
+        if !allowSplitBase {
             do { report.resultSigning = try APKSigningAudit.parseVerified(signingOutput) }
             catch { report.resultSigning = .init(verified: false, currentSigners: [], error: error.localizedDescription) }
             if let resultSigning = report.resultSigning, report.sourceSigning?.sameCurrentSigners(as: resultSigning) == false {
-                activity("MAX: текущие сертификаты исходного и итогового APK различаются. Вход на сервер не проверен.")
+                activity("Сертификаты исходного и итогового APK различаются. Обновить установленный оригинал этим APK нельзя; требуется совместимая подпись. Данные не удалялись.")
             }
         }
         _ = try run(tools.zipalign, ["-c", "-P", "16", "4", signed.path], 8)

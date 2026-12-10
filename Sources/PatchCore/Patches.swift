@@ -289,7 +289,7 @@ public struct Report: Codable, Sendable {
         if let resultSigning {
             lines += ["Итоговый APK:"] + resultSigning.lines
             if let same = sourceSigning?.sameCurrentSigners(as: resultSigning) {
-                lines.append(same ? "Текущие сертификаты совпадают." : "Текущие сертификаты различаются.")
+                lines.append(same ? "Текущие сертификаты совпадают." : "Текущие сертификаты различаются. Обновление установленного оригинала с другой подписью невозможно без совместимой истории ключей.")
             } else { lines.append("Сравнение сертификатов не подтверждено.") }
         }
         if !lines.isEmpty { lines.append("Не проверяет вход, ротацию ключей и политику обновления Android.") }

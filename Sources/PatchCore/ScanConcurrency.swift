@@ -28,7 +28,7 @@ public enum ScanConcurrency {
         }
         guard status == KERN_SUCCESS else { return nil }
         return (UInt64(stats.free_count) + UInt64(stats.inactive_count)) * UInt64(getpagesize())
-        #elseif os(Linux)
+        #elseif os(Linux) || os(Android)
         guard let info = try? String(contentsOfFile: "/proc/meminfo", encoding: .utf8),
               let line = info.split(separator: "\n").first(where: { $0.hasPrefix("MemAvailable:") }),
               let kib = line.split(whereSeparator: \.isWhitespace).dropFirst().first.flatMap({ UInt64($0) }),

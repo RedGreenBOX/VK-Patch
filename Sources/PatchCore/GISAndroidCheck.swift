@@ -78,7 +78,8 @@ public enum GISAndroidCheck {
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = args
         process.standardOutput = handle
-        process.standardError = FileHandle.nullDevice
+        let installing = args.count > 2 && args[2] == "install"
+        process.standardError = installing ? handle : FileHandle.nullDevice
         do { try process.run() } catch { throw PatchError("Не удалось запустить adb.") }
         let limit = 8 * 1024 * 1024
         let deadline = ProcessInfo.processInfo.systemUptime + (args.count > 2 && args[2] == "install" ? 300 : 30)
@@ -96,10 +97,13 @@ public enum GISAndroidCheck {
             Thread.sleep(forTimeInterval: 0.05)
         }
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw PatchError("Команда ADB завершилась ошибкой. Проверьте подключение и разрешения.") }
         guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= limit else { throw invalid }
         let data = try Data(contentsOf: file)
         guard data.count <= limit, let output = String(data: data, encoding: .utf8) else { throw invalid }
+        guard process.terminationStatus == 0 else {
+            if installing, let detail = AndroidAPKInstall.failure(output) { throw PatchError(detail) }
+            throw PatchError("Команда ADB завершилась ошибкой. Проверьте подключение и разрешения.")
+        }
         return output
         #endif
     }

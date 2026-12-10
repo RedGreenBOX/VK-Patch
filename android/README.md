@@ -238,3 +238,13 @@ prerelease. CI debug certificates can change; in-place installation is not
 guaranteed. The in-app updater continues to use only the persistently signed
 `android-dev` channel. Do not uninstall the existing app merely to bypass a
 certificate mismatch: private signing keys and settings can be lost.
+
+## Read-only Android analysis
+
+For standard profile analysis except 2GIS, the full ZIP CRC check still runs,
+then only DEX partitions and the binary manifest are extracted. Opaque resources
+are not written; the analysis-only project cannot be rebuilt. 2GIS and universal
+privacy audits retain the full extraction because they inspect native/resource
+files. DEX decode and rebuild report progress during the mobile host call.
+Standalone modification reports source and result certificate fingerprints;
+ADB installation reports known package-manager conflict codes without deleting data.

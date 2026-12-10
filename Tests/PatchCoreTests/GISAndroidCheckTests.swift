@@ -117,4 +117,12 @@ final class GISAndroidCheckTests: XCTestCase {
         XCTAssertFalse(mismatch.comparableConditions)
         XCTAssertNil(mismatch.averagePSSDeltaKiB)
     }
+    func testInstallFailureClassification() {
+        XCTAssertTrue(AndroidAPKInstall.failure("adb: failed to install: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]")?.contains("Несовместимая подпись") == true)
+        XCTAssertTrue(AndroidAPKInstall.failure("Failure [INSTALL_FAILED_CONFLICTING_PROVIDER]")?.contains("ContentProvider") == true)
+        XCTAssertTrue(AndroidAPKInstall.failure("Failure [INSTALL_FAILED_DUPLICATE_PERMISSION]")?.contains("разрешение") == true)
+        XCTAssertNil(AndroidAPKInstall.failure("device offline"))
+        XCTAssertNil(AndroidAPKInstall.failure("Success"))
+    }
+
 }
