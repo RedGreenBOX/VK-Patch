@@ -88,7 +88,8 @@ object NativeCore {
             check(modified.getJSONObject("summary").optBoolean("canPublish") && candidate.isFile) {
                 "Сквозной тест: не получен проверенный APK"
             }
-            check(stages.containsAll(setOf(1,2,3,4,5,6,7,8))) { "Сквозной тест: отсутствуют этапы обработки" }
+            // Core progress indices are zero-based; completion is the verified response.
+            check(stages.containsAll(0..7)) { "Сквозной тест: отсутствуют этапы обработки: " + ((0..7).toSet() - stages).sorted() }
             AndroidComponentChecks.hostedFixtureResult(candidate, folder)
             return "JNI: проверены запросы, отказ внешнего пути и полный цикл тестового APK — анализ, DEX, подпись, CRC и результат."
         } finally { folder.deleteRecursively() }
