@@ -17,7 +17,7 @@ public struct BinaryRuleAudit: Codable, Sendable {
     public var partitions = 0
     public var expectedPartitions: Int
     public var error: String? = nil
-    public var complete: Bool { error == nil && partitions == expectedPartitions }
+    public var complete: Bool { error == nil && expectedPartitions > 0 && partitions == expectedPartitions }
     public var missing: [String] {
         complete ? Array(Set(expected).subtracting(sites.map(\.ruleID))).sorted() : []
     }
@@ -42,7 +42,7 @@ enum BinaryRuleScanner {
                   owners.contains(exact.owner), result.updateValue(rule.ruleID, forKey: rule.ruleID) == nil else { return nil }
         }
         guard !result.isEmpty else { return nil }
-        for (alias, canonical) in VK62293Aliases.canonical where result[canonical] != nil {
+        for (alias, canonical) in PrivacyProfile.aliases where result[canonical] != nil {
             guard let split = alias.range(of: "->"), owners.contains(String(alias[..<split.lowerBound])),
                   result.updateValue(canonical, forKey: alias) == nil else { return nil }
         }
@@ -54,13 +54,15 @@ enum BinaryRuleScanner {
                      progress: (Int,Int) -> Void) throws -> BinaryRuleAudit {
         let names = archive.dex.sorted()
         var audit = BinaryRuleAudit(expected: Set(identities.values).sorted(), expectedPartitions: names.count)
-        guard !names.isEmpty, names.count <= 64 else {
-            audit.error = "Число DEX вне бюджета"; return audit
+        guard !names.isEmpty, names.count <= 64,
+              !archive.entries.keys.contains(where: { $0.hasSuffix(".dex") && !APKArchive.isDex($0) }) else {
+            audit.error = "Число или расположение DEX вне проверенного формата"; return audit
         }
         let owners = Set(identities.keys.compactMap { key in
             key.range(of: "->").map { String(key[..<$0.lowerBound]) }
         })
         var seenClasses = Set<String>(), seenSites = Set<String>()
+        var classCount = 0
         var bytes: UInt64 = 512 * 1024 * 1024
         var words = 8_000_000
         for name in names {
@@ -73,7 +75,7 @@ enum BinaryRuleScanner {
                 var duplicate = false
                 var indices: [String:Int] = [:]
                 var visited = 0
-                _ = try GISMusicDEX.inspect(data, name: name, visitClass: { owner in
+                let info = try GISMusicDEX.inspect(data, name: name, visitClass: { owner in
                     if owners.contains(owner), !seenClasses.insert(owner).inserted { duplicate = true }
                 }, visitMethod: { key, method in
                     visited += 1
@@ -95,6 +97,7 @@ enum BinaryRuleScanner {
                     audit.sites[i].invokes = body.calls.count + body.dynamic
                 }, dependencyCodeFilter: { identities[$0] != nil })
                 guard !duplicate else { throw PatchError("Повторное объявление целевого класса") }
+                classCount += info.classCount
                 audit.partitions += 1
                 progress(audit.partitions,names.count)
             } catch {
@@ -103,6 +106,7 @@ enum BinaryRuleScanner {
                 break
             }
         }
+        if classCount == 0 && audit.error == nil { audit.error = "В DEX отсутствуют классы" }
         return audit
     }
 }

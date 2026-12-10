@@ -1129,6 +1129,43 @@ extension PatchCoreTests {
         XCTAssertEqual(try APKInspector.identify(archive).profile, .video)
     }
 
+    func testBinaryNegativeCatalogPathDoesNotRequireApktool() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try binaryManifest(package: ApplicationProfile.vk.rawValue).write(to: root.appendingPathComponent("AndroidManifest.xml"))
+        // Minimal class_def with no class_data_item: a real declaration
+        // unrelated to the selected catalog, not a byte-string search.
+        let name = "Lexample/Other;"
+        var dex = Data(repeating: 0, count: 152)
+        func put(_ value: UInt32, _ offset: Int) {
+            var word = value.littleEndian
+            withUnsafeBytes(of: &word) { dex.replaceSubrange(offset..<(offset+4), with: $0) }
+        }
+        dex.replaceSubrange(0..<8,with:[0x64,0x65,0x78,0x0a,0x30,0x33,0x35,0])
+        put(112,36); put(0x12345678,40)
+        put(1,56); put(112,60); put(1,64); put(116,68)
+        put(1,96); put(120,100)
+        put(UInt32(dex.count),112); put(0,116); put(0,120); put(.max,128)
+        dex.append(UInt8(name.utf16.count)); dex.append(contentsOf:name.utf8); dex.append(0)
+        put(UInt32(dex.count),32)
+        try dex.write(to:root.appendingPathComponent("classes.dex"))
+        let apk = root.appendingPathComponent("input.apk")
+        let zip = Process()
+        zip.executableURL = URL(fileURLWithPath:"/usr/bin/zip")
+        zip.currentDirectoryURL = root
+        zip.arguments = ["-q",apk.path,"AndroidManifest.xml","classes.dex"]
+        try zip.run(); zip.waitUntilExit()
+        XCTAssertEqual(zip.terminationStatus,0)
+        let tools = Tools(apktool:"",zipalign:"",apksigner:"",keytool:"")
+        let report = try Pipeline.run(input:apk,output:nil,selected:[.telemetry],tools:tools) { _ in }
+        XCTAssertEqual(report.binaryRuleAudit?.complete,true)
+        XCTAssertEqual(report.binaryRuleAudit?.sites.count,0)
+        XCTAssertEqual(report.binaryRuleAudit?.missing.count,CompatibilityCatalog.expected(.telemetry).count)
+        XCTAssertFalse(report.canApply)
+        XCTAssertEqual(report.scannedFiles,0)
+    }
+
     func testAPKIdentityMismatchFailsBeforeScan() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)

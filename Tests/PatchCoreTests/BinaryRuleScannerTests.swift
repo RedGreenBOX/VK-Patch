@@ -10,6 +10,9 @@ final class BinaryRuleScannerTests: XCTestCase {
         let alias = "Lcom/google/firebase/crashlytics/FirebaseCrashlytics;->recordException(Ljava/lang/Throwable;Lxsna/aip;)V"
         XCTAssertEqual(ids[alias], VK62293Aliases.canonical[alias])
         XCTAssertEqual(Set(ids.values), CompatibilityCatalog.expected(.telemetry))
+        for (alias, canonical) in PrivacyProfile.aliases where ids[canonical] != nil {
+            XCTAssertEqual(ids[alias],canonical,alias)
+        }
         XCTAssertNil(BinaryRuleScanner.identities(selected: selected, owners: []))
     }
 
