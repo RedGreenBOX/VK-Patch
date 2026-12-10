@@ -14,6 +14,7 @@ enum class JournalFilter(val title: String) {
 data class JournalEntry(val id: Long, val timestamp: String, val text: String, val level: JournalLevel)
 internal object JournalPolicy {
     const val FONT_SP = 11
+    const val AUTO_PREVIEW_MS = 4000L
     fun lines(text: String): List<String> {
         if (text.isEmpty()) return emptyList()
         val parts = text.replace("\r\n", "\n").replace('\r', '\n').split('\n')

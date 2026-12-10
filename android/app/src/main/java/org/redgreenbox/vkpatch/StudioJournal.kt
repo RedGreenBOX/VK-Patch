@@ -68,7 +68,7 @@ private fun JournalRow(entry: JournalEntry, timestamps: Boolean, highlighted: Bo
         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.Top) {
         if (timestamps) Text(entry.timestamp, color = scheme.onSurfaceVariant,
             fontFamily = FontFamily.Monospace, fontSize = fontSize.sp, lineHeight = (fontSize + 3).sp)
-        Text(marker(entry.level), color = levelColor(entry.level), fontFamily = FontFamily.Monospace,
+        Text(marker(entry.level), modifier = Modifier.width(14.dp), color = levelColor(entry.level), fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold, fontSize = fontSize.sp, lineHeight = (fontSize + 3).sp)
         Text(entry.text, modifier = Modifier.weight(1f), color = levelColor(entry.level),
             fontFamily = FontFamily.Monospace, fontSize = fontSize.sp, lineHeight = (fontSize + 3).sp,
@@ -230,17 +230,15 @@ internal fun CollapsibleJournal(model: StudioModel, viewport: JournalViewport, e
                 Text(if (expanded && !compact && !fullscreen) "▾" else "▸", color = scheme.primary)
                 Text("Журнал · ${model.journal.size}", fontWeight = FontWeight.SemiBold)
             }
-            AnimatedVisibility(expanded || compact, enter = fadeIn(tween(220)) + expandHorizontally(tween(320)),
-                exit = fadeOut(tween(180)) + shrinkHorizontally(tween(320))) {
-                TextButton(onClick = open) { Text("На весь экран") }
-            }
+            // Keep the header width stable while the panel changes height.
+            TextButton(onClick = open) { Text("На весь экран", maxLines = 1) }
         }
         // Only one LazyColumn is mounted at a time (inline or fullscreen).
         // Size animation is confined to this bounded panel, not the footer.
         if (!compact && !fullscreen) {
             AnimatedVisibility(visible = expanded,
-                enter = fadeIn(tween(320)) + expandVertically(tween(320, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(220)) + shrinkVertically(tween(320, easing = FastOutSlowInEasing))) {
+                enter = fadeIn(tween(220)) + expandVertically(tween(320, easing = FastOutSlowInEasing), expandFrom = Alignment.Top),
+                exit = fadeOut(tween(180)) + shrinkVertically(tween(320, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top)) {
                 JournalContent(model, viewport, save, Modifier.fillMaxWidth().height(height), live = expanded)
             }
         }

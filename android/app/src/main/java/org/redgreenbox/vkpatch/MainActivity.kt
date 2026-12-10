@@ -94,12 +94,27 @@ private fun Studio(model: StudioModel, window: Window) {
         var settings by rememberSaveable { mutableStateOf(false) }
         var journalOpen by rememberSaveable { mutableStateOf(false) }
         var journalExpanded by rememberSaveable { mutableStateOf(false) }
+        var journalPreview by remember { mutableStateOf(false) }
+        var previewConsumedAt by rememberSaveable { mutableStateOf<Long?>(null) }
         val workspaceScroll = rememberScrollState()
         val journalViewport = rememberJournalViewport(model)
         LaunchedEffect(model.source) {
             workspaceScroll.scrollTo(0)
             journalExpanded = false
             journalOpen = false
+            journalPreview = false
+        }
+        LaunchedEffect(model.startedAt, model.busy) {
+            val started = model.startedAt
+            if (started == null || !model.busy) {
+                journalPreview = false
+            } else if (previewConsumedAt != started) {
+                previewConsumedAt = started
+                journalPreview = true
+                delay(JournalPolicy.AUTO_PREVIEW_MS)
+                // A manual opening is persistent; only the automatic preview expires.
+                journalPreview = false
+            }
         }
         LaunchedEffect(model.busy) {
             if (model.busy) workspaceScroll.scrollTo(0)
@@ -172,7 +187,7 @@ private fun Studio(model: StudioModel, window: Window) {
                             BoxWithConstraints(Modifier.fillMaxSize()) {
                                 // Reserve space for the entire journal panel, including tabs and tools.
                                 // Never enforce a minimum height larger than the available workspace.
-                                val journalHeight = (maxHeight * 0.43f).coerceAtMost(300.dp)
+                                val journalHeight = ((maxHeight * 0.43f).coerceAtMost(348.dp) - 48.dp).coerceAtLeast(0.dp)
                                 val compactJournal = maxHeight < 340.dp
                                 Column(Modifier.fillMaxSize().studioPanel(RoundedCornerShape(22.dp))) {
                                     Column(Modifier.weight(1f).fillMaxWidth()
@@ -286,10 +301,14 @@ private fun Studio(model: StudioModel, window: Window) {
                 }
                                     HorizontalDivider(color = colors.outlineVariant)
                                     CollapsibleJournal(model, viewport = journalViewport,
-                                        expanded = journalExpanded,
+                                        expanded = journalExpanded || journalPreview,
                                         fullscreen = journalOpen, compact = compactJournal, height = journalHeight,
-                                        toggle = { if (compactJournal) journalOpen = true else journalExpanded = !journalExpanded },
-                                        open = { journalOpen = true },
+                                        toggle = {
+                                            if (compactJournal) journalOpen = true
+                                            else journalExpanded = !(journalExpanded || journalPreview)
+                                            journalPreview = false
+                                        },
+                                        open = { journalPreview = false; journalOpen = true },
                                         save = { saveLog.launch("VK-Patch.log") })
                                 }
                             }
