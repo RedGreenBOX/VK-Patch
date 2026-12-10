@@ -126,7 +126,7 @@ private fun Studio(model: StudioModel, window: Window) {
                             Wordmark(compact = true)
                         }
                         TextButton(onClick = { updates = true },enabled = !model.locked,contentPadding = PaddingValues(0.dp)) {
-                            Text("Версия и обновления", color = colors.primary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            Text("Сборка ${model.installedBuild} · Обновления", color = colors.primary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                         }
                     }
                     IconButton(onClick = { diagnostics = true },enabled = !model.locked,
@@ -139,7 +139,8 @@ private fun Studio(model: StudioModel, window: Window) {
                     }
                 }
                 AnimatedContent(
-                    targetState = model.source != null,
+                    targetState = model.source,
+                    contentKey = { it != null },
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     transitionSpec = {
                         (fadeIn(tween(320, easing = FastOutSlowInEasing)) +
@@ -148,12 +149,11 @@ private fun Studio(model: StudioModel, window: Window) {
                             .using(SizeTransform(clip = true))
                     },
                     label = "welcome-workspace"
-                ) { hasSource ->
-                    if (!hasSource) {
+                ) { source ->
+                    if (source == null) {
                         WelcomeScreen(model) { pick.launch(arrayOf("*/*")) }
                     } else {
-                        val source = model.source
-                        if (source != null) {
+                        run {
                             BoxWithConstraints(Modifier.fillMaxSize()) {
                                 // Reserve space for the entire journal panel, including tabs and tools.
                                 // Never enforce a minimum height larger than the available workspace.
@@ -256,8 +256,8 @@ private fun Studio(model: StudioModel, window: Window) {
                 }
                                     HorizontalDivider(color = colors.outlineVariant)
                                     CollapsibleJournal(model, viewport = journalViewport,
-                                        expanded = journalExpanded && !compactJournal && !journalOpen,
-                                        compact = compactJournal, height = journalHeight,
+                                        expanded = journalExpanded,
+                                        fullscreen = journalOpen, compact = compactJournal, height = journalHeight,
                                         toggle = { if (compactJournal) journalOpen = true else journalExpanded = !journalExpanded },
                                         open = { journalOpen = true },
                                         save = { saveLog.launch("VK-Patch.log") })

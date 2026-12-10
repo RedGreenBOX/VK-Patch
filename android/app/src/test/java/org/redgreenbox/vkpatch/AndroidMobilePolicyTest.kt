@@ -22,6 +22,17 @@ class AndroidMobilePolicyTest {
         assertEquals(2, AndroidWorkerPolicy.dexLimit(8,2,1024*mib,128*mib,16*mib))
         assertEquals(1, AndroidWorkerPolicy.dexLimit(1,8,1024*mib,128*mib,16*mib))
     }
+    @Test fun hostedFixtureContainsRealDexAndManifest() {
+        val root = Files.createTempDirectory("host-fixture").toFile()
+        try {
+            val apk = AndroidComponentChecks.hostedFixture(root)
+            assertEquals(2, AndroidArchiveTools.verify(apk))
+            val decoded = java.io.File(root,"decoded")
+            val framework = java.io.File(root,"framework").apply { mkdir() }
+            AndroidDexTools().decode(apk, decoded, framework, 1, analysisOnly = true)
+            assertTrue(java.io.File(decoded,"smali/Probe.smali").readText().contains("->getInstalledPackages(I)"))
+        } finally { root.deleteRecursively() }
+    }
     @Test fun functionalRuntimeAndAlignmentProbes() {
         assertTrue(AndroidComponentChecks.checkJavaRuntime().contains("SHA-256 verified"))
         val root = Files.createTempDirectory("mobile-probes").toFile()

@@ -173,13 +173,52 @@ internal object AndroidComponentChecks {
         "Google apksig: подпись, криптографическая проверка сертификата, CRC, выравнивание и отклонение неподписанного APK."
     }
 
+    // Artificial class with a single catalog-supported structural match.
+    // The test archive is never installed or distributed.
+    fun hostedFixture(root: File): File {
+        val source = File(root, "Probe.smali")
+        source.writeText("""
+            .class public LProbe;
+            .super Ljava/lang/Object;
+            .method public static packages(Landroid/content/pm/PackageManager;)Ljava/util/List;
+                .locals 1
+                const/4 v0, 0x0
+                invoke-virtual {p0, v0}, Landroid/content/pm/PackageManager;->getInstalledPackages(I)Ljava/util/List;
+                move-result-object v0
+                return-object v0
+            .end method
+        """.trimIndent())
+        val dex = File(root, "probe.dex")
+        val opts = SmaliOptions().apply { apiLevel = 28; jobs = 1; outputDexFile = dex.path }
+        check(Smali.assemble(opts, source.path))
+        val apk = File(root, "fixture.apk")
+        ZipOutputStream(apk.outputStream()).use {
+            entry(it, "classes.dex", dex.readBytes())
+            entry(it, "AndroidManifest.xml", manifest(28, "com.vk.vkvideo"), true)
+        }
+        check(AndroidArchiveTools.verify(apk) == 2)
+        return apk
+    }
+
+    fun hostedFixtureResult(apk: File, root: File) {
+        check(AndroidApkSigner.verify(apk).certificates.size == 1)
+        AndroidZipAlign.check(apk)
+        AndroidArchiveTools.verify(apk)
+        val decoded = File(root, "verified-fixture")
+        val framework = File(root, "verified-framework").apply { check(mkdir()) }
+        AndroidDexTools().decode(apk, decoded, framework, 1, analysisOnly = true)
+        val code = File(decoded, "smali/Probe.smali").readText()
+        check(!code.contains("->getInstalledPackages(I)")) { "Тестовый вызов не изменён" }
+        check(code.contains("Ljava/util/ArrayList;-><init>()V")) { "Не подтверждён результат патча" }
+    }
+
     // Synthetic binary Android manifest, reused from the signing regression fixture.
-    private fun manifest(minSdk: Int): ByteArray {
+    private fun manifest(minSdk: Int, packageName: String = "org.redgreenbox.fixture"): ByteArray {
         fun h(n: Int) = byteArrayOf(n.toByte(), (n ushr 8).toByte())
         fun w(n: Int) = h(n) + h(n ushr 16)
         fun chunk(type: Int, header: Int, payload: ByteArray) =
             h(type) + h(header) + w(payload.size+8) + payload
-        val strings = listOf("minSdkVersion","manifest","package","org.redgreenbox.fixture",
+        val strings = listOf("minSdkVersion","manifest","package",packageName,
             "http://schemas.android.com/apk/res/android","android","uses-sdk","application")
         val offsets = ByteArrayOutputStream()
         val data = ByteArrayOutputStream()

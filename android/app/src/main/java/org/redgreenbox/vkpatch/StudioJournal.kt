@@ -131,13 +131,13 @@ private fun JournalTabs(viewport: JournalViewport) {
 
 @Composable
 private fun JournalContent(model: StudioModel, viewport: JournalViewport, save: () -> Unit,
-                           modifier: Modifier = Modifier) {
+                           modifier: Modifier = Modifier, live: Boolean = true) {
     val scheme = MaterialTheme.colorScheme
     val visible = if (viewport.filter == JournalFilter.ALL && viewport.query.isBlank()) model.journal
         else model.journal.filter { JournalPolicy.matches(it, viewport.filter, viewport.query) }
     val count = visible.size
     val tail = visible.lastOrNull()?.id
-    val following = JournalPolicy.follows(model.busy, model.followJournal, viewport.paused, viewport.filter, viewport.query)
+    val following = JournalPolicy.follows(model.busy && live, model.followJournal, viewport.paused, viewport.filter, viewport.query)
     var menu by remember { mutableStateOf(false) }
     var highlighted by remember { mutableStateOf<Long?>(null) }
 
@@ -145,7 +145,7 @@ private fun JournalContent(model: StudioModel, viewport: JournalViewport, save: 
     // resuming follow, or an explicit jump. Never animate scrolling itself.
     LaunchedEffect(tail, count, following, viewport.jump) {
         val explicit = viewport.jump != viewport.consumedJump
-        if (JournalPolicy.shouldRevealTail(explicit, following, count)) {
+        if (live && JournalPolicy.shouldRevealTail(explicit, following, count)) {
             viewport.list.requestScrollToItem(count)
             if (explicit) viewport.consumedJump = viewport.jump
         }
@@ -221,27 +221,25 @@ private fun JournalContent(model: StudioModel, viewport: JournalViewport, save: 
 }
 
 @Composable
-internal fun CollapsibleJournal(model: StudioModel, viewport: JournalViewport, expanded: Boolean, compact: Boolean,
-                                height: Dp, toggle: () -> Unit, open: () -> Unit, save: () -> Unit) {
+internal fun CollapsibleJournal(model: StudioModel, viewport: JournalViewport, expanded: Boolean, fullscreen: Boolean,
+                                compact: Boolean, height: Dp, toggle: () -> Unit, open: () -> Unit, save: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).clickable(onClick = toggle).heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (expanded) "▾" else "▸", color = scheme.primary)
+                Text(if (expanded && !compact && !fullscreen) "▾" else "▸", color = scheme.primary)
                 Text("Журнал · ${model.journal.size}", fontWeight = FontWeight.SemiBold)
             }
             TextButton(onClick = open) { Text("На весь экран") }
         }
         // Only one LazyColumn is mounted at a time (inline or fullscreen).
         // Size animation is confined to this bounded panel, not the footer.
-        if (!compact) {
-            val bodyHeight by animateDpAsState(if (expanded) height else 0.dp,
-                animationSpec = tween(320, easing = FastOutSlowInEasing), label = "journal-size")
-            // During collapse immediately detach the scroll viewport; the
-            // reserved space animates without creating a competing scroll owner.
-            Box(Modifier.fillMaxWidth().height(bodyHeight).clip(RoundedCornerShape(10.dp))) {
-                if (expanded && bodyHeight >= 145.dp) JournalContent(model, viewport, save, Modifier.fillMaxSize())
+        if (!compact && !fullscreen) {
+            AnimatedVisibility(visible = expanded,
+                enter = fadeIn(tween(320)) + expandVertically(tween(320, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(220)) + shrinkVertically(tween(320, easing = FastOutSlowInEasing))) {
+                JournalContent(model, viewport, save, Modifier.fillMaxWidth().height(height), live = expanded)
             }
         }
     }

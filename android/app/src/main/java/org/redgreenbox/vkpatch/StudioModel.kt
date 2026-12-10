@@ -33,7 +33,8 @@ data class Source(val name: String, val identity: JSONObject, val icon: Bitmap? 
 data class ToolStatus(val id: String, val title: String, val state: String, val detail: String)
 
 class StudioModel(app: Application) : AndroidViewModel(app) {
-    private val cache = app.cacheDir
+    private val cache = app.cacheDir.canonicalFile
+    val installedBuild: Long = app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode
     private val prefs = app.getSharedPreferences("studio", 0)
     var appearance by mutableStateOf(prefs.getString("appearance", "system") ?: "system")
         private set
@@ -554,6 +555,13 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                 error = e.localizedMessage ?: if (modify) "Ошибка модификации" else "Ошибка анализа"
                 status = error.orEmpty()
                 log("Последний этап: " + lastStage, JournalLevel.INFO)
+                log(status, JournalLevel.ERROR)
+            } catch (e: LinkageError) {
+                events.close()
+                consumer.join()
+                log("Последний этап: " + status, JournalLevel.INFO)
+                error = "Ошибка JNI/ABI: " + (e.message ?: e.javaClass.simpleName)
+                status = error.orEmpty()
                 log(status, JournalLevel.ERROR)
             } finally { target?.delete(); events.cancel(); consumer.cancel(); endedAt = SystemClock.elapsedRealtime(); activity = ""; busy = false }
         }

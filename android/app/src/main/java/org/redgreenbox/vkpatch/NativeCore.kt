@@ -70,7 +70,27 @@ object NativeCore {
             check(error != null && !error.message.orEmpty().contains("JNI_") &&
                 !error.message.orEmpty().contains("HOST_") && !error.message.orEmpty().contains("JNI:")) { "Некорректный APK не обработан ядром" }
             check(!File(folder,"result.apk").exists())
-            return "JNI: вызов инструмента, запрос модификации, приватный выходной путь и структурированный отказ подтверждены."
+            // Isolate both the APK and the signing directory. The regular
+            // pipeline is used, including validation, decoding, patching,
+            // signing, alignment and verification.
+            val sandbox = File(folder, "isolated-files").apply { check(mkdir()) }
+            val fixture = AndroidComponentChecks.hostedFixture(folder)
+            val stages = mutableSetOf<Int>()
+            val selection = setOf("installedApps")
+            val analysis = run(cache, sandbox, fixture, selection, workers = 1) {}
+            check(analysis.getJSONObject("summary").optBoolean("canApply")) {
+                "Сквозной тест: не подтверждено правило тестового APK"
+            }
+            val candidate = File(folder, "verified.apk")
+            val modified = run(cache, sandbox, fixture, selection, output = candidate, workers = 1) {
+                if (it.optString("kind") == "stage") stages += it.optInt("step")
+            }
+            check(modified.getJSONObject("summary").optBoolean("canPublish") && candidate.isFile) {
+                "Сквозной тест: не получен проверенный APK"
+            }
+            check(stages.containsAll(setOf(1,2,3,4,5,6,7,8))) { "Сквозной тест: отсутствуют этапы обработки" }
+            AndroidComponentChecks.hostedFixtureResult(candidate, folder)
+            return "JNI: проверены запросы, отказ внешнего пути и полный цикл тестового APK — анализ, DEX, подпись, CRC и результат."
         } finally { folder.deleteRecursively() }
     }
 
