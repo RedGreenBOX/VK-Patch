@@ -367,6 +367,16 @@ public enum Pipeline {
                 decodeArgs += ["--analysis-owners", plan.path]
                 activity("Android: точный анализ выбранных классов (до \(owners.count) имён); остальные тела не декомпилируются. Это не полный аудит всех классов.")
             }
+        } else if !analysis, (profile == .vk || profile == .video),
+                  let owners = selectiveAnalysisOwners(profile: profile, selected: selected,
+                      analysis: true, universal: universalAds, split: allowSplitBase || identity.isSplit) {
+            // Reviewed owner-local rules do not inspect any class outside
+            // this set. Retain complete original DEX when no owner is present;
+            // decode ALL classes in a partition containing even one owner.
+            let plan = temp.appendingPathComponent("modify-owners.json")
+            try JSONEncoder().encode(owners.sorted()).write(to: plan, options: .atomic)
+            decodeArgs += ["--modify-owners",plan.path]
+            activity("Android: выборочная декомпиляция разделов DEX по \(owners.count) целевым классам; остальные сохраняются побайтово.")
         }
         #endif
         decodeArgs.append(input.path)

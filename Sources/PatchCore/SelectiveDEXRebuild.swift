@@ -43,8 +43,30 @@ enum SelectiveDEXRebuild {
                 throw PatchError("DEX отсутствует в исходном APK: \(name)")
             }
             let smali = decoded.appendingPathComponent(directory, isDirectory: true)
-            let info = try smali.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             let raw = decoded.appendingPathComponent(name)
+            // Mobile decoder can stage an untouched partition at decode time.
+            // Verify it against the original before allowing the rebuild.
+            if fm.fileExists(atPath:raw.path) {
+                let info = try raw.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+                guard info.isRegularFile == true, info.isSymbolicLink != true,
+                      !fm.fileExists(atPath:smali.path),
+                      (try? fm.destinationOfSymbolicLink(atPath:smali.path)) == nil else {
+                    throw PatchError("Неоднозначный оригинальный DEX: " + name)
+                }
+                let reader = try FileHandle(forReadingFrom:raw)
+                defer { try? reader.close() }
+                try APKEntryStream.extract(original,name:name,limit:entry.size,exactSize:entry.size) { data in
+                    try cancellation()
+                    guard try reader.read(upToCount:data.count) == data else {
+                        throw PatchError("Исходный DEX не совпадает: " + name)
+                    }
+                }
+                guard (try reader.read(upToCount:1) ?? Data()).isEmpty else {
+                    throw PatchError("Неверный размер оригинального DEX: " + name)
+                }
+                continue
+            }
+            let info = try smali.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard info.isDirectory == true, info.isSymbolicLink != true,
                   !fm.fileExists(atPath: raw.path),
                   (try? fm.destinationOfSymbolicLink(atPath: raw.path)) == nil,

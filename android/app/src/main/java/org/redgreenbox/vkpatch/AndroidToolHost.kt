@@ -47,12 +47,13 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                 "apktool" -> {
                     when {
                         args == listOf("v") -> log.appendText("VK-Patch raw Smali adapter 3.0.9 (experimental)\n")
-                        args.size in setOf(9,10,12) && args[0] == "d" && args[1] == "--jobs" &&
+                        args.size in setOf(9,10,11,12) && args[0] == "d" && args[1] == "--jobs" &&
                             args[3] == "-p" && args[5] == "-o" && args[7] == "--no-res" &&
-                            (args.size == 9 || args[8] == "--analysis-only") &&
+                            (args.size == 9 || (args.size == 11 && args[8] == "--modify-owners") ||
+                                (args.size in setOf(10,12) && args[8] == "--analysis-only")) &&
                             (args.size != 12 || args[9] == "--analysis-owners") -> {
-                            val owners = if (args.size == 12) {
-                                val plan = privateFile(args[10])
+                            val owners = if (args.size == 12 || args.size == 11) {
+                                val plan = privateFile(args[args.size-2])
                                 require(plan.isFile && plan.length() in 1..524288L)
                                 val list = JSONArray(plan.readText(Charsets.UTF_8))
                                 require(list.length() in 1..4096)
@@ -61,7 +62,9 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                                 }
                             } else null
                             dexTools.decode(privateFile(args.last()), privateFile(args[6]), privateFile(args[4]),
-                                args[2].toInt(), analysisOnly = args.size != 9, analysisOwners = owners) {
+                                args[2].toInt(), analysisOnly = args.size in setOf(10,12),
+                                analysisOwners = owners.takeIf { args.size == 12 },
+                                modifyOwners = owners.takeIf { args.size == 11 }) {
                                 // DEX progress is already stored by the UI's
                                 // journal. Avoid reopening the log and replaying
                                 // every line after the synchronous host returns.

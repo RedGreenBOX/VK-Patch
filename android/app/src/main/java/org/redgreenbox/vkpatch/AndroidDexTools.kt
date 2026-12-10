@@ -113,12 +113,16 @@ internal class AndroidDexTools {
     }
 
     fun decode(input: File, output: File, framework: File, jobs: Int, analysisOnly: Boolean = false,
-               analysisOwners: Set<String>? = null, log: (String) -> Unit = {}) {
+               analysisOwners: Set<String>? = null, modifyOwners: Set<String>? = null, log: (String) -> Unit = {}) {
         check(project == null && !output.exists() && framework.isDirectory)
         require(analysisOwners == null || (analysisOnly && analysisOwners.size in 1..4096 &&
             analysisOwners.all { it.length in 3..1024 && it.matches(Regex("L[A-Za-z0-9_/$-]+;")) })) {
             "Некорректный план выборочного анализа DEX"
         }
+        require(modifyOwners == null || (!analysisOnly && analysisOwners == null &&
+            modifyOwners.size in 1..4096 && modifyOwners.all {
+                it.length in 3..1024 && it.matches(Regex("L[A-Za-z0-9_/$-]+;"))
+            })) { "Некорректный план выборочной модификации DEX" }
         require(input.isFile)
         val root = output.canonicalFile
         check(root.mkdir())
@@ -142,6 +146,7 @@ internal class AndroidDexTools {
                 var skippedEntries = 0
                 var allClasses = 0L
                 var decodedClasses = 0L
+                var preservedDex = 0
                 for (entry in entries) {
                     require(entry.size >= 0 && entry.size < 0xffffffffL && entry.crc in 0..0xffffffffL)
                     expanded += entry.size
@@ -193,6 +198,12 @@ internal class AndroidDexTools {
                                 require(written == targets.size) { "Неполная выборочная декомпиляция " + name }
                             }
                             log("DEX: " + name + " · выбранные классы " + targets.size + "/" + classes.size)
+                        } else if (modifyOwners != null && file.classes.none { it.type in modifyOwners }) {
+                            // No target class in this partition. Never feed an
+                            // incomplete class set to the assembler.
+                            Files.write(destination.toPath(), bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                            preservedDex++
+                            log("DEX: " + name + " · оригинал без декомпиляции")
                         } else {
                             check(Baksmali.disassembleDexFile(file, destinationDir, workerCount, options)) {
                                 "Не удалось декомпилировать " + name
@@ -215,6 +226,7 @@ internal class AndroidDexTools {
                 }
                 if (analysisOwners != null) log("Выборочный анализ: декомпилировано " + decodedClasses + "/" + allClasses +
                     " классов. Все записи архива проверены по CRC; остальные тела не исследовались.")
+                if (modifyOwners != null) log("Выборочная модификация: сохранено " + preservedDex + "/" + dexEntries.size + " DEX без декомпиляции.")
                 if (analysisOnly) log("Анализ: CRC подтверждён без записи " + skippedEntries + " ресурсов (" + (skippedBytes / 1048576) + " МиБ).")
                 log("CRC и декомпиляция: " + entries.size + " записей · " + (expanded / 1048576) +
                     " МиБ · " + ((System.nanoTime() - startedAt) / 1000000) + " мс.")
