@@ -47,6 +47,17 @@ struct LiveOutputBuffer {
 }
 public enum Pipeline {
     public static func totalStages(analysis: Bool) -> Int { analysis ? 3 : 8 }
+
+    /// This fast path is deliberately narrower than "no hits in DEX".
+    /// Only a catalog category implemented exclusively in the manifest
+    /// qualifies. No GPU result, inferred owner or missing string is used.
+    static func canAnalyzeManifestOnly(profile: ApplicationProfile?, selected: Set<Patch>,
+                                       analysis: Bool, universal: Bool, split: Bool) -> Bool {
+        guard analysis, !universal, !split, selected == [.manifestPrivacy],
+              let profile, [.vk, .video, .yandexBrowser].contains(profile) else { return false }
+        let rules = Set(RuleCatalog.entries.filter { $0.patch == .manifestPrivacy }.map(\.ruleID))
+        return rules == ManifestPrivacy.ruleIDs
+    }
     public static func cleanupStaleWorkspaces(runtime: PatchRuntime = .desktop) -> CleanupResult { runtime.workspaces.sweep(base: runtime.workspaceBase) }
     static func command(_ path: String, _ args: [String], log: URL, temporaryDirectory: URL? = nil, captureOutput: Bool = true, onOutput: (String) -> Void = { _ in }) throws -> String {
         try DesktopCommandRunner().execute(path, args, log: log, temporaryDirectory: temporaryDirectory, captureOutput: captureOutput, onOutput: onOutput)
@@ -162,7 +173,10 @@ public enum Pipeline {
         func activity(_ message: String, scanned: Int? = nil, matches: Int? = nil) {
             progress(Event(step: completed, total: total, message: message, kind: .activity, scanned: scanned, matches: matches))
         }
-        let required = analysis ? inventory.estimatedWorkspaceBytes - inventory.archiveSize * 3 : inventory.estimatedWorkspaceBytes
+        let manifestOnly = canAnalyzeManifestOnly(profile: profile, selected: selected,
+            analysis: analysis, universal: universalAds, split: allowSplitBase || identity.isSplit)
+        let required: UInt64 = manifestOnly ? 64 * 1_048_576 :
+            (analysis ? inventory.estimatedWorkspaceBytes - inventory.archiveSize * 3 : inventory.estimatedWorkspaceBytes)
         try APKArchive.checkSpace(runtime.workspaceBase.deletingLastPathComponent(), required: required)
         if let output {
             let folder = output.deletingLastPathComponent()
@@ -172,7 +186,8 @@ public enum Pipeline {
             }
             try APKArchive.checkSpace(folder, required: inventory.archiveSize * 2)
         }
-        let requiredTools = analysis ? [tools.apktool, runtime.unzip] : [tools.apktool, tools.zipalign, tools.apksigner, tools.keytool, runtime.unzip]
+        let requiredTools = manifestOnly ? [runtime.unzip] :
+            (analysis ? [tools.apktool, runtime.unzip] : [tools.apktool, tools.zipalign, tools.apksigner, tools.keytool, runtime.unzip])
         for path in requiredTools {
             guard runtime.isToolAvailable(path) else {
                 throw PatchError("Отсутствует исполняемый инструмент: \(path.isEmpty ? "пустой путь" : path)")
@@ -185,7 +200,11 @@ public enum Pipeline {
                                             available: ScanConcurrency.availableMemory(), expansion: 4)
         }
         let jobs = javaJobs()
-        activity("Декомпиляция: до \(jobs)/\(workerLimit) потоков. Оценка рабочего места: \(required / 1_048_576) МиБ.")
+        if manifestOnly {
+            activity("Быстрый анализ манифеста: декомпиляция DEX не требуется. Рабочее место: \(required / 1_048_576) МиБ.")
+        } else {
+            activity("Декомпиляция: до \(jobs)/\(workerLimit) потоков. Оценка рабочего места: \(required / 1_048_576) МиБ.")
+        }
         activity("Проверка оставшихся рабочих каталогов…")
         let cleanup = runtime.workspaces.sweep(base: runtime.workspaceBase)
         activity("Автоочистка: удалено старых каталогов \(cleanup.removed), ошибок \(cleanup.failed).")
@@ -199,11 +218,11 @@ public enum Pipeline {
                 progress(Event(step: total, total: total, message: "Все этапы завершены."))
             }
         }
-        if needsCaseSensitive {
+        if needsCaseSensitive && !manifestOnly {
             activity("APK содержит имена, различающиеся регистром. Подготовка чувствительной к регистру рабочей области…")
         }
-        let root = try workspace.processingRoot(caseSensitive: needsCaseSensitive, requiredBytes: required)
-        if needsCaseSensitive {
+        let root = try workspace.processingRoot(caseSensitive: needsCaseSensitive && !manifestOnly, requiredBytes: required)
+        if needsCaseSensitive && !manifestOnly {
             activity("Рабочая область проверена: имена с разным регистром сохраняются отдельно.")
         }
         let framework = root.appendingPathComponent("framework")
@@ -226,6 +245,28 @@ public enum Pipeline {
         func event(_ step: Int, _ message: String) {
             completed = step
             progress(Event(step: step, total: total, message: message))
+        }
+        if manifestOnly {
+            // Validate the entire input just as in the normal pipeline, but
+            // use the literal binary manifest directly. The shared Engine
+            // still validates identity, catalog, and every selected rule.
+            event(0, "Проверка CRC исходного APK…")
+            activity(CPUAcceleration.description)
+            _ = try run(runtime.unzip, ["-tq", input.path], -2)
+            let decoded = root.appendingPathComponent("decoded", isDirectory: true)
+            try fm.createDirectory(at: decoded, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try APKInspector.readManifest(input).write(to: decoded.appendingPathComponent("AndroidManifest.xml"))
+            event(1, "Структурный анализ AndroidManifest.xml…")
+            let report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: true,
+                identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers,
+                preserveResources: true) { scanned,matches,message in
+                    activity(message, scanned: scanned, matches: matches)
+                }
+            try runtime.checkCancellation()
+            activity("Проверены все записи ZIP; Smali не создавались. Анализ ограничен выбранной категорией манифеста.")
+            progress(Event(step: completed, total: total, message: report.diagnosticLines.joined(separator: "\n"), kind: .output))
+            event(2, "Анализ завершён · " + report.analysisSummary)
+            return report
         }
         event(0, "Проверка Java и инструментов…")
         activity(CPUAcceleration.description)

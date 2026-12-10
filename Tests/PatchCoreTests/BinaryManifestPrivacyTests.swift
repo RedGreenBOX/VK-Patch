@@ -143,4 +143,45 @@ final class BinaryManifestPrivacyTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: manifest), try BinaryManifestPrivacy.plan(input).updated)
         XCTAssertEqual(try Data(contentsOf: resource), untouched)
     }
+    func testManifestOnlyFastPathIsNarrowAndEquivalent() throws {
+        for profile in ApplicationProfile.allCases {
+            let expected = profile == .vk || profile == .video || profile == .yandexBrowser
+            XCTAssertEqual(Pipeline.canAnalyzeManifestOnly(profile:profile,selected:[.manifestPrivacy],
+                analysis:true,universal:false,split:false),expected)
+            XCTAssertFalse(Pipeline.canAnalyzeManifestOnly(profile:profile,selected:[.manifestPrivacy,.video],
+                analysis:true,universal:false,split:false))
+            XCTAssertFalse(Pipeline.canAnalyzeManifestOnly(profile:profile,selected:[.manifestPrivacy],
+                analysis:false,universal:false,split:false))
+            XCTAssertFalse(Pipeline.canAnalyzeManifestOnly(profile:profile,selected:[.manifestPrivacy],
+                analysis:true,universal:true,split:false))
+            XCTAssertFalse(Pipeline.canAnalyzeManifestOnly(profile:profile,selected:[.manifestPrivacy],
+                analysis:true,universal:false,split:true))
+        }
+        XCTAssertFalse(Pipeline.canAnalyzeManifestOnly(profile:nil,selected:[.manifestPrivacy],
+            analysis:true,universal:false,split:false))
+        for yandex in [false,true] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+            defer { try? FileManager.default.removeItem(at:root) }
+            let bytes = fixture(utf8:true,yandex:yandex)
+            let identity = try APKInspector.parse(bytes)
+            try bytes.write(to:root.appendingPathComponent("AndroidManifest.xml"))
+            let fast = try Engine.inspect(root:root,selected:[.manifestPrivacy],analysisOnly:true,
+                identity:identity,preserveResources:true)
+            let smali = root.appendingPathComponent("smali")
+            try FileManager.default.createDirectory(at:smali,withIntermediateDirectories:false)
+            try ".class public LExample;\n.super Ljava/lang/Object;\n".write(
+                to:smali.appendingPathComponent("Example.smali"),atomically:true,encoding:.utf8)
+            let full = try Engine.inspect(root:root,selected:[.manifestPrivacy],analysisOnly:true,
+                identity:identity,preserveResources:true)
+            XCTAssertEqual(fast.hits,full.hits)
+            XCTAssertEqual(fast.canApply,full.canApply)
+            XCTAssertEqual(fast.compatiblePatches,full.compatiblePatches)
+            XCTAssertEqual(fast.scannedFiles,0)
+            XCTAssertEqual(full.scannedFiles,1)
+            XCTAssertEqual(fast.skippedFiles,0)
+            XCTAssertFalse(fast.canPublish)
+        }
+    }
+
 }
