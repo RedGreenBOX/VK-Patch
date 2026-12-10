@@ -14,6 +14,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
 import androidx.compose.foundation.*
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,6 +93,8 @@ private fun Studio(model: StudioModel, window: Window) {
         CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
         var settings by rememberSaveable { mutableStateOf(false) }
         var journalOpen by rememberSaveable { mutableStateOf(false) }
+        var journalExpanded by rememberSaveable { mutableStateOf(true) }
+        val workspaceScroll = rememberScrollState()
         var diagnostics by rememberSaveable { mutableStateOf(false) }
         var updates by rememberSaveable { mutableStateOf(false) }
         var rules by rememberSaveable { mutableStateOf(false) }
@@ -129,23 +136,28 @@ private fun Studio(model: StudioModel, window: Window) {
                         Icon(androidx.compose.material.icons.Icons.Default.Settings,contentDescription = "Настройки")
                     }
                 }
-                // The gradient belongs to the visible card, not the unbounded scroll content.
-                Column(Modifier.weight(1f).fillMaxWidth().studioPanel(RoundedCornerShape(22.dp))
-                    .verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val source = model.source
-                    if (source == null) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            StudioBrandIcon(56.dp)
-                            Spacer(Modifier.height(8.dp))
-                            Text("Выберите APK или APKS", style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                            Text("ВКонтакте, VK Видео, 2ГИС, MAX и Яндекс Браузер",
-                                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                                textAlign = TextAlign.Center)
-                            Spacer(Modifier.height(12.dp))
-                            Primary("Открыть файл…", model.ready && !model.locked, icon = R.drawable.ic_open_file) { pick.launch(arrayOf("*/*")) }
-                        }
+                AnimatedContent(
+                    targetState = model.source != null,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    transitionSpec = {
+                        (fadeIn(tween(320, easing = FastOutSlowInEasing)) +
+                            slideInVertically(tween(320)) { it / 35 })
+                            .togetherWith(fadeOut(tween(220)) + slideOutVertically(tween(220)) { -it / 45 })
+                            .using(SizeTransform(clip = true))
+                    },
+                    label = "welcome-workspace"
+                ) { hasSource ->
+                    if (!hasSource) {
+                        WelcomeScreen(model) { pick.launch(arrayOf("*/*")) }
                     } else {
+                        val source = model.source
+                        if (source != null) {
+                            BoxWithConstraints(Modifier.fillMaxSize()) {
+                                val journalHeight = (maxHeight * 0.39f).coerceIn(100.dp, 280.dp)
+                                Column(Modifier.fillMaxSize().studioPanel(RoundedCornerShape(22.dp))) {
+                                    Column(Modifier.weight(1f).fillMaxWidth()
+                                        .verticalScroll(workspaceScroll).padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (source.icon != null) Image(source.icon.asImageBitmap(), contentDescription = "Иконка исходного приложения", modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))) else Glyph("APK")
                             Spacer(Modifier.width(10.dp))
@@ -165,7 +177,6 @@ private fun Studio(model: StudioModel, window: Window) {
                             if (model.hasUnsavedOutput) pendingSourceAction = "close"
                             else model.closeSource()
                         }, enabled = !model.locked) { Text("Закрыть исходный файл") }
-                    }
                     HorizontalDivider(color = colors.outlineVariant)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (model.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -178,15 +189,20 @@ private fun Studio(model: StudioModel, window: Window) {
                     model.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
                     if (!model.ready && !model.locked) OutlinedButton(onClick = model::loadCatalog) { Text("Повторить") }
                     HorizontalDivider(color = colors.outlineVariant)
-                    if (model.universalMode) {
-                        UniversalPanel(model)
-                    } else {
+                    AnimatedContent(
+                        targetState = if (model.universalMode) 2 else if (model.profile != null) 1 else 0,
+                        transitionSpec = { fadeIn(tween(320)) togetherWith fadeOut(tween(180)) },
+                        label = "patch-panel"
+                    ) { panel ->
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (panel == 2) {
+                            UniversalPanel(model)
+                        } else if (panel == 1) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Модификации", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.weight(1f))
                         Text("${model.selected.size} из ${model.profile?.rules?.size ?: 0} выбрано", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
-                    if (model.source == null) Text("Откройте APK или APKS, чтобы выбрать доступные модификации.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     val enabled = model.profile != null && !model.locked
                     Preset("Рекомендуемые", "Подбор для этого приложения", enabled, enabled && model.selected == model.profile?.recommended, model::recommended)
                     Preset("Все патчи", "Расширенная обработка", enabled, enabled && model.selected == model.profile?.compatible, model::allCompatible)
@@ -195,9 +211,21 @@ private fun Studio(model: StudioModel, window: Window) {
                     if (model.canUseUniversal) OutlinedButton(onClick = { model.updateUniversalMode(true) },enabled = !model.locked) {
                         Text("Универсальный аудит приватности")
                     }
+                        } else {
+                            Text("Модификации", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Для этого приложения нет готового профиля.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                            if (model.canUseUniversal) OutlinedButton(onClick = { model.updateUniversalMode(true) }, enabled = !model.locked) {
+                                Text("Универсальный аудит приватности")
+                            }
+                        }
+                        }
                     }
                     Text("Анализ и модификация APK — экспериментально. Результат подписывается локальным ключом.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    model.report?.let { report ->
+                    AnimatedVisibility(visible = model.report != null && !model.busy,
+                        enter = fadeIn(tween(320)) + expandVertically(tween(320)),
+                        exit = fadeOut(tween(180)) + shrinkVertically(tween(220))) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        model.report?.let { report ->
                         HorizontalDivider(color = colors.outlineVariant)
                         Text(if (report.optBoolean("analysisOnly")) "Результат анализа" else "Результат обработки", fontWeight = FontWeight.SemiBold)
                         model.reportSummary?.let { summary ->
@@ -217,18 +245,25 @@ private fun Studio(model: StudioModel, window: Window) {
                         if (model.canModifyCompatible) OutlinedButton(onClick = { confirmCompatible = true }) { Text("Только совместимые") }
                         OutlinedButton(onClick = { saveReport.launch("VK-Patch-report.json") }) { Text("Сохранить JSON…") }
                         if (model.hasOutput) Primary("Сохранить готовый APK/APKS…", !model.locked) { saveOutput.launch(model.outputName) }
+                        }
+                        }
                     }
-                    HorizontalDivider(color = colors.outlineVariant)
-                    JournalPreview(model, open = { journalOpen = true })
-
+                }
+                                    HorizontalDivider(color = colors.outlineVariant)
+                                    CollapsibleJournal(model, expanded = journalExpanded,
+                                        height = journalHeight, toggle = { journalExpanded = !journalExpanded },
+                                        open = { journalOpen = true })
+                                }
+                            }
+                        }
+                    }
                 }
                 Column(Modifier.fillMaxWidth().padding(top = 8.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AnimatedVisibility(visible = model.source != null,
+                        enter = fadeIn(tween(320)) + expandVertically(tween(320)),
+                        exit = fadeOut(tween(180)) + shrinkVertically(tween(220))) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     StageTrack(model)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (model.busy) "Выполняется обработка" else "Журнал выполнения",
-                            Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { journalOpen = true }) { Text("Журнал · ${model.journal.size}") }
-                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = model::analyze, enabled = model.canAnalyze, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
@@ -239,6 +274,19 @@ private fun Studio(model: StudioModel, window: Window) {
                             DropdownMenu(actionsMenu,{ actionsMenu = false }) {
                                 DropdownMenuItem(text = { Text("Требовать совпадения всех категорий") },onClick = { actionsMenu = false; strictModify = true; confirmModify = true })
                             }
+                        }
+                    }
+                    }
+                    }
+                    if (model.source == null) {
+                        HorizontalDivider(color = colors.outlineVariant)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            if (model.busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            else Text(if (model.ready) "✓" else "!", color = if (model.ready) colors.primary else colors.error)
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (model.busy) "Подготовка…" else if (model.ready) "Ядро подключено" else "Ядро недоступно",
+                                Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            Text("ARM64 · Dev", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -305,6 +353,34 @@ private fun Studio(model: StudioModel, window: Window) {
 }
 
 @Composable
+private fun WelcomeScreen(model: StudioModel, choose: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    // A real start screen: no presets, disabled modification buttons or empty log.
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Column(Modifier.fillMaxWidth().studioPanel(RoundedCornerShape(24.dp)).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                StudioBrandIcon(64.dp)
+                Wordmark()
+                Text("Выберите APK или APKS", style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                Text("ВКонтакте, VK Видео, 2ГИС, MAX и Яндекс Браузер",
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center)
+                Primary(if (model.busy) "Подготовка…" else "Открыть файл…", model.ready && !model.locked,
+                    icon = R.drawable.ic_open_file, action = choose)
+                if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                model.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
+                if (!model.ready && !model.locked) OutlinedButton(onClick = model::loadCatalog) { Text("Повторить подключение") }
+            }
+            Text("Локальная обработка  ·  Проверка целостности", color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
 private fun Wordmark(compact: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         val colors = MaterialTheme.colorScheme
@@ -325,9 +401,14 @@ private fun Primary(title: String, enabled: Boolean, icon: Int? = null, action: 
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
     val fill = studioActionBrush(enabled)
-    Box(Modifier.fillMaxWidth().clip(shape).background(fill)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed && enabled) 0.98f else 1f,
+        animationSpec = tween(150, easing = FastOutSlowInEasing), label = "button-press")
+    Box(Modifier.fillMaxWidth().scale(scale).clip(shape).background(fill)
         .border(1.dp, if (enabled) Color.Transparent else colors.outlineVariant, shape)
-        .clickable(enabled = enabled, role = Role.Button, onClick = action).heightIn(min = 48.dp)
+        .clickable(interactionSource = interaction, indication = LocalIndication.current,
+            enabled = enabled, role = Role.Button, onClick = action).heightIn(min = 48.dp)
         .padding(horizontal = 8.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
         val foreground = if (enabled) Color.White else colors.onSurfaceVariant
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

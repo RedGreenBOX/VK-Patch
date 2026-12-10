@@ -252,3 +252,7 @@ ADB installation reports known package-manager conflict codes without deleting d
 ## Android journal
 
 The main screen contains a compact latest-message preview and a persistent journal button. The full-screen journal uses a single lazy viewport, stable line IDs, timestamp and severity formatting, filtering, search, selectable text, font size and full-log export. Manual touch pauses following; an explicit jump to the end resumes it during processing. New messages are highlighted instead of starting scroll animations. Completion does not request another scroll. UI behavior still requires device verification.
+
+## Welcome and workspace
+
+Before importing an APK the app shows a centered welcome card, without unavailable patch presets, an empty journal or disabled processing actions. Successful recognition transitions into the workspace with a 320 ms fade/slide; closing the source returns to welcome. The workspace journal has its own bounded scroll area outside the modifications scroll, collapses with a size/fade transition and preserves scroll state. Full-screen journal remains available. Press feedback and new-line highlight use short animations; Compose respects the platform animator duration scale. No animation moves the log while manually reviewing it.

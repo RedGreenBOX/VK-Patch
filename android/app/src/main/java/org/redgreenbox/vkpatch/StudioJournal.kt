@@ -1,6 +1,9 @@
 package org.redgreenbox.vkpatch
 
 import androidx.compose.foundation.*
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -52,8 +55,10 @@ private fun marker(level: JournalLevel): String = when (level) {
 @Composable
 private fun JournalRow(entry: JournalEntry, timestamps: Boolean, fontSize: Int, highlighted: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
+    val highlight by animateFloatAsState(if (highlighted) 0.12f else 0f,
+        animationSpec = tween(if (highlighted) 90 else 320), label = "journal-highlight")
     Row(Modifier.fillMaxWidth()
-        .background(if (highlighted) scheme.primary.copy(alpha = 0.10f) else Color.Transparent)
+        .background(scheme.primary.copy(alpha = highlight))
         .padding(horizontal = 10.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
         if (timestamps) Text(entry.timestamp, color = scheme.onSurfaceVariant,
@@ -67,20 +72,82 @@ private fun JournalRow(entry: JournalEntry, timestamps: Boolean, fontSize: Int, 
 }
 
 @Composable
-internal fun JournalPreview(model: StudioModel, open: () -> Unit) {
+internal fun CollapsibleJournal(model: StudioModel, expanded: Boolean, height: Dp,
+                                toggle: () -> Unit, open: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().studioPanel(RoundedCornerShape(14.dp), raised = true).padding(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Журнал выполнения", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-            TextButton(onClick = open) { Text("Открыть") }
+    val state = rememberLazyListState()
+    var paused by rememberSaveable { mutableStateOf(false) }
+    var jump by remember { mutableIntStateOf(0) }
+    var consumedJump by remember { mutableIntStateOf(0) }
+    var highlighted by remember { mutableStateOf<Long?>(null) }
+    val count = model.journal.size
+    val tail = model.journal.lastOrNull()?.id
+    val following = expanded && model.busy && model.followJournal && !paused
+    LaunchedEffect(model.startedAt) { if (model.busy) paused = false }
+    LaunchedEffect(expanded, tail, following, jump) {
+        if (!expanded || count == 0) return@LaunchedEffect
+        val explicit = jump != consumedJump
+        if (explicit) consumedJump = jump
+        if (explicit || following) state.scrollToItem(count)
+    }
+    LaunchedEffect(tail, following, model.animateJournal) {
+        highlighted = if (following && model.animateJournal) tail else null
+        if (highlighted != null) { delay(120); highlighted = null }
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clickable(onClick = toggle).heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (expanded) "▾" else "▸", color = scheme.primary)
+                Text("Журнал · $count", fontWeight = FontWeight.SemiBold)
+            }
+            TextButton(onClick = open) { Text("Развернуть") }
         }
-        JournalMetrics(model)
-        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = scheme.outlineVariant)
-        val latest = model.journal.lastOrNull()
-        if (latest == null) Text("Выберите APK и начните обработку.", color = scheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall)
-        else Text(latest.text, color = levelColor(latest.level), fontFamily = FontFamily.Monospace,
-            style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        AnimatedVisibility(visible = expanded,
+            enter = fadeIn(tween(320)) + expandVertically(tween(320, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(180)) + shrinkVertically(tween(260, easing = FastOutSlowInEasing))) {
+            Column(Modifier.fillMaxWidth()) {
+                JournalMetrics(model)
+                Spacer(Modifier.height(6.dp))
+                val manualReview by rememberUpdatedState(newValue = { paused = true })
+                Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(10.dp))
+                    .background(scheme.surface).border(1.dp, scheme.outlineVariant, RoundedCornerShape(10.dp))) {
+                    if (count == 0) {
+                        Text("Сообщения появятся при обработке APK.", Modifier.align(Alignment.Center).padding(12.dp),
+                            color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    } else SelectionContainer {
+                        LazyColumn(state = state, modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                manualReview()
+                            }
+                        }) {
+                            items(model.journal, key = { it.id }) { entry ->
+                                JournalRow(entry, model.journalTimestamps, model.journalFontSize, highlighted == entry.id)
+                            }
+                            item(key = "inline-tail") { Spacer(Modifier.height(1.dp)) }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (following) "● Прямой эфир" else "○ Просмотр",
+                        Modifier.weight(1f), color = if (following) levelColor(JournalLevel.SUCCESS) else scheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = {
+                        if (following) paused = true else {
+                            paused = false
+                            if (model.busy) model.setJournalOption("followJournal", true)
+                            jump++
+                        }
+                    }, enabled = count > 0) { Text(if (following) "Пауза" else "К концу ↓") }
+                }
+            }
+        }
+        if (!expanded && count > 0) {
+            Text(model.journal.last().text, color = scheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(bottom = 6.dp))
+        }
     }
 }
 
@@ -129,7 +196,7 @@ internal fun StudioJournal(model: StudioModel, save: () -> Unit, close: () -> Un
             Column(Modifier.fillMaxSize().padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Журнал выполнения", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = close) { Text("Закрыть") }
+                    TextButton(onClick = close) { Text("Свернуть") }
                 }
                 JournalMetrics(model)
                 Spacer(Modifier.height(8.dp))
