@@ -292,7 +292,7 @@ private fun Studio(model: StudioModel, window: Window) {
                         }
                         Text("Файлов: " + report.optInt("scannedFiles") + " · Пропущено: " + report.optInt("skippedFiles") +
                             " · Кандидатов: " + (report.optJSONArray("candidates")?.length() ?: 0), style = MaterialTheme.typography.bodySmall)
-                        if (model.canModifyCompatible) OutlinedButton(onClick = { confirmCompatible = true }) { Text("Только совместимые") }
+                        if (model.canModifyCompatible) OutlinedButton(onClick = { confirmCompatible = true }) { Text("Только совместимые · ${model.retryCompatibleCount}") }
                         OutlinedButton(onClick = { saveReport.launch("VK-Patch-report.json") }) { Text("Сохранить JSON…") }
                         if (model.hasOutput) Primary("Сохранить готовый APK/APKS…", !model.locked) { saveOutput.launch(model.outputName) }
                         }
@@ -379,7 +379,7 @@ private fun Studio(model: StudioModel, window: Window) {
             export = { saveReport.launch("VK-Patch-report.json") },close = { reportDetails = false })
         if (confirmCompatible) AlertDialog(onDismissRequest = { confirmCompatible = false },
             title = { Text("Только совместимые") },
-            text = { Text("Ядро повторно проверит исходный APK и применит только подтверждённые категории. Результат будет подписан локальным ключом.") },
+            text = { Text("Подтверждено категорий: ${model.retryCompatibleCount}. Ядро повторно проверит исходный APK и применит только полностью совместимые категории. Остальные будут исключены. Результат будет подписан локальным ключом.") },
             confirmButton = { TextButton(onClick = { confirmCompatible = false; model.modifyCompatible() }, enabled = model.canModifyCompatible) { Text("Продолжить") } },
             dismissButton = { TextButton(onClick = { confirmCompatible = false }) { Text("Отмена") } })
         if (confirmModify) AlertDialog(onDismissRequest = { confirmModify = false },

@@ -92,9 +92,15 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     var toolCheckError by mutableStateOf<String?>(null)
         private set
-    val canModifyCompatible get() = !universalMode && canModify && report?.optBoolean("analysisOnly") == true &&
-        reportSummary?.optBoolean("canApply") == false &&
-        (reportSummary?.optJSONArray("compatiblePatches")?.length() ?: 0) > 0
+    val retryCompatibleCount get() = reportSummary?.optJSONArray("compatiblePatches")?.length() ?: 0
+    val canModifyCompatible get() = !universalMode && canModify && report != null &&
+        ModificationPolicy.canRetryCompatible(
+            hasAppliedPatches = (report?.optJSONArray("appliedPatches")?.length() ?: 0) > 0,
+            canApply = reportSummary?.optBoolean("canApply", true) != false,
+            canPublish = reportSummary?.optBoolean("canPublish", true) != false,
+            compatibleCount = retryCompatibleCount,
+            skippedFiles = report?.optInt("skippedFiles", -1) ?: -1
+        )
     var scanned by mutableStateOf<Int?>(null)
         private set
     var matches by mutableStateOf<Int?>(null)
@@ -550,6 +556,20 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                 reportSummary = result.getJSONObject("summary")
                 if (modify) {
                     val completed = target
+                    // Rejection by the strict catalog is a valid report, not a
+                    // native failure. Preserve it and offer an explicit retry.
+                    if (reportSummary?.optBoolean("canPublish") == false &&
+                        reportSummary?.optBoolean("canApply") == false &&
+                        (report?.optJSONArray("appliedPatches")?.length() ?: 0) == 0 &&
+                        completed?.exists() == false && !universal) {
+                        val count = retryCompatibleCount
+                        status = "Совместимость не подтверждена. APK не создан."
+                        error = if (count > 0)
+                            "Подтверждено категорий: $count из ${selection.size}. Выберите «Только совместимые» в отчёте."
+                        else "Подтверждённых категорий для безопасной записи нет. Изучите отчёт."
+                        log(error.orEmpty(), JournalLevel.WARNING)
+                        return@launch
+                    }
                     check(reportSummary?.optBoolean("canPublish") == true && completed != null && completed.isFile && completed.length() > 0) {
                         "Ядро не опубликовало проверенный APK/APKS. Изучите отчёт."
                     }
