@@ -112,8 +112,13 @@ internal class AndroidDexTools {
         }
     }
 
-    fun decode(input: File, output: File, framework: File, jobs: Int, analysisOnly: Boolean = false, log: (String) -> Unit = {}) {
+    fun decode(input: File, output: File, framework: File, jobs: Int, analysisOnly: Boolean = false,
+               analysisOwners: Set<String>? = null, log: (String) -> Unit = {}) {
         check(project == null && !output.exists() && framework.isDirectory)
+        require(analysisOwners == null || (analysisOnly && analysisOwners.size in 1..4096 &&
+            analysisOwners.all { it.length in 3..1024 && it.matches(Regex("L[A-Za-z0-9_/$-]+;")) })) {
+            "Некорректный план выборочного анализа DEX"
+        }
         require(input.isFile)
         val root = output.canonicalFile
         check(root.mkdir())
@@ -135,6 +140,8 @@ internal class AndroidDexTools {
                 var finishedDex = 0
                 var skippedBytes = 0L
                 var skippedEntries = 0
+                var allClasses = 0L
+                var decodedClasses = 0L
                 for (entry in entries) {
                     require(entry.size >= 0 && entry.size < 0xffffffffL && entry.crc in 0..0xffffffffL)
                     expanded += entry.size
@@ -169,8 +176,27 @@ internal class AndroidDexTools {
                         }
                         val workerCount = AndroidWorkerPolicy.dexLimit(jobs, entry.size)
                         log("DEX: " + name + " · декомпиляция: " + workerCount + "/" + jobs + " потоков")
-                        check(Baksmali.disassembleDexFile(file, entryFile(root, directory), workerCount, options)) {
-                            "Не удалось декомпилировать " + name
+                        val destinationDir = entryFile(root, directory)
+                        if (analysisOwners != null) {
+                            // Inspect the actual class_def entries, not a raw
+                            // string search. Include duplicate owners from
+                            // separate DEX so the shared engine can reject ambiguity.
+                            val classes = file.classes
+                            val targets = classes.map { it.type }.filter { it in analysisOwners }
+                            allClasses += classes.size.toLong()
+                            decodedClasses += targets.size.toLong()
+                            if (targets.isNotEmpty()) {
+                                check(Baksmali.disassembleDexFile(file, destinationDir, workerCount, options, targets)) {
+                                    "Не удалось декомпилировать выбранные классы " + name
+                                }
+                                val written = destinationDir.walkTopDown().count { it.isFile && it.extension == "smali" }
+                                require(written == targets.size) { "Неполная выборочная декомпиляция " + name }
+                            }
+                            log("DEX: " + name + " · выбранные классы " + targets.size + "/" + classes.size)
+                        } else {
+                            check(Baksmali.disassembleDexFile(file, destinationDir, workerCount, options)) {
+                                "Не удалось декомпилировать " + name
+                            }
                         }
                         dex += Dex(name, directory, api, magic, entry.method, entry.size)
                         finishedDex++
@@ -187,6 +213,8 @@ internal class AndroidDexTools {
                         raw += Raw(name, entry.method, entry.size, entry.crc)
                     }
                 }
+                if (analysisOwners != null) log("Выборочный анализ: декомпилировано " + decodedClasses + "/" + allClasses +
+                    " классов. Все записи архива проверены по CRC; остальные тела не исследовались.")
                 if (analysisOnly) log("Анализ: CRC подтверждён без записи " + skippedEntries + " ресурсов (" + (skippedBytes / 1048576) + " МиБ).")
                 log("CRC и декомпиляция: " + entries.size + " записей · " + (expanded / 1048576) +
                     " МиБ · " + ((System.nanoTime() - startedAt) / 1000000) + " мс.")

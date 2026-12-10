@@ -184,4 +184,24 @@ final class BinaryManifestPrivacyTests: XCTestCase {
         }
     }
 
+    func testSelectiveClassPlanRejectsGlobalRulesAndModification() {
+        let selection: Set<Patch> = [.telemetry,.tracking,.manifestPrivacy]
+        let owners = Pipeline.selectiveAnalysisOwners(profile:.vk,selected:selection,
+            analysis:true,universal:false,split:false)
+        XCTAssertNotNil(owners)
+        XCTAssertTrue(owners?.contains(PrivacyProfile.metrica) == true)
+        for extra in [Patch.music,.deviceData,.installedApps,.vkSmartFeed,.vkRecommendations,.vkClips,.vkPopups] {
+            XCTAssertNil(Pipeline.selectiveAnalysisOwners(profile:.vk,selected:selection.union([extra]),
+                analysis:true,universal:false,split:false))
+        }
+        XCTAssertNil(Pipeline.selectiveAnalysisOwners(profile:.vk,selected:selection,
+            analysis:false,universal:false,split:false))
+        XCTAssertNil(Pipeline.selectiveAnalysisOwners(profile:.vk,selected:selection,
+            analysis:true,universal:true,split:false))
+        XCTAssertNil(Pipeline.selectiveAnalysisOwners(profile:.vk,selected:selection,
+            analysis:true,universal:false,split:true))
+        XCTAssertNil(Pipeline.selectiveAnalysisOwners(profile:.maxMessenger,selected:[.videoMyTracker],
+            analysis:true,universal:false,split:false))
+    }
+
 }

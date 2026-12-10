@@ -58,6 +58,31 @@ public enum Pipeline {
         let rules = Set(RuleCatalog.entries.filter { $0.patch == .manifestPrivacy }.map(\.ruleID))
         return rules == ManifestPrivacy.ruleIDs
     }
+    /// Only explicitly reviewed owner-local categories qualify. The same
+    /// scan plan drives the full and selective paths; no string/GPU negative
+    /// result is used to exclude a class.
+    static func selectiveAnalysisOwners(profile: ApplicationProfile?, selected: Set<Patch>,
+                                        analysis: Bool, universal: Bool, split: Bool) -> Set<String>? {
+        let reviewed: Set<Patch> = [.telemetry, .tracking, .extendedTelemetry, .reporterTelemetry,
+            .videoMyTracker, .videoMyTrackerConfig, .videoVKTracker,
+            .yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics,
+            .yandexMetricaContext, .yandexCrashlyticsAutoEnable, .manifestPrivacy]
+        guard analysis, !universal, !split, let profile,
+              [.vk, .video, .yandexBrowser].contains(profile),
+              !selected.isEmpty, selected.isSubset(of: reviewed),
+              selected.isSubset(of: Set(profile.patches)) else { return nil }
+        let plan = Engine.ScanPlan(selected: selected, structuralOnly: false)
+        guard !plan.scanPopups, !plan.scanSmartFeed, plan.candidateFlags.isEmpty,
+              plan.listOwners.isEmpty, !plan.exactOwners.isEmpty,
+              plan.exactOwners.count <= 4096,
+              ListFilterProfile.rules.filter({ selected.contains($0.patch) }).isEmpty else { return nil }
+        // Reject new catalog mechanisms until they are explicitly reviewed.
+        let rules = RuleCatalog.entries.filter { selected.contains($0.patch) }
+        guard rules.allSatisfy({ plan.exact.contains($0.ruleID) ||
+            ($0.patch == .manifestPrivacy && ManifestPrivacy.ruleIDs.contains($0.ruleID)) }) else { return nil }
+        return plan.exactOwners
+    }
+
     public static func cleanupStaleWorkspaces(runtime: PatchRuntime = .desktop) -> CleanupResult { runtime.workspaces.sweep(base: runtime.workspaceBase) }
     static func command(_ path: String, _ args: [String], log: URL, temporaryDirectory: URL? = nil, captureOutput: Bool = true, onOutput: (String) -> Void = { _ in }) throws -> String {
         try DesktopCommandRunner().execute(path, args, log: log, temporaryDirectory: temporaryDirectory, captureOutput: captureOutput, onOutput: onOutput)
@@ -302,6 +327,13 @@ public enum Pipeline {
         if analysis && profile != .gis && !universalAds {
             decodeArgs.append("--analysis-only")
             activity("Android: анализ DEX и манифеста без распаковки неизменяемых ресурсов.")
+            if let owners = selectiveAnalysisOwners(profile: profile, selected: selected,
+                analysis: analysis, universal: universalAds, split: allowSplitBase || identity.isSplit) {
+                let plan = temp.appendingPathComponent("analysis-owners.json")
+                try JSONEncoder().encode(owners.sorted()).write(to: plan, options: .atomic)
+                decodeArgs += ["--analysis-owners", plan.path]
+                activity("Android: точный анализ выбранных классов (до \(owners.count) имён); остальные тела не декомпилируются. Это не полный аудит всех классов.")
+            }
         }
         #endif
         decodeArgs.append(input.path)

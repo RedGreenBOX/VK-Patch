@@ -188,6 +188,36 @@ class AndroidDexToolsTest {
         assertFalse(output.exists())
     }
 
+    @Test fun ownerScopedAnalysisDecodesOnlyExactClassesAndForbidsRebuild() = temp { root ->
+        val input = File(root, "select.apk")
+        val primary = makeDex(root, "Primary")
+        val secondary = makeDex(root, "Secondary")
+        ZipOutputStream(input.outputStream()).use { zip ->
+            entry(zip, "classes.dex", primary)
+            entry(zip, "classes2.dex", secondary)
+            entry(zip, "AndroidManifest.xml", byteArrayOf(3,0,8,0,8,0,0,0), true)
+        }
+        val framework = File(root, "framework").apply { mkdir() }
+        val decoded = File(root, "decoded")
+        val full = File(root, "full")
+        AndroidDexTools().decode(input, full, framework, 1, analysisOnly = true)
+        val tools = AndroidDexTools()
+        val messages = mutableListOf<String>()
+        tools.decode(input, decoded, framework, 1, analysisOnly = true,
+            analysisOwners = setOf("LSecondary;","LMissing;")) { messages += it }
+        assertFalse(File(decoded, "smali/Primary.smali").exists())
+        assertEquals(File(full, "smali_classes2/Secondary.smali").readText(),
+            File(decoded, "smali_classes2/Secondary.smali").readText())
+        assertTrue(messages.any { it.contains("декомпилировано 1/2") })
+        assertThrows(IllegalArgumentException::class.java) {
+            tools.rebuild(decoded, File(root, "out.apk"), framework, 1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidDexTools().decode(input, File(root,"bad"), framework,1,
+                analysisOwners = setOf("LPrimary;"))
+        }
+    }
+
     @Test fun decodeChecksCRCOfDiscardedResourcesAndSignatures() = temp { root ->
         val dex = makeDex(root, "Primary")
         val payload = byteArrayOf(91, 82, 73, 64, 55, 46, 37, 28, 19, 10)
