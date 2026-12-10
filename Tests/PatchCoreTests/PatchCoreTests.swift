@@ -1166,6 +1166,55 @@ extension PatchCoreTests {
         XCTAssertEqual(report.scannedFiles,0)
     }
 
+    func testBinaryPositiveCatalogPathMatchesSmaliWithoutApktool() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try binaryManifest(package: ApplicationProfile.vk.rawValue).write(to: root.appendingPathComponent("AndroidManifest.xml"))
+        let owner = PrivacyProfile.metrica
+        let strings = [owner,"V","reportAnr","Ljava/util/Map;","VL"]
+        var dex = Data(repeating:0,count:232)
+        func put(_ value: UInt32,_ offset:Int) {
+            var word = value.littleEndian
+            withUnsafeBytes(of:&word) { dex.replaceSubrange(offset..<(offset+4),with:$0) }
+        }
+        dex.replaceSubrange(0..<8,with:[0x64,0x65,0x78,0x0a,0x30,0x33,0x35,0])
+        put(112,36); put(0x12345678,40)
+        put(5,56); put(112,60); put(3,64); put(132,68)
+        put(1,72); put(144,76); put(1,88); put(156,92); put(1,96); put(164,100)
+        put(0,132); put(1,136); put(3,140)
+        put(4,144); put(1,148); put(196,152)
+        put(0,156); put(2,160)
+        put(0,164); put(1,168); put(.max,172); put(224,188)
+        put(1,196); put(2,200)
+        put(0x00010002,204); put(2,216); put(0x000e0012,220)
+        dex.replaceSubrange(224..<232,with:[0,0,1,0,0,9,0xcc,1])
+        for (i,s) in strings.enumerated() {
+            put(UInt32(dex.count),112+i*4)
+            dex.append(UInt8(s.utf16.count)); dex.append(contentsOf:s.utf8); dex.append(0)
+        }
+        put(UInt32(dex.count),32)
+        try dex.write(to:root.appendingPathComponent("classes.dex"))
+        let apk = root.appendingPathComponent("input.apk")
+        let zip = Process()
+        zip.executableURL = URL(fileURLWithPath:"/usr/bin/zip")
+        zip.currentDirectoryURL = root
+        zip.arguments = ["-q",apk.path,"AndroidManifest.xml","classes.dex"]
+        try zip.run(); zip.waitUntilExit()
+        XCTAssertEqual(zip.terminationStatus,0)
+        let selected:Set<Patch> = [.extendedTelemetry]
+        let tools = Tools(apktool:"",zipalign:"",apksigner:"",keytool:"")
+        let report = try Pipeline.run(input:apk,output:nil,selected:selected,tools:tools) { _ in }
+        let smali = ".class public \(owner)\n.super Ljava/lang/Object;\n.method public static reportAnr(Ljava/util/Map;)V\n    .locals 1\n    const/4 v0, 0x0\n    return-void\n.end method\n"
+        let old = Engine.transformSmali(smali,selected:selected,file:"fixture").1
+        XCTAssertEqual(old.count,1)
+        XCTAssertEqual(report.hits.map(\.ruleID),old.map(\.ruleID))
+        XCTAssertEqual(report.binaryRuleAudit?.sites.first?.state,"confirmed")
+        XCTAssertEqual(report.binaryRuleAudit?.complete,true)
+        XCTAssertFalse(report.canApply) // other rules are absent
+        XCTAssertEqual(report.scannedFiles,0)
+    }
+
     func testAPKIdentityMismatchFailsBeforeScan() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
