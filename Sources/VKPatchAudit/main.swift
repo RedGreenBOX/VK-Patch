@@ -26,6 +26,11 @@ private func fail(_ message: String, code: Int32 = 1) -> Never {
 do {
     try RuleCatalog.validate()
     let args = Array(CommandLine.arguments.dropFirst())
+    if args.count == 2, args[0] == "dex" {
+        let audit = try BinaryDEXAudit.inspect(URL(fileURLWithPath: args[1]))
+        try writeJSON(audit)
+        exit(audit.complete ? 0 : 2)
+    }
     if args.count == 2, args[0] == "identify" {
         let identity = try APKInspector.identify(URL(fileURLWithPath: args[1]))
         try writeJSON(identity)
@@ -72,7 +77,7 @@ do {
         exit(0)
     }
     guard (2...3).contains(args.count), ["decoded", "apk"].contains(args[0]) else {
-        fail("Usage: VKPatchAudit identify <apk|apks> | catalog | max-rebuild <source.apk> <new.apk> <patch,patch> | max-verify <source.apk> <candidate.apk> <patch,patch> | max-methods <apk> | compare-signatures <source.apk> <candidate.apk> | ads <apk> | decoded <directory> [patch,patch] | apk <file> [patch,patch]")
+        fail("Usage: VKPatchAudit dex <apk> | identify <apk|apks> | catalog | max-rebuild <source.apk> <new.apk> <patch,patch> | max-verify <source.apk> <candidate.apk> <patch,patch> | max-methods <apk> | compare-signatures <source.apk> <candidate.apk> | ads <apk> | decoded <directory> [patch,patch] | apk <file> [patch,patch]")
     }
     let patches: Set<Patch>
     if args.count == 3 {

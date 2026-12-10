@@ -336,9 +336,10 @@ private fun Studio(model: StudioModel, window: Window) {
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onBackground, disabledContentColor = colors.onSurfaceVariant)) { Text("Анализ APK", textAlign = TextAlign.Center) }
                         Box(Modifier.weight(1.35f)) { Primary(if (model.busy) "Обработка…" else "Модифицировать", model.canModify) { strictModify = false; confirmModify = true } }
                         Box {
-                            TextButton(onClick = { actionsMenu = true },enabled = model.canModify && !model.universalMode,contentPadding = PaddingValues(0.dp),modifier = Modifier.width(48.dp)) { Text("⋯",fontSize = 22.sp) }
+                            TextButton(onClick = { actionsMenu = true },enabled = model.canAnalyzeDEX || (model.canModify && !model.universalMode),contentPadding = PaddingValues(0.dp),modifier = Modifier.width(48.dp)) { Text("⋯",fontSize = 22.sp) }
                             DropdownMenu(actionsMenu,{ actionsMenu = false }) {
-                                DropdownMenuItem(text = { Text("Требовать совпадения всех категорий") },onClick = { actionsMenu = false; strictModify = true; confirmModify = true })
+                                DropdownMenuItem(text = { Text("Бинарный анализ DEX") }, enabled = model.canAnalyzeDEX, onClick = { actionsMenu = false; model.analyzeDEX() })
+                                DropdownMenuItem(text = { Text("Требовать совпадения всех категорий") }, enabled = model.canModify && !model.universalMode, onClick = { actionsMenu = false; strictModify = true; confirmModify = true })
                             }
                         }
                     }

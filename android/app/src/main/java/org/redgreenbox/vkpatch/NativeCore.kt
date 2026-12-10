@@ -130,13 +130,14 @@ object NativeCore {
     fun run(cache: File, files: File, input: File, selected: Set<String>, output: File? = null,
             workers: Int = 2, compatibleOnly: Boolean = false, universal: Boolean = false,
             categories: Set<String> = emptySet(), approvedSHA: String? = null, advanced: JSONObject? = null,
-            onProgress: (JSONObject) -> Unit): JSONObject {
+            binaryDEXOnly: Boolean = false, onProgress: (JSONObject) -> Unit): JSONObject {
         check(apiVersion() == 1) { "Несовместимая версия ядра" }
         val host = AndroidToolHost(cache, files, onProgress)
         val tools = JSONObject().put("apktool", "apktool").put("zipalign", "zipalign")
             .put("apksigner", "apksigner").put("keytool", "keytool")
         val run = JSONObject().put("input", input.canonicalPath).put("selected", org.json.JSONArray(if (universal) emptyList<String>() else selected.sorted()))
             .put("tools", tools).put("scanWorkers", workers.coerceIn(1,AndroidWorkerPolicy.MAX_WORKERS)).put("compatibleOnly", compatibleOnly)
+        if (binaryDEXOnly) run.put("binaryDEXOnly", true)
         output?.let { run.put("output", it.canonicalPath) }
         if (universal) {
             run.put("universalAds", true).put("universalCategories", org.json.JSONArray(categories.sorted()))

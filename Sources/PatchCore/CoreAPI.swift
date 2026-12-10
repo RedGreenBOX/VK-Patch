@@ -20,6 +20,7 @@ public struct CoreRunRequest: Codable, Sendable {
     public var musicGroupPruning: Bool?
     public var musicCompactOnly: Bool?
     public var musicMembersOnly: Bool?
+    public var binaryDEXOnly: Bool?
     public var universalAds: Bool?
     public var approvedAdSHA: String?
     public var universalCategories: Set<UniversalModification>?
@@ -251,6 +252,23 @@ public enum CoreAPI {
                            progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         guard !r.input.isEmpty, !r.input.contains("\0"), r.output.map({ !$0.isEmpty && !$0.contains("\0") }) ?? true else {
             throw PatchError("Invalid input or output path")
+        }
+        if r.binaryDEXOnly == true {
+            guard r.output == nil else { throw PatchError("Бинарный анализ не модифицирует APK.") }
+            let input = URL(fileURLWithPath: r.input)
+            let identity = try APKInspector.identify(input)
+            progress(Event(step: 0, total: 3, message: "Бинарный анализ DEX без Smali…"))
+            let audit = try BinaryDEXAudit.inspect(input, cancellation: { try runtime.checkCancellation() }) { done,total,name in
+                progress(Event(step: 1, total: 3, message: "DEX \(done)/\(total) · " + name, kind: .activity))
+            }
+            var report = Report(package: identity.package, analysisOnly: true, selected: [], hits: [],
+                scannedFiles: audit.partitions.filter { $0.error == nil }.count,
+                skippedFiles: audit.partitions.filter { $0.error != nil || $0.skippedBodies > 0 }.count,
+                versionName: identity.versionName, versionCode: identity.versionCode, candidates: [], compatibility: [], strict: true)
+            report.binaryDEXAudit = audit
+            progress(Event(step: 2, total: 3, message: audit.lines.joined(separator: "\n"), kind: .output))
+            progress(Event(step: 2, total: 3, message: report.analysisSummary))
+            return report
         }
         guard r.nativeOptions == nil || r.nativeOptionIDs == nil else { throw PatchError("Use one native options representation") }
         let requestedNative = try r.nativeOptions ?? nativeOptions(ids: r.nativeOptionIDs)

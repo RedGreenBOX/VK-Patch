@@ -223,6 +223,7 @@ public struct Report: Codable, Sendable {
     public internal(set) var arm64Only: Bool? = nil
     public internal(set) var universalAds: UniversalAdReport? = nil
     public internal(set) var gpuDEXAudit: GPUDEXAudit? = nil
+    public internal(set) var binaryDEXAudit: BinaryDEXAudit? = nil
     public internal(set) var maxPrivacyAudit: MAXPrivacyAudit? = nil
     public internal(set) var maxMethodAudit: MAXMethodAudit? = nil
     public internal(set) var maxDEXVerification: MAXDEXVerificationResult? = nil
@@ -279,6 +280,7 @@ public struct Report: Codable, Sendable {
     public var matchedRules: Int { compatibility.reduce(0) { $0 + $1.matched } }
     public var expectedRules: Int { compatibility.reduce(0) { $0 + $1.expected } }
     public var analysisSummary: String {
+        if let binaryDEXAudit { return "DEX: \(binaryDEXAudit.partitions.reduce(0) { $0 + $1.decodedBodies }) тел · " + (binaryDEXAudit.complete ? "декодировано" : "частичное покрытие") }
         if let universalAds {
             return "Точные вызовы: \(universalAds.patchableCalls) · отключено \(universalAds.changedCalls) · параметры автосбора: \(universalAds.startup?.changed ?? 0)/\(universalAds.startup?.available ?? 0) · признаки приватности: \(universalAds.privacy?.total ?? 0)"
         }
@@ -297,6 +299,7 @@ public struct Report: Codable, Sendable {
         return lines
     }
     public var diagnosticLines: [String] {
+        if let binaryDEXAudit { return binaryDEXAudit.lines }
         if let universalAds { return [analysisSummary] + universalAds.lines + signingLines + (maxPrivacyAudit?.lines ?? []) + (gpuDEXAudit?.lines ?? []) }
         var lines = [analysisSummary,
                      "Проверено файлов: \(scannedFiles) · Пропущено: \(skippedFiles) · Кандидатов: \(candidates.count)"]

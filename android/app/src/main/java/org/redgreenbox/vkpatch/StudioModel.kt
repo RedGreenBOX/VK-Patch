@@ -148,6 +148,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             report = null; reportSummary = null; resetProgress(); status = ""
         }
     }
+    val canAnalyzeDEX get() = ready && !locked && imported?.extension == "apk"
     val canAnalyze get() = ready && !locked && (if (universalMode) canUseUniversal else profile != null && selected.isNotEmpty())
     val canModify get() = canAnalyze && (!universalMode || (approvedUniversalSHA != null &&
         universalCategories.isNotEmpty() && availableUniversal.containsAll(universalCategories))) &&
@@ -457,13 +458,14 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun analyze() = process(false)
+    fun analyzeDEX() = process(false, binaryDEXOnly = true)
     fun modify() = process(true, compatibleByDefault && !universalMode)
     fun modifyStrict() = process(true,false)
     fun modifyCompatible() { if (canModifyCompatible) process(true,true) }
-    private fun process(modify: Boolean, compatibleOnly: Boolean = false) {
+    private fun process(modify: Boolean, compatibleOnly: Boolean = false, binaryDEXOnly: Boolean = false) {
         val input = imported ?: return
-        if (!canAnalyze || (modify && !canModify) || (universalMode && compatibleOnly)) return
-        val universal = universalMode
+        if (!(if (binaryDEXOnly) canAnalyzeDEX else canAnalyze) || (modify && !canModify) || (universalMode && compatibleOnly)) return
+        val universal = universalMode && !binaryDEXOnly
         val categories = universalCategories.toSet()
         val approval = if (universal && modify) approvedUniversalSHA else null
         val advanced = try {
@@ -485,7 +487,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         resetProgress()
         journalEntries.clear()
         startedAt = SystemClock.elapsedRealtime()
-        status = if (modify) "Подготовка модификации…" else "Подготовка анализа…"
+        status = if (modify) "Подготовка модификации…" else if (binaryDEXOnly) "Подготовка бинарного анализа DEX…" else "Подготовка анализа…"
         log(status, JournalLevel.STAGE)
         log("CPU: $cpuCount · предел потоков: $workerLimit из $effectiveWorkers · Java heap: ${heapBytes / 1048576} МиБ (обычный класс: $normalHeapMiB, расширенный: $largeHeapMiB).")
         log("ОЗУ доступно системе: ${memory.availMem / 1048576} МиБ · низкая память: ${memory.lowMemory}. Smali адаптирует потоки по фактической памяти.")
@@ -535,7 +537,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         target = File(folder,UUID.randomUUID().toString()+"."+input.extension)
                         check(!target!!.exists())
                     }
-                    NativeCore.run(cache, getApplication<Application>().filesDir, input, selection, target, workerLimit, compatibleOnly, universal, categories, approval, advanced) { event ->
+                    NativeCore.run(cache, getApplication<Application>().filesDir, input, selection, target, workerLimit, compatibleOnly, universal, categories, approval, advanced, binaryDEXOnly = binaryDEXOnly) { event ->
                         if (!events.trySend(event).isSuccess) runBlocking { events.send(event) }
                     }
                 }

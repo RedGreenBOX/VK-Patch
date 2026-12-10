@@ -6,6 +6,14 @@ final class UniversalSDKInvokeReviewTests:XCTestCase {
         XCTAssertEqual(body?.calls.map(\.index),[2,3])
         XCTAssertEqual(body?.calls.map(\.opcode),["invoke-virtual","invoke-static/range"])
     }
+    func testBinaryOpcodeInventoryExcludesOperandsAndPayload() {
+        let body = UniversalSDKInvokeReview.decode([0x0014,0x006e,0x0074,0x000e,0x0100,1,0,0,0x006e,0x0074],methodCount:1,fieldCount:1,countOpcodes:true)
+        XCTAssertEqual(body?.instructionCount,2)
+        XCTAssertEqual(body?.payloadCount,1)
+        XCTAssertEqual(body?.opcodeCounts,[0x14:1,0x0e:1])
+        XCTAssertEqual(body?.calls.count,0)
+        XCTAssertNil(UniversalSDKInvokeReview.decode([0x0052,1],methodCount:1,fieldCount:1,countOpcodes:true))
+    }
     func testPayloadAndUnsupportedCode() {
         let body = UniversalSDKInvokeReview.decode([0x0100,1,0,0,0x006e,0x0074,0x000e],methodCount:1)
         XCTAssertEqual(body?.calls.count,0)
