@@ -36,9 +36,10 @@ enum BinaryRuleBody {
         return widths
     }
 
-    /// Validate supported straight-line operations, exact invocation arity
-    /// and register spans. No CFG/type inference or metadata rewriting.
+    /// Validate instruction boundaries, forward-only control flow, exact
+    /// invocation arity and register spans. Not a complete ART type verifier.
     static func classify(actualID:String, header h:Header, words:[UInt16],
+                         field: (Int) throws -> String? = { _ in nil },
                          resolve:(Int)throws->String) throws -> State {
         guard let rule = PrivacyProfile.resolve(actualID), case .noReport = rule.action,
               let arrow = actualID.range(of:"->"), actualID.hasSuffix(")V"),
@@ -51,16 +52,21 @@ enum BinaryRuleBody {
               h.incoming == parameters.reduce(0,+) + (h.flags & 8 == 0 ? 1 : 0)
         else { return .needsSmali }
         if words == [0x000e] && h.registers == h.incoming { return .alreadyStub }
-        func valid(_ r:Int) -> Bool { r >= 0 && r < h.registers }
+        func valid(_ r:Int, wide:Bool = false) -> Bool { r >= 0 && r + (wide ? 1 : 0) < h.registers }
+        var successors: [Int:[Int]] = [:]
         var i = 0
         while i < words.count {
+            let start = i
             let w = Int(words[i]), op = w & 255
+            var branch: Int?
+            var fallthroughAllowed = true
             switch op {
             case 0:
                 guard w == 0 else { return .needsSmali }
                 i += 1
             case 0x0e:
-                guard w == 0x000e, i == words.count-1 else { return .needsSmali }
+                guard w == 0x000e else { return .needsSmali }
+                fallthroughAllowed = false
                 i += 1
             case 0x12:
                 guard valid((w >> 8) & 15) else { return .needsSmali }
@@ -71,15 +77,75 @@ enum BinaryRuleBody {
             case 0x14:
                 guard i+2 < words.count,valid(w >> 8) else { return .needsSmali }
                 i += 3
-            case 0x01,0x07:
+            case 0x16,0x19:
+                guard i+1 < words.count,valid(w >> 8,wide:true) else { return .needsSmali }
+                i += 2
+            case 0x17:
+                guard i+2 < words.count,valid(w >> 8,wide:true) else { return .needsSmali }
+                i += 3
+            case 0x18:
+                guard i+4 < words.count,valid(w >> 8,wide:true) else { return .needsSmali }
+                i += 5
+            case 0x01,0x04,0x07:
+                guard valid((w >> 8)&15,wide:op == 0x04),valid(w >> 12,wide:op == 0x04) else { return .needsSmali }
+                i += 1
+            case 0x02,0x05,0x08:
+                guard i+1 < words.count,valid(w >> 8,wide:op == 0x05),valid(Int(words[i+1]),wide:op == 0x05) else { return .needsSmali }
+                i += 2
+            case 0x03,0x06,0x09:
+                guard i+2 < words.count,w >> 8 == 0,valid(Int(words[i+1]),wide:op == 0x06),valid(Int(words[i+2]),wide:op == 0x06) else { return .needsSmali }
+                i += 3
+            case 0x21: // array-length, 12x
                 guard valid((w >> 8)&15),valid(w >> 12) else { return .needsSmali }
                 i += 1
-            case 0x02,0x08:
-                guard i+1 < words.count,valid(w >> 8),valid(Int(words[i+1])) else { return .needsSmali }
+            case 0x28...0x2a:
+                let delta: Int
+                if op == 0x28 { delta = Int(Int8(bitPattern:UInt8(w >> 8))); i += 1 }
+                else if op == 0x29 {
+                    guard w >> 8 == 0, i+1 < words.count else { return .needsSmali }
+                    delta = Int(Int16(bitPattern:words[i+1])); i += 2
+                } else {
+                    guard w >> 8 == 0, i+2 < words.count else { return .needsSmali }
+                    delta = Int(Int32(bitPattern:UInt32(words[i+1]) | (UInt32(words[i+2]) << 16))); i += 3
+                }
+                guard delta > 0 else { return .needsSmali }
+                branch = start+delta
+                fallthroughAllowed = false
+            case 0x32...0x3d:
+                guard i+1 < words.count else { return .needsSmali }
+                if op <= 0x37 {
+                    guard valid((w >> 8)&15),valid(w >> 12) else { return .needsSmali }
+                } else { guard valid(w >> 8) else { return .needsSmali } }
+                let delta = Int(Int16(bitPattern:words[i+1]))
+                guard delta > 0 else { return .needsSmali }
+                branch = start+delta
                 i += 2
-            case 0x03,0x09:
-                guard i+2 < words.count,w >> 8 == 0,valid(Int(words[i+1])),valid(Int(words[i+2])) else { return .needsSmali }
-                i += 3
+            case 0x44...0x51: // aget/aput, 23x; wide values span two registers
+                guard i+1 < words.count,valid(w >> 8,wide:op == 0x45 || op == 0x4c),
+                      valid(Int(words[i+1]&255)),valid(Int(words[i+1] >> 8)) else { return .needsSmali }
+                i += 2
+            case 0x52...0x6d:
+                guard i+1 < words.count,let ref = try field(Int(words[i+1])),
+                      let colon = ref.lastIndex(of:":") else { return .needsSmali }
+                let type = String(ref[ref.index(after:colon)...])
+                let variant = (op-0x52)%7
+                let correctType:Bool
+                switch variant {
+                case 0: correctType = type == "I" || type == "F"
+                case 1: correctType = type == "J" || type == "D"
+                case 2: correctType = type.hasPrefix("L") && type.hasSuffix(";") || type.hasPrefix("[")
+                case 3: correctType = type == "Z"
+                case 4: correctType = type == "B"
+                case 5: correctType = type == "C"
+                default: correctType = type == "S"
+                }
+                guard correctType else { return .needsSmali }
+                if op < 0x60 {
+                    guard valid((w >> 8)&15,wide:variant == 1),valid(w >> 12) else { return .needsSmali }
+                } else {
+                    guard valid(w >> 8,wide:variant == 1) else { return .needsSmali }
+                }
+                i += 2
             case 0x6e...0x72,0x74...0x78:
                 guard i+2 < words.count else { return .needsSmali }
                 let target = try resolve(Int(words[i+1]))
@@ -106,7 +172,18 @@ enum BinaryRuleBody {
                 i += 3
             default: return .needsSmali
             }
+            var edges: [Int] = []
+            if let branch { edges.append(branch) }
+            if fallthroughAllowed { edges.append(i) }
+            successors[start] = edges
         }
-        return words.last == 0x000e ? .confirmed : .needsSmali
+        // No jump into an operand, fall off the end, or unsupported dead
+        // instructions. With strictly forward branches all paths terminate.
+        guard successors.values.allSatisfy({ $0.allSatisfy { successors[$0] != nil } }) else { return .needsSmali }
+        var reached = Set<Int>(), pending = [0]
+        while let offset = pending.popLast() {
+            if reached.insert(offset).inserted { pending += successors[offset] ?? [] }
+        }
+        return reached.count == successors.count ? .confirmed : .needsSmali
     }
 }

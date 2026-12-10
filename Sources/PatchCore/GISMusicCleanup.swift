@@ -148,7 +148,7 @@ enum GISMusicDEX {
                         shortBodyMaxUnits: Int = MAXShortBody.maxUnits,
                         shortBodyBudget: ((Int) -> Bool)? = nil,
                         dependencyCodeFilter: ((String) -> Bool)? = nil,
-                        visitRuleCode: ((String, BinaryRuleBody.Header, [UInt16], (Int) throws -> String) throws -> Void)? = nil) throws -> GISMusicInventory.Dex {
+                        visitRuleCode: ((String, BinaryRuleBody.Header, [UInt16], (Int) throws -> String, (Int) throws -> String) throws -> Void)? = nil) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
             func u32(_ i: Int) -> Int { Int(UInt32(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt32.self))) }
@@ -411,7 +411,7 @@ enum GISMusicDEX {
                            dependencyCodeFilter?(key) ?? true {
                             try visitRuleCode(key, .init(flags: flags, registers: u16(code), incoming: u16(code+2),
                                 outgoing: u16(code+4), tries: u16(code+6), debugInfo: u32(code+8),
-                                annotations: annotations), codeWords(), methodReference)
+                                annotations: annotations), codeWords(), methodReference, dependencyField)
                         }
                         if let visitDependencyCode,code != 0, dependencyCodeFilter?(key) ?? true {
                             let words = units <= UniversalSDKInvokeReview.maxBodyWords ?

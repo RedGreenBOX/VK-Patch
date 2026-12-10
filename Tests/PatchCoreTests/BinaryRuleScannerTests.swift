@@ -44,6 +44,31 @@ final class BinaryRuleScannerTests: XCTestCase {
         XCTAssertEqual(BinaryRuleBody.argumentWidths("Lx;->f(J[D[[JLjava/lang/String;D)V"),[2,1,1,1,2])
     }
 
+    func testForwardControlFlowAndFieldArrayRegisters() throws {
+        let id = PrivacyProfile.metrica + "->reportAnr(Ljava/util/Map;)V"
+        let header = BinaryRuleBody.Header(flags:9,registers:4,incoming:1,outgoing:0,tries:0,debugInfo:0,annotations:0)
+        func state(_ words:[UInt16], type:String = "I") throws -> BinaryRuleBody.State {
+            try BinaryRuleBody.classify(actualID:id,header:header,words:words,field:{ _ in "Lexample/Field;->value:"+type }) { _ in "" }
+        }
+        // if-eqz v0, +3; return-void; return-void.
+        XCTAssertEqual(try state([0x0038,3,0x000e,0x000e]),.confirmed)
+        XCTAssertEqual(try state([0x0038,1,0x000e,0x000e]),.needsSmali) // operand target
+        XCTAssertEqual(try state([0x0038,4,0x000e,0x000e]),.needsSmali) // outside
+        XCTAssertEqual(try state([0x0438,3,0x000e,0x000e]),.needsSmali) // register
+        XCTAssertEqual(try state([0x0012,0xff28,0x000e]),.needsSmali) // back edge
+        XCTAssertEqual(try state([0x0228,0x0012,0x000e]),.needsSmali) // dead code
+        XCTAssertEqual(try state([0x0038,2,0x0012]),.needsSmali) // fall off end
+        XCTAssertEqual(try state([0x1052,0,0x000e]),.confirmed) // iget v0,v1
+        XCTAssertEqual(try state([0x1052,0,0x000e],type:"J"),.needsSmali)
+        XCTAssertEqual(try state([0x0361,0,0x000e],type:"J"),.needsSmali) // wide v3 exceeds frame
+        XCTAssertEqual(try state([0x0261,0,0x000e],type:"J"),.confirmed)
+        XCTAssertEqual(try state([0x0044,0x0201,0x000e]),.confirmed)
+        XCTAssertEqual(try state([0x0345,0x0201,0x000e]),.needsSmali)
+        XCTAssertEqual(try state([0x1044,0x0201,0x000e]),.needsSmali)
+        XCTAssertEqual(try state([0x0016,0,0x000e]),.confirmed)
+        XCTAssertEqual(try state([0x0316,0,0x000e]),.needsSmali)
+    }
+
     func testIncompleteAuditNeverReportsAbsence() {
         var audit = BinaryRuleAudit(expected: ["rule"], expectedPartitions: 2)
         audit.partitions = 1
