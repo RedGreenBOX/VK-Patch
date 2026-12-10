@@ -50,7 +50,8 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
                         1 -> {
                             SettingsPanel("Режим производительности") {
                                 Text("Количество потоков", fontWeight = FontWeight.Medium)
-                                listOf(0 to "Авто — рекомендуется",1 to "1 — минимальная нагрузка",2 to "2").forEach { (value,title) ->
+                                (listOf(0 to "Авто — рекомендуется (до ${model.maxWorkers})") +
+                                    (1..model.maxWorkers).map { it to if (it == 1) "1 — минимальная нагрузка" else it.toString() }).forEach { (value,title) ->
                                     Row(Modifier.fillMaxWidth().clickable(enabled = !model.locked) { model.updateWorkers(value) }, verticalAlignment = Alignment.CenterVertically) {
                                         RadioButton(model.workers == value,onClick = null,enabled = !model.locked)
                                         Spacer(Modifier.width(10.dp)); Text(title)
@@ -58,11 +59,11 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
                                 }
                                 HorizontalDivider()
                                 Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Column { Text(model.cpuCount.toString(),fontWeight = FontWeight.SemiBold); Text("CPU",style = MaterialTheme.typography.bodySmall) }
+                                    Column { Text(model.cpuCount.toString(),fontWeight = FontWeight.SemiBold); Text("Ядер доступно",style = MaterialTheme.typography.bodySmall) }
                                     Column { Text((model.memoryBytes / 1073741824L).toString()+" ГБ",fontWeight = FontWeight.SemiBold); Text("ОЗУ",style = MaterialTheme.typography.bodySmall) }
-                                    Column { Text(model.effectiveWorkers.toString(),fontWeight = FontWeight.SemiBold); Text("Макс. потоков",style = MaterialTheme.typography.bodySmall) }
+                                    Column { Text(model.effectiveWorkers.toString(),fontWeight = FontWeight.SemiBold); Text("Лимит потоков",style = MaterialTheme.typography.bodySmall) }
                                 }
-                                Text("Два потока — текущий мобильный предел. Это ограничение, а не гарантия потребления памяти.", style = MaterialTheme.typography.bodySmall)
+                                Text("Память ART: ${model.heapBytes / 1048576} МиБ. Число ядер и число рабочих потоков — разные показатели. Swift ограничивает потоки по ОЗУ, Smali дополнительно снижает их при нехватке памяти.", style = MaterialTheme.typography.bodySmall)
                             }
                             SettingsPanel("Ресурсы APK") {
                                 Text("Распознавание и чтение ресурсов выполняет Swift-ядро.")
@@ -90,18 +91,22 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
                                 OutlinedButton(onClick = model::diagnoseTools, enabled = model.ready && !model.locked) { Text(if (model.checkingTools) "Проверка…" else "Проверить компоненты") }
                                 if (model.checkingTools) LinearProgressIndicator(Modifier.fillMaxWidth())
                                 if (model.checks.isNotEmpty()) {
-                                    Text("Проверено: "+model.checks.count { it.state != "notChecked" }+" из "+model.checks.size+" · Запуск: "+model.checks.count { it.state == "passed" })
+                                    val required = model.checks.filter { it.state != "notRequired" }
+                                    Text("Проверено: "+required.count { it.state == "passed" || it.state == "failed" }+" из "+required.size+
+                                        " · Успешно: "+required.count { it.state == "passed" }+
+                                        " · Ошибок: "+required.count { it.state == "failed" }+
+                                        " · Не требуется: "+model.checks.count { it.state == "notRequired" })
                                     model.checks.forEach { check ->
                                         HorizontalDivider()
                                         var expanded by remember(check.id) { mutableStateOf(false) }
                                         TextButton(onClick = { expanded = !expanded }) {
-                                            Text(check.title + " · " + when(check.state) { "passed" -> "Работает"; "failed" -> "Ошибка"; else -> "Не проверен" })
+                                            Text(check.title + " · " + when(check.state) { "passed" -> "Работает"; "failed" -> "Ошибка"; "notRequired" -> "Не требуется"; else -> "Не проверен" })
                                         }
                                         if (expanded) Text(check.detail,style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                                 model.toolCheckError?.let { Text(it,color = MaterialTheme.colorScheme.error) }
-                                Text("Проверка запуска компонентов не заменяет тестирование полного цикла.",style = MaterialTheme.typography.bodySmall)
+                                Text("ART и Zipalign проверяются на тестовых данных; остальные встроенные инструменты — проверкой запуска. Это не заменяет полный цикл обработки APK.",style = MaterialTheme.typography.bodySmall)
                                 Text("Smali/Baksmali 3.0.9 · экспериментальный анализ без AAPT2. Zipalign 4 / 16384 байт встроен. APKSigner (apksig 8.13.2) встроен. Встроена генерация локального ключа RSA-2048/PKCS12.", style = MaterialTheme.typography.bodySmall)
                             }
                             SettingsPanel("Версии встроенного комплекта") { Text("ARM64 · Swift 6.4.3 · Dev") }

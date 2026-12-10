@@ -1,0 +1,37 @@
+package org.redgreenbox.vkpatch
+
+/** CPU count, requested worker limit and Java heap budget are distinct. */
+internal object AndroidWorkerPolicy {
+    private const val MIB = 1024L * 1024L
+    private const val GIB = 1024L * MIB
+    const val MAX_WORKERS = 12
+
+    // Match the Swift core's physical-memory ceiling.
+    fun scanLimit(processors: Int, memory: Long): Int =
+        minOf(processors.coerceAtLeast(1), when {
+            memory <= 8 * GIB -> 4
+            memory <= 16 * GIB -> 8
+            else -> MAX_WORKERS
+        })
+
+    fun requestedLimit(requested: Int, processors: Int, memory: Long): Int {
+        val max = scanLimit(processors, memory)
+        return if (requested == 0) max else requested.coerceIn(1, max)
+    }
+
+    // One partition at a time; bound concurrent class workers by heap headroom.
+    // These are estimates, not an assurance against allocation failure.
+    fun dexLimit(requested: Int, processors: Int, heapMax: Long, heapUsed: Long, dexBytes: Long): Int {
+        val cpu = minOf(requested.coerceIn(1, MAX_WORKERS), processors.coerceAtLeast(1))
+        val headroom = (heapMax - heapUsed.coerceIn(0, heapMax.coerceAtLeast(0))).coerceAtLeast(0)
+        val reserve = maxOf(64 * MIB, heapMax / 4)
+        val budget = (headroom - reserve).coerceAtLeast(0)
+        val perWorker = maxOf(32 * MIB, dexBytes.coerceIn(0, 128 * MIB) / 2)
+        return minOf(cpu.toLong(), budget / perWorker).coerceAtLeast(1).toInt()
+    }
+    fun dexLimit(requested: Int, dexBytes: Long): Int {
+        val runtime = Runtime.getRuntime()
+        return dexLimit(requested, runtime.availableProcessors(), runtime.maxMemory(),
+            runtime.totalMemory() - runtime.freeMemory(), dexBytes)
+    }
+}

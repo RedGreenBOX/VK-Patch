@@ -47,7 +47,7 @@ CRC action is not an APK signature or safety check. All six tool IDs have mobile
 The mobile host implements Apktool's restricted raw-resource decode/build contract
 using Google's Smali/Baksmali 3.0.9, compiled into the Android app (Apache-2.0;
 https://github.com/google/smali/tree/3.0.9). This is not a full port of Apktool.
-DEX files are processed sequentially with at most two worker threads and a
+DEX files are processed sequentially with adaptive class-worker limits and a
 per-DEX heap-based limit; raw ZIP entries retain their compression method and
 content unless the Swift engine changes them. Unexpected DEX format changes
 and unsafe paths fail closed. AAPT2 is deliberately not invoked. Desktop
@@ -117,7 +117,7 @@ replace Android compilation or on-device validation. If all hosted workflows
 fail before their first step with no runner, inspect the Actions run summary
 and organization billing/budgets or Actions restrictions before retrying.
 
-Settings now include a persisted 1/2/automatic worker limit, device CPU/RAM
+Settings now include a persisted automatic or manual worker limit, device CPU/RAM
 metrics, core-provided component diagnostics and expandable report details.
 The compatible-only action uses the core's own eligibility decision and requests
 a fresh verified run. Desktop-only Finder and custom executable paths are not
@@ -221,3 +221,7 @@ a missing icon does not prevent import. The source can be closed without deletin
 the original document. CI checks compiled launcher resources, manifest activity,
 APK signature, ZIP alignment and CRC before publishing. Device UI and full APK
 processing still require an ARM64 Android phone test.
+
+## Android CPU and component diagnostics
+
+The CPU count is the runtime's available logical processor count, not the selected worker limit. Swift caps scan workers by physical RAM (4/8/12), and the embedded Smali adapter further bounds workers by Java heap headroom and DEX size. The journal reports the actual DEX worker count. ART and Zipalign run isolated functional probes. AAPT2 is explicitly not required: resources remain binary and no AAPT2 binary is bundled. Other embedded tool version checks do not prove full processing.

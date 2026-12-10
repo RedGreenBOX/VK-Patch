@@ -12,7 +12,9 @@ kotlin {
                 "**/AndroidZipAlign.kt",
                 "**/AndroidDexTools.kt",
                 "**/AndroidApkSigner.kt",
-                "**/AndroidSigningKeys.kt"
+                "**/AndroidSigningKeys.kt",
+                "**/AndroidWorkerPolicy.kt",
+                "**/AndroidComponentChecks.kt"
             )
         }
         test {
@@ -22,7 +24,8 @@ kotlin {
                 "**/AndroidZipAlignTest.kt",
                 "**/AndroidDexToolsTest.kt",
                 "**/AndroidApkSignerTest.kt",
-                "**/AndroidSigningKeysTest.kt"
+                "**/AndroidSigningKeysTest.kt",
+                "**/AndroidMobilePolicyTest.kt"
             )
         }
     }

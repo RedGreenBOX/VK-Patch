@@ -72,13 +72,15 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         }
         prefs.edit().putBoolean(key,value).apply()
     }
-    var workers by mutableIntStateOf(prefs.getInt("workers",0).takeIf { it in 0..2 } ?: 0)
-        private set
     val cpuCount = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
     val memoryBytes = ActivityManager.MemoryInfo().also {
         (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it)
     }.totalMem
-    val effectiveWorkers get() = minOf(cpuCount, if (workers == 0) 2 else workers).coerceAtLeast(1)
+    val maxWorkers = AndroidWorkerPolicy.scanLimit(cpuCount, memoryBytes)
+    val heapBytes get() = Runtime.getRuntime().maxMemory()
+    var workers by mutableIntStateOf(prefs.getInt("workers",0).let { if (it == 0) 0 else it.coerceIn(1, maxWorkers) })
+        private set
+    val effectiveWorkers get() = AndroidWorkerPolicy.requestedLimit(workers, cpuCount, memoryBytes)
     var checks by mutableStateOf<List<ToolStatus>>(emptyList())
         private set
     var checkingTools by mutableStateOf(false)
@@ -209,7 +211,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean(key, value).apply()
     }
     fun updateWorkers(value: Int) {
-        if (locked || value !in 0..2) return
+        if (locked || value !in 0..maxWorkers) return
         workers = value
         prefs.edit().putInt("workers",value).apply()
     }
@@ -231,10 +233,25 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             try {
                 checks = withContext(Dispatchers.IO) {
                     val items = NativeCore.diagnose(cache,getApplication<Application>().filesDir).getJSONArray("checks")
-                    List(items.length()) { i ->
+                    fun probe(id: String, title: String, action: () -> String): ToolStatus = try {
+                        ToolStatus(id, title, "passed", action())
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        ToolStatus(id, title, "failed", e.localizedMessage ?: e.javaClass.simpleName)
+                    } catch (e: LinkageError) {
+                        ToolStatus(id, title, "failed", e.message ?: "Ошибка загрузки компонента")
+                    }
+                    val mobile = listOf(
+                        probe("java", "Java / Android ART") { AndroidComponentChecks.checkJavaRuntime() },
+                        ToolStatus("aapt2", "AAPT2", "notRequired",
+                            "Не входит в мобильный комплект. Ресурсы сохраняются в исходном бинарном виде; AAPT2 не запускается."),
+                        probe("zipalign", "Zipalign") { AndroidComponentChecks.checkZipalign(cache) }
+                    )
+                    val embedded = List(items.length()) { i ->
                         val item = items.getJSONObject(i)
                         ToolStatus(item.getString("id"),item.getString("title"),item.getString("state"),item.getString("detail"))
-                    }
+                    }.filterNot { it.id in setOf("java", "aapt2", "zipalign") }
+                    mobile + embedded
                 }
                 log("Проверка компонентов завершена.")
             } catch (e: LinkageError) {
@@ -454,6 +471,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         startedAt = SystemClock.elapsedRealtime()
         status = if (modify) "Подготовка модификации…" else "Подготовка анализа…"
         log(status)
+        log("CPU: $cpuCount · предел потоков: $workerLimit · Java heap: ${heapBytes / 1048576} МиБ. Smali адаптирует число потоков к памяти.")
         viewModelScope.launch {
             var target: File? = null
             val events = Channel<JSONObject>(64)

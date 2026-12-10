@@ -25,12 +25,11 @@ import java.util.zip.ZipOutputStream
  */
 internal class AndroidDexTools {
     private data class Raw(val name: String, val method: Int, val size: Long, val crc: Long)
-    private data class Dex(val name: String, val directory: String, val api: Int, val magic: ByteArray, val method: Int)
+    private data class Dex(val name: String, val directory: String, val api: Int, val magic: ByteArray, val method: Int, val size: Long)
     private data class Project(val root: File, val scratch: File, val raw: List<Raw>, val dex: List<Dex>)
     private var project: Project? = null
 
     private val maxDex: Long get() = minOf(128L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 4)
-    private fun workers(requested: Int) = requested.coerceIn(1, 2)
     private fun magic(file: File): ByteArray = ByteArray(8).also { bytes ->
         DataInputStream(file.inputStream()).use { it.readFully(bytes) }
     }
@@ -129,10 +128,12 @@ internal class AndroidDexTools {
                                 debugInfo = true
                                 accessorComments = false
                             }
-                            check(Baksmali.disassembleDexFile(file, entryFile(root, directory), workers(jobs), options)) {
+                            val workerCount = AndroidWorkerPolicy.dexLimit(jobs, entry.size)
+                            log("DEX: " + name + " · декомпиляция: " + workerCount + "/" + jobs + " потоков")
+                            check(Baksmali.disassembleDexFile(file, entryFile(root, directory), workerCount, options)) {
                                 "Не удалось декомпилировать " + name
                             }
-                            dex += Dex(name, directory, api, magic, entry.method)
+                            dex += Dex(name, directory, api, magic, entry.method, entry.size)
                             log("DEX: " + name + " → " + directory)
                         } finally { source.delete() }
                     } else if (!signature(name)) {
@@ -191,7 +192,8 @@ internal class AndroidDexTools {
                     continue
                 }
                 require(source.isDirectory)
-                val workerCount = workers(jobs)
+                val workerCount = AndroidWorkerPolicy.dexLimit(jobs, dex.size)
+                log("DEX: " + dex.name + " · сборка: " + workerCount + "/" + jobs + " потоков")
                 val options = SmaliOptions().apply {
                     apiLevel = dex.api
                     this.jobs = workerCount

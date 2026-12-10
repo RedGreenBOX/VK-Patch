@@ -55,7 +55,7 @@ object NativeCore {
         val tools = JSONObject().put("apktool", "apktool").put("zipalign", "zipalign")
             .put("apksigner", "apksigner").put("keytool", "keytool")
         val run = JSONObject().put("input", input.absolutePath).put("selected", org.json.JSONArray(if (universal) emptyList<String>() else selected.sorted()))
-            .put("tools", tools).put("scanWorkers", workers.coerceIn(1,2)).put("compatibleOnly", compatibleOnly)
+            .put("tools", tools).put("scanWorkers", workers.coerceIn(1,AndroidWorkerPolicy.MAX_WORKERS)).put("compatibleOnly", compatibleOnly)
         output?.let { run.put("output", it.absolutePath) }
         if (universal) {
             run.put("universalAds", true).put("universalCategories", org.json.JSONArray(categories.sorted()))
