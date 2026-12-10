@@ -41,7 +41,7 @@ internal fun StudioReport(model: StudioModel,export: () -> Unit,close: () -> Uni
     }
     val lines = remember(diagnostics,query) { diagnostics.filter { query.isBlank() || it.contains(query,true) } }
     Dialog(onDismissRequest = close,properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp),shape = RoundedCornerShape(22.dp)) {
+        StudioSurface(Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp),shape = RoundedCornerShape(22.dp)) {
             Column(Modifier.padding(14.dp),verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Отчёт совместимости",fontWeight = FontWeight.Bold,style = MaterialTheme.typography.titleLarge)
                 Text(summary.optString("analysisSummary"),style = MaterialTheme.typography.bodyMedium)
@@ -85,7 +85,7 @@ private fun CompatibilityCard(card: JSONObject,query: String) {
     }
     val eligible = card.optBoolean("compatible")
     val color = if (eligible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.onSurface.copy(alpha=.045f),RoundedCornerShape(12.dp)).padding(12.dp)) {
+    Column(Modifier.fillMaxWidth().studioPanel(RoundedCornerShape(12.dp), raised = true).padding(12.dp)) {
         Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 48.dp),verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(card.getString("title"),fontWeight = FontWeight.SemiBold)
@@ -109,7 +109,7 @@ private fun CompatibilityCard(card: JSONObject,query: String) {
 @Composable
 private fun ReportSection(title: String,lines: List<String>,count: Int) {
     var expanded by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.onSurface.copy(alpha=.045f),RoundedCornerShape(12.dp)).padding(12.dp)) {
+    Column(Modifier.fillMaxWidth().studioPanel(RoundedCornerShape(12.dp), raised = true).padding(12.dp)) {
         TextButton(onClick = { expanded = !expanded }) { Text(title + " · " + lines.size + if (expanded) " −" else " +") }
         if (expanded) {
             SelectionContainer { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

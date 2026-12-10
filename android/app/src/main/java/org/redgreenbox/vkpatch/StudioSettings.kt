@@ -19,7 +19,7 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
     var section by remember { mutableIntStateOf(0) }
     var reset by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxWidth().padding(12.dp).heightIn(max = 700.dp), shape = RoundedCornerShape(22.dp)) {
+        StudioSurface(Modifier.fillMaxWidth().padding(12.dp).heightIn(max = 700.dp), shape = RoundedCornerShape(22.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Настройки", fontWeight = FontWeight.Bold, fontSize = 20.sp)
@@ -136,7 +136,7 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
 
 @Composable
 private fun SettingsPanel(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.onSurface.copy(alpha = .045f), RoundedCornerShape(16.dp)).padding(14.dp),
+    Column(Modifier.fillMaxWidth().studioPanel(RoundedCornerShape(16.dp), raised = true).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, fontWeight = FontWeight.SemiBold)
         content()

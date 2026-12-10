@@ -113,7 +113,7 @@ internal fun StudioUpdates(close: () -> Unit) {
         }
     }
     Dialog(onDismissRequest = { if (!busy) close() },properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxWidth().padding(12.dp).heightIn(max = 700.dp),shape = RoundedCornerShape(22.dp)) {
+        StudioSurface(Modifier.fillMaxWidth().padding(12.dp).heightIn(max = 700.dp),shape = RoundedCornerShape(22.dp)) {
             Column(Modifier.padding(16.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Обновление VK Patch Studio",fontWeight = FontWeight.Bold,style = MaterialTheme.typography.titleLarge)
                 Column(Modifier.weight(1f,fill = false).verticalScroll(rememberScrollState()),

@@ -128,7 +128,7 @@ internal fun AndroidDiagnostics(profiles: List<Profile>,close: () -> Unit) {
     }
 
     Dialog(onDismissRequest = { if (!busy) close() },properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp),shape = RoundedCornerShape(22.dp)) {
+        StudioSurface(Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp),shape = RoundedCornerShape(22.dp)) {
             Column(Modifier.padding(14.dp),verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -227,7 +227,7 @@ internal fun AndroidDiagnostics(profiles: List<Profile>,close: () -> Unit) {
 
 @Composable
 private fun SnapshotCard(snapshot: InstalledSnapshot) {
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.onSurface.copy(alpha = .045f),RoundedCornerShape(12.dp)).padding(12.dp),
+    Column(Modifier.fillMaxWidth().studioPanel(RoundedCornerShape(12.dp), raised = true).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(snapshot.version+" · сборка "+snapshot.build,fontWeight = FontWeight.SemiBold)
         Text(snapshot.packageName,style = MaterialTheme.typography.bodySmall)

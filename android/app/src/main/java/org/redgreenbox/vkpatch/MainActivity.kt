@@ -14,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
 import androidx.compose.foundation.*
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -27,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -38,9 +40,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-
-private val Blue = Color(0xFF2E6EF0)
-private val Violet = Color(0xFF6E47E0)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -110,17 +109,13 @@ private fun Studio(model: StudioModel, window: Window) {
                 saveOutput.launch(model.outputName)
             }
         }
-        Box(Modifier.fillMaxSize().background(colors.background)) {
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(
-                if (dark) listOf(Color(0xFF19376C), Color(0xFF101A35), Color(0xFF322065))
-                else listOf(Color(0xFFE0EBFF), colors.background, Color(0xFFE7DFFF))
-            )))
+        Box(Modifier.fillMaxSize().background(studioPageBrush())) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Image(painterResource(R.drawable.studio_brand_icon), contentDescription = null, modifier = Modifier.size(30.dp))
+                            StudioBrandIcon(30.dp)
                             Wordmark(compact = true)
                         }
                         TextButton(onClick = { updates = true },enabled = !model.locked,contentPadding = PaddingValues(0.dp)) {
@@ -136,12 +131,13 @@ private fun Studio(model: StudioModel, window: Window) {
                         Icon(androidx.compose.material.icons.Icons.Default.Settings,contentDescription = "Настройки")
                     }
                 }
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).clip(RoundedCornerShape(22.dp))
-                    .background(colors.surface).border(1.dp, colors.outlineVariant, RoundedCornerShape(22.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // The gradient belongs to the visible card, not the unbounded scroll content.
+                Column(Modifier.weight(1f).fillMaxWidth().studioPanel(RoundedCornerShape(22.dp))
+                    .verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val source = model.source
                     if (source == null) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Image(painterResource(R.drawable.studio_brand_icon), contentDescription = null, modifier = Modifier.size(56.dp))
+                            StudioBrandIcon(56.dp)
                             Spacer(Modifier.height(8.dp))
                             Text("Выберите APK или APKS", style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
@@ -292,7 +288,7 @@ private fun Studio(model: StudioModel, window: Window) {
             confirmButton = { TextButton(onClick = { confirmModify = false; if (strictModify) model.modifyStrict() else model.modify() }, enabled = model.canModify) { Text("Модифицировать") } },
             dismissButton = { TextButton(onClick = { confirmModify = false }) { Text("Отмена") } })
         if (rules) Dialog(onDismissRequest = { rules = false }) {
-            Surface(shape = RoundedCornerShape(22.dp)) {
+            StudioSurface(shape = RoundedCornerShape(22.dp)) {
                 Column(Modifier.padding(16.dp)) {
                     Text("Выбор модификаций", fontWeight = FontWeight.Bold)
                     Text("${model.selected.size} / ${model.profile?.rules?.size ?: 0}",style = MaterialTheme.typography.bodySmall)
@@ -327,14 +323,15 @@ private fun Studio(model: StudioModel, window: Window) {
 private fun Wordmark(compact: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         val colors = MaterialTheme.colorScheme
-        Text("VK", style = TextStyle(brush = Brush.linearGradient(listOf(colors.primary, colors.secondary)), fontWeight = FontWeight.Black, fontSize = if (compact) 21.sp else 25.sp, letterSpacing = (-1.6).sp))
+        // BasicText retains the brush instead of resolving a Material text color.
+        BasicText("VK", style = TextStyle(brush = Brush.horizontalGradient(listOf(colors.primary, colors.secondary)), fontWeight = FontWeight.Black, fontSize = if (compact) 21.sp else 25.sp, letterSpacing = (-1.6).sp))
         Text("Patch", color = colors.onSurface, fontWeight = FontWeight.Bold, fontSize = if (compact) 21.sp else 25.sp, letterSpacing = (-1.2).sp)
         if (!compact) Text("STUDIO", color = colors.onSurfaceVariant, fontFamily = FontFamily.Monospace, fontSize = 11.sp, letterSpacing = 2.1.sp)
     }
 }
 @Composable
 private fun Glyph(text: String) {
-    Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(Brush.linearGradient(listOf(Blue, Violet))), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(studioActionBrush(true)), contentAlignment = Alignment.Center) {
         Text(text, color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (text == "APK") 12.sp else 20.sp)
     }
 }
@@ -342,8 +339,7 @@ private fun Glyph(text: String) {
 private fun Primary(title: String, enabled: Boolean, icon: Int? = null, action: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
-    val fill = if (enabled) Brush.horizontalGradient(listOf(Color(0xFF215BCB), Color(0xFF6433CA)))
-        else Brush.horizontalGradient(listOf(colors.surfaceVariant, colors.surfaceContainerHigh))
+    val fill = studioActionBrush(enabled)
     Box(Modifier.fillMaxWidth().clip(shape).background(fill)
         .border(1.dp, if (enabled) Color.Transparent else colors.outlineVariant, shape)
         .clickable(enabled = enabled, role = Role.Button, onClick = action).heightIn(min = 48.dp)
@@ -360,7 +356,7 @@ private fun Preset(title: String, detail: String, enabled: Boolean, active: Bool
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
     Row(Modifier.fillMaxWidth().clip(shape)
-        .background(if (active) colors.primaryContainer else colors.surfaceVariant)
+        .background(studioCardBrush(raised = true, selected = active))
         .border(1.dp, if (active) colors.primary else colors.outlineVariant, shape)
         .clickable(enabled = enabled, role = Role.RadioButton, onClick = action)
         .heightIn(min = 60.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -421,7 +417,9 @@ private fun StageTrack(model: StudioModel) {
         repeat(if (total > 0) total else 8) { i ->
             Box(Modifier.weight(1f).height(7.dp).clip(RoundedCornerShape(8.dp)).background(
                 when {
-                    i < done -> color
+                    i < done -> if (model.error != null) color else lerp(
+                        MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary,
+                        i.toFloat() / (total - 1).coerceAtLeast(1))
                     total > 0 && model.busy && i == done -> color.copy(alpha = .4f)
                     else -> MaterialTheme.colorScheme.outlineVariant
                 }))
