@@ -132,7 +132,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     val gisCanUseNative get() = gisCanUseARM64 && gisOptions.arm64 && (source?.supportedNative == true || (gisOptions.dynamic && gisDynamicSHA != null))
     val gisCanBlockStartup get() = gisCanUseNative && source?.knownBuild == true && !gisOptions.dynamic &&
         "zvukFlags" in gisOptions.native && gisOptions.cleanup && gisOptions.isolation
-    fun setGisOptions(value: GisOptions) {
+    fun updateGisOptions(value: GisOptions) {
         if (locked || !isGis) return
         gisOptions = value.normalized(source?.supportedNative == true,gisDynamicSHA != null,source?.knownBuild == true)
         discardOutput()
@@ -145,7 +145,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         universalCategories.isNotEmpty() && availableUniversal.containsAll(universalCategories))) &&
         (!isGis || !gisOptions.arm64 || (gisCanUseARM64 &&
             (if (gisOptions.dynamic) gisDynamicSHA != null && gisOptions.native.isNotEmpty() else gisFixed)))
-    fun setUniversalMode(enabled: Boolean) {
+    fun updateUniversalMode(enabled: Boolean) {
         if (locked || (enabled && !canUseUniversal) || (!enabled && profile == null)) return
         universalMode = enabled
         gisOptions = GisOptions()
@@ -187,7 +187,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     }
 
     init { loadCatalog() }
-    fun setAppearance(value: String) {
+    fun updateAppearance(value: String) {
         appearance = value
         prefs.edit().putString("appearance", value).apply()
     }
@@ -204,17 +204,17 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         }
         prefs.edit().putBoolean(key, value).apply()
     }
-    fun setWorkers(value: Int) {
+    fun updateWorkers(value: Int) {
         if (locked || value !in 0..2) return
         workers = value
         prefs.edit().putInt("workers",value).apply()
     }
     fun resetPreferences() {
         if (locked) return
-        setWorkers(0)
+        updateWorkers(0)
         setProcessingPreference("promptSave",true)
         setProcessingPreference("compatibleByDefault",false)
-        setAppearance("system")
+        updateAppearance("system")
         for (key in listOf("followJournal", "animateJournal", "journalTimestamps")) setJournalOption(key, true)
     }
     fun diagnoseTools() {

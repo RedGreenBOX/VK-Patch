@@ -15,11 +15,11 @@ internal fun GisAdvancedPanel(model: StudioModel) {
     val o = model.gisOptions
     val enabled = !model.locked
     HorizontalDivider()
-    AdvancedToggle("Только ARM64",o.arm64,enabled) { model.setGisOptions(o.copy(arm64 = it)) }
+    AdvancedToggle("Только ARM64",o.arm64,enabled) { model.updateGisOptions(o.copy(arm64 = it)) }
     Text("Экспериментально: исключить ARM32. Только для 64-битных устройств. Исходный APK сохранится.",style = MaterialTheme.typography.bodySmall)
     if (!o.arm64) return
     if (model.gisDynamicSHA != null) {
-        AdvancedToggle("Динамические нативные патчи (экспериментально)",o.dynamic,enabled) { model.setGisOptions(o.copy(dynamic = it)) }
+        AdvancedToggle("Динамические нативные патчи (экспериментально)",o.dynamic,enabled) { model.updateGisOptions(o.copy(dynamic = it)) }
         Text("Требуется повторная проверка исходного SHA-256. Возможны сбои на Android.",style = MaterialTheme.typography.bodySmall)
     }
     if (!model.gisCanUseNative) return
@@ -33,21 +33,21 @@ internal fun GisAdvancedPanel(model: StudioModel) {
         "zvukFlags" to "Отключить интеграцию и промо «Звук» (без удаления SDK)"
     )
     for ((id,title) in labels) AdvancedToggle(title,id in o.native,enabled) { checked ->
-        model.setGisOptions(o.copy(native = if (checked) o.native + id else o.native - id))
+        model.updateGisOptions(o.copy(native = if (checked) o.native + id else o.native - id))
     }
     if ("zvukFlags" !in o.native) return
-    AdvancedToggle("Изолировать музыкальный интерфейс и ссылки",o.isolation,enabled) { model.setGisOptions(o.copy(isolation = it)) }
-    AdvancedToggle("Отключить автозапуск и очистить отладочные строки SDK",o.cleanup,enabled) { model.setGisOptions(o.copy(cleanup = it)) }
+    AdvancedToggle("Изолировать музыкальный интерфейс и ссылки",o.isolation,enabled) { model.updateGisOptions(o.copy(isolation = it)) }
+    AdvancedToggle("Отключить автозапуск и очистить отладочные строки SDK",o.cleanup,enabled) { model.updateGisOptions(o.copy(cleanup = it)) }
     Text("Экспериментально. Возможны сбои при запуске плеера.",style = MaterialTheme.typography.bodySmall)
     if (!model.gisCanBlockStartup) return
-    AdvancedToggle("Не запускать SDK и плеер",o.blockStartup,enabled) { model.setGisOptions(o.copy(blockStartup = it)) }
+    AdvancedToggle("Не запускать SDK и плеер",o.blockStartup,enabled) { model.updateGisOptions(o.copy(blockStartup = it)) }
     if (!o.blockStartup) return
-    AdvancedToggle("Пробное удаление пустых интерфейсов SDK (до 9)",o.pruning,enabled) { model.setGisOptions(o.copy(pruning = it)) }
+    AdvancedToggle("Пробное удаление пустых интерфейсов SDK (до 9)",o.pruning,enabled) { model.updateGisOptions(o.copy(pruning = it)) }
     if (!o.pruning) return
-    AdvancedToggle("Расширенное удаление групп SDK (до 128 классов)",o.groupPruning,enabled) { model.setGisOptions(o.copy(groupPruning = it)) }
+    AdvancedToggle("Расширенное удаление групп SDK (до 128 классов)",o.groupPruning,enabled) { model.updateGisOptions(o.copy(groupPruning = it)) }
     if (!o.groupPruning) return
-    AdvancedToggle("Вместо удаления — сокращать тела методов",o.compactOnly,enabled && !o.membersOnly) { model.setGisOptions(o.copy(compactOnly = it)) }
-    AdvancedToggle("Вместо удаления классов — удалить приватные члены",o.membersOnly,enabled && !o.compactOnly) { model.setGisOptions(o.copy(membersOnly = it)) }
+    AdvancedToggle("Вместо удаления — сокращать тела методов",o.compactOnly,enabled && !o.membersOnly) { model.updateGisOptions(o.copy(compactOnly = it)) }
+    AdvancedToggle("Вместо удаления классов — удалить приватные члены",o.membersOnly,enabled && !o.compactOnly) { model.updateGisOptions(o.copy(membersOnly = it)) }
     Text("Требуется точный исходный APK. Зависимости и результат проверяются повторно. Работа на Android не подтверждена.",
         color = MaterialTheme.colorScheme.onSurfaceVariant,style = MaterialTheme.typography.bodySmall)
 }

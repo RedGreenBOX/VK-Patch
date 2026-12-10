@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.dp
 internal fun UniversalPanel(model: StudioModel) {
     Text("Реклама и приватность", fontWeight = FontWeight.SemiBold)
     Text("Без привязки к пакету и версии APK", style = MaterialTheme.typography.bodySmall)
-    if (model.profile != null) OutlinedButton(onClick = { model.setUniversalMode(false) }, enabled = !model.locked) {
+    if (model.profile != null) OutlinedButton(onClick = { model.updateUniversalMode(false) }, enabled = !model.locked) {
         Text("Вернуться к пресетам")
     }
     HorizontalDivider()

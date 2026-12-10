@@ -93,6 +93,13 @@ jobs:
           path: diagnostics/
           if-no-files-found: ignore
           retention-days: 7
+      - name: Preserve verified DMG independently of release publication
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: VK-Patch-dev-arm64-dmg
+          path: dist/VK-Patch-dev-arm64.dmg
+          if-no-files-found: error
+          retention-days: 7
       - name: Update rolling prerelease
         env:
           GH_TOKEN: ${{ github.token }}
@@ -125,7 +132,21 @@ jobs:
           digest="$(shasum -a 256 "$asset" | awk '{print $1}')"
           notes="$(printf 'Commit: %s\nBuild: %s\nDMG SHA256: %s\n\nApple Silicon ARM64. Bundled Oracle JDK 27.0.1.1, Apktool 3.0.3 and Android Build Tools 37.0.0. Built with Xcode 26.3. Built and smoke-tested on macOS 15. Exact Sequoia 15.8.3 compatibility requires local verification. Ad-hoc signed, not notarized.\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$digest")"
           if gh release view dev --repo "$repo" >/dev/null 2>&1; then
-            gh release upload dev "$asset" --clobber --repo "$repo"
+            # Transient GitHub API errors can interrupt replacement of a large asset.
+            # Do not change the tag or notes until the upload has succeeded.
+            uploaded=false
+            for attempt in 1 2 3; do
+              if gh release upload dev "$asset" --clobber --repo "$repo"; then
+                uploaded=true
+                break
+              fi
+              echo "::warning::Release asset upload attempt $attempt failed."
+              if (( attempt < 3 )); then sleep "$((attempt * 10))"; fi
+            done
+            if [[ "$uploaded" != true ]]; then
+              echo "Release upload failed; verified DMG is available as a workflow artifact." >&2
+              exit 1
+            fi
             gh api --method PATCH "repos/$repo/git/refs/tags/dev" -f sha="$GITHUB_SHA" -F force=true >/dev/null
             gh release edit dev --repo "$repo" --title "Development build" --prerelease --latest=false --notes "$notes"
           else

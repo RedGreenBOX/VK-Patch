@@ -51,7 +51,7 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
                             SettingsPanel("Режим производительности") {
                                 Text("Количество потоков", fontWeight = FontWeight.Medium)
                                 listOf(0 to "Авто — рекомендуется",1 to "1 — минимальная нагрузка",2 to "2").forEach { (value,title) ->
-                                    Row(Modifier.fillMaxWidth().clickable(enabled = !model.locked) { model.setWorkers(value) }, verticalAlignment = Alignment.CenterVertically) {
+                                    Row(Modifier.fillMaxWidth().clickable(enabled = !model.locked) { model.updateWorkers(value) }, verticalAlignment = Alignment.CenterVertically) {
                                         RadioButton(model.workers == value,onClick = null,enabled = !model.locked)
                                         Spacer(Modifier.width(10.dp)); Text(title)
                                     }
@@ -71,7 +71,7 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
                         2 -> {
                             SettingsPanel("Оформление") {
                                 listOf("system" to "Системная", "light" to "Светлая", "dark" to "Тёмная").forEach { (id, label) ->
-                                    Row(Modifier.fillMaxWidth().clickable { model.setAppearance(id) }, verticalAlignment = Alignment.CenterVertically) {
+                                    Row(Modifier.fillMaxWidth().clickable { model.updateAppearance(id) }, verticalAlignment = Alignment.CenterVertically) {
                                         RadioButton(model.appearance == id, onClick = null)
                                         Spacer(Modifier.width(10.dp)); Text(label)
                                     }
