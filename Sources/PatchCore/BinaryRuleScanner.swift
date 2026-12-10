@@ -21,12 +21,26 @@ public struct BinaryRuleAudit: Codable, Sendable {
     public var missing: [String] {
         complete ? Array(Set(expected).subtracting(sites.map(\.ruleID))).sorted() : []
     }
+    /// Only complete, explicitly classified sites may substitute for Smali.
+    var directHits: [Hit]? {
+        guard complete, sites.allSatisfy({ $0.state == "confirmed" || $0.state == "alreadyStub" }),
+              Set(sites.map(\.ruleID)).count == sites.count else { return nil }
+        var hits:[Hit] = []
+        for site in sites where site.state == "confirmed" {
+            guard let rule = PrivacyProfile.byID[site.ruleID],
+                  PrivacyProfile.resolve(site.actualID)?.id == rule.id else { return nil }
+            hits.append(.init(patch:rule.patch,file:site.dex,target:site.actualID,ruleID:rule.id))
+        }
+        return hits
+    }
     public var lines: [String] {
         var result = ["DEX · точные правила: \(expected.count), объявлений \(sites.count), разделов \(partitions)/\(expectedPartitions)."]
         if complete { result.append("  Отсутствуют объявления: \(missing.count).") }
         else { result.append("  Покрытие неполное: " + (error ?? "не все DEX прочитаны")) }
         let decoded = sites.filter { $0.instructions != nil }.count
-        result.append("  Декодировано тел: \(decoded)/\(sites.count); это диагностические совпадения, не подтверждение совместимости патчей.")
+        let confirmed = sites.filter { $0.state == "confirmed" }.count
+        let stub = sites.filter { $0.state == "alreadyStub" }.count
+        result.append("  Декодировано тел: \(decoded)/\(sites.count); бинарные условия: \(confirmed), уже пустых: \(stub), остальные требуют Smali. Модификация проверяется отдельно.")
         return result
     }
 }
@@ -95,7 +109,10 @@ enum BinaryRuleScanner {
                     guard let body = UniversalSDKInvokeReview.decode(code, methodCount: methodCount, fieldCount: fieldCount, countOpcodes: true) else { return }
                     audit.sites[i].instructions = body.instructionCount
                     audit.sites[i].invokes = body.calls.count + body.dynamic
-                }, dependencyCodeFilter: { identities[$0] != nil })
+                }, dependencyCodeFilter: { identities[$0] != nil }, visitRuleCode: { key,header,code,resolve in
+                    guard let i = indices[key] else { return }
+                    audit.sites[i].state = try BinaryRuleBody.classify(actualID:key,header:header,words:code,resolve:resolve).rawValue
+                })
                 guard !duplicate else { throw PatchError("Повторное объявление целевого класса") }
                 classCount += info.classCount
                 audit.partitions += 1

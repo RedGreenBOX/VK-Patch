@@ -218,11 +218,10 @@ public enum Pipeline {
                 activity("DEX: разделы \(done)/\(total)")
             }
         }
-        // A complete negative declaration scan is sufficient only for the
-        // explicitly reviewed owner-local subset. Positive or partial evidence
-        // always retains the existing structural analysis.
-        let absentBinaryTargets = binaryRules.map { $0.complete && $0.sites.isEmpty } ?? false
-        let directAnalysis = manifestOnly || absentBinaryTargets
+        // Only complete declaration scans with independently classified
+        // target bodies may replace Smali. Unsupported/ambiguous sites fall back.
+        let binaryHits = binaryRules?.directHits
+        let directAnalysis = manifestOnly || binaryHits != nil
         let required: UInt64 = directAnalysis ? 64 * 1_048_576 :
             (analysis ? inventory.estimatedWorkspaceBytes - inventory.archiveSize * 3 : inventory.estimatedWorkspaceBytes)
         try APKArchive.checkSpace(runtime.workspaceBase.deletingLastPathComponent(), required: required)
@@ -311,8 +310,18 @@ public enum Pipeline {
                     activity(message, scanned: scanned, matches: matches)
                 }
             try runtime.checkCancellation()
+            if let binaryHits, let profile {
+                let hits = (report.hits + binaryHits).sorted { ($0.file,$0.target) < ($1.file,$1.target) }
+                report = Report(package:report.package,analysisOnly:true,selected:report.selected,hits:hits,
+                    scannedFiles:report.scannedFiles,skippedFiles:report.skippedFiles,versionName:report.versionName,
+                    versionCode:report.versionCode,candidates:report.candidates,
+                    compatibility:CompatibilityCatalog.assess(selected:report.selected,hits:hits,candidates:report.candidates,
+                        profile:profile,versionCode:report.versionCode),strict:true)
+                activity("DEX: подтверждено бинарных условий \(binaryHits.count); Smali не создавались. CRC архива проверен.")
+            } else {
+                activity("Проверены все записи ZIP; Smali не создавались. Анализ ограничен выбранной категорией манифеста.")
+            }
             report.binaryRuleAudit = binaryRules
-            activity(absentBinaryTargets ? "Все целевые объявления отсутствуют во всех DEX; Smali не создавались. CRC архива проверен." : "Проверены все записи ZIP; Smali не создавались. Анализ ограничен выбранной категорией манифеста.")
             progress(Event(step: completed, total: total, message: report.diagnosticLines.joined(separator: "\n"), kind: .output))
             event(2, "Анализ завершён · " + report.analysisSummary)
             return report
