@@ -20,6 +20,23 @@ enum APKEntryStream {
         guard exactSize.map({ $0 == total }) ?? true else { throw invalid }
     }
 
+    /// Retain a bounded prefix but verify every byte, including the tail.
+    /// No partial result is returned on a size, deflate or CRC failure.
+    static func prefix(_ archive:URL,name:String,size:UInt64,count:Int,
+                       observe:(Data)throws->Void = { _ in }) throws -> Data {
+        guard count >= 0, count <= blockSize, UInt64(count) <= size else {
+            throw PatchError("Недопустимый размер заголовка ZIP.")
+        }
+        var prefix = Data()
+        prefix.reserveCapacity(count)
+        try extract(archive,name:name,limit:size,exactSize:size) { block in
+            if prefix.count < count { prefix.append(block.prefix(count-prefix.count)) }
+            try observe(block)
+        }
+        guard prefix.count == count else { throw PatchError("Неполный заголовок ZIP.") }
+        return prefix
+    }
+
     /// Extract exactly one literal ZIP entry, never interpreting names as globs.
     /// No subprocess or temporary compressed copy is needed.
     static func extract(_ archive:URL,name:String,limit:UInt64,exactSize:UInt64? = nil,

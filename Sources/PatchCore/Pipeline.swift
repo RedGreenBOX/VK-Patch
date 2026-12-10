@@ -282,9 +282,10 @@ public enum Pipeline {
         var report: Report
         if let adSHA {
             guard try GISNativePlan.digestFile(input) == adSHA else { throw PatchError("Исходный APK изменился во время декомпиляции.") }
-            let expected = try UniversalAds.expected(apk: input, archive: inventory, observeDEX: { name, data in
-                dexGPU?.observe(name, data: data)
-            })
+            let expected = try UniversalAds.expected(apk: input, archive: inventory,
+                retainDEX: { size in dexGPU?.eligible(size) ?? false },
+                observeDEX: { name, data in dexGPU?.observe(name, data: data) })
+            activity("DEX: количество классов проверено по заголовкам с полным CRC; временные копии не создавались.")
             activity("Универсальный анализ рекламы, SDK и признаков сбора данных…")
             let ads = try UniversalAds.run(root: decoded, expected: expected, identity: identity, sha: adSHA, apply: !analysis, categories: analysis ? Set(UniversalModification.allCases) : universalCategories, archive: inventory, sourceAPK: input, nativeProgress: { done,total in
                 activity("Приватность: нативные библиотеки и ресурсы \(done)/\(total)")

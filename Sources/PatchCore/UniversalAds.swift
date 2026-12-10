@@ -249,26 +249,46 @@ enum UniversalAds {
                      verificationSource: rewritten,removedTelemetrySetup:cleanup.removed)
     }
 
-    static func expected(apk: URL, archive: APKArchive, observeDEX: (String, Data) -> Void = { _,_ in }) throws -> [String: Int] {
+    // Only the fixed DEX header is needed for independent class-count
+    // verification. The ZIP stream must still reach EOF and match its CRC.
+    static func classCount(header: Data, size: UInt64) throws -> Int {
+        guard header.count >= 112, size >= 112, size <= 128*1024*1024,
+              header.prefix(4).elementsEqual([0x64,0x65,0x78,0x0a]),
+              ["035","037","038","039","040"].contains(String(decoding: header[4..<7], as: UTF8.self)), header[7] == 0 else { throw invalid }
+        func word(_ p: Int) -> Int {
+            Int(header[p]) | (Int(header[p+1]) << 8) | (Int(header[p+2]) << 16) | (Int(header[p+3]) << 24)
+        }
+        let count = word(96), offset = word(100), length = Int(size)
+        guard word(32) == length, word(36) == 112, word(40) == 0x12345678,
+              offset <= length, count <= 65_536, count <= (length-offset)/32,
+              count == 0 || (offset >= 112 && offset % 4 == 0) else { throw invalid }
+        return count
+    }
+
+    static func expected(apk: URL, archive: APKArchive,
+                         retainDEX: (UInt64) -> Bool = { _ in false },
+                         observeDEX: (String, Data) -> Void = { _,_ in }) throws -> [String: Int] {
         let names = archive.dex.sorted()
         guard !names.isEmpty, names.count <= 64 else { throw invalid }
         var result: [String: Int] = [:]
         result.reserveCapacity(names.count)
         for name in names {
-            let data = try APKInspector.readDEX(apk,name:name,maxBytes:128*1024*1024,expectedSize:archive.entries[name]?.size)
-            guard UInt64(data.count) == archive.entries[name]?.size, data.count >= 112,
-                  data.prefix(4).elementsEqual([0x64,0x65,0x78,0x0a]),
-                  ["035","037","038","039","040"].contains(String(decoding: data[4..<7], as: UTF8.self)), data[7] == 0 else { throw invalid }
-            func word(_ p: Int) -> Int {
-                Int(data[p]) | (Int(data[p+1]) << 8) | (Int(data[p+2]) << 16) | (Int(data[p+3]) << 24)
+            guard let size = archive.entries[name]?.size, size >= 112, size <= 128*1024*1024 else { throw invalid }
+            // An optional diagnostic retains only partitions eligible for its
+            // bounded GPU budget. Every other partition retains just 112 bytes.
+            let keep = retainDEX(size)
+            var retained = Data()
+            if keep { retained.reserveCapacity(Int(size)) }
+            let header = try APKEntryStream.prefix(apk, name:name, size:size, count:112) { block in
+                if keep { retained.append(block) }
             }
-            let count = word(96), offset = word(100)
-            guard word(32) == data.count, word(36) == 112, word(40) == 0x12345678,
-                  offset <= data.count, count <= 65_536, count <= (data.count-offset)/32,
-                  count == 0 || (offset >= 112 && offset % 4 == 0) else { throw invalid }
+            let count = try classCount(header:header,size:size)
             let folder = name == "classes.dex" ? "smali" : "smali_" + String(name.dropLast(4))
             result[folder] = count
-            observeDEX(name, data)
+            if keep {
+                guard UInt64(retained.count) == size else { throw invalid }
+                observeDEX(name,retained)
+            }
         }
         guard result.values.reduce(0,+) <= 200_000 else { throw invalid }
         return result

@@ -140,4 +140,23 @@ final class UniversalAdsTests: XCTestCase {
         XCTAssertEqual(try UniversalAds.inspect(sdk, file: "Internal.smali", apply: true).output, sdk)
         XCTAssertThrowsError(try UniversalAds.inspect(source.replacingOccurrences(of: ".end method", with: ""), file: "Main.smali", apply: true))
     }
+    func testClassCountUsesFixedHeaderAndValidatesBounds() throws {
+        let size = 20*1024*1024
+        var header = Data(repeating:0,count:112)
+        header.replaceSubrange(0..<8,with:[100,101,120,10,48,51,53,0])
+        func set(_ offset:Int,_ value:Int) {
+            for i in 0..<4 { header[offset+i] = UInt8(truncatingIfNeeded:value>>(8*i)) }
+        }
+        set(32,size); set(36,112); set(40,0x12345678)
+        set(96,60_000); set(100,112)
+        XCTAssertEqual(try UniversalAds.classCount(header:header,size:UInt64(size)),60_000)
+        XCTAssertThrowsError(try UniversalAds.classCount(header:header,size:UInt64(size)-1))
+        set(100,size-16)
+        XCTAssertThrowsError(try UniversalAds.classCount(header:header,size:UInt64(size)))
+        set(100,113)
+        XCTAssertThrowsError(try UniversalAds.classCount(header:header,size:UInt64(size)))
+        set(100,112); set(96,65_537)
+        XCTAssertThrowsError(try UniversalAds.classCount(header:header,size:UInt64(size)))
+    }
+
 }
