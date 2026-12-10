@@ -168,11 +168,16 @@ enum BinaryDEXRegisterFlow {
         }
         guard ops.values.allSatisfy({ $0.next.allSatisfy { ops[$0] != nil } }) else { return nil }
         // A move-result may only be entered from its immediate producer.
+        var incomingEdges: [Int:Set<Int>] = [:]
+        for (source,op) in ops {
+            for target in op.next where resultConsumers.contains(target) {
+                incomingEdges[target,default:[]].insert(source)
+            }
+        }
+        let previous = Dictionary(uniqueKeysWithValues: zip(layout.instructionOffsets.dropFirst(),layout.instructionOffsets))
         for consumer in resultConsumers {
-            let predecessors = ops.filter { $0.value.next.contains(consumer) }.map(\.key)
-            guard predecessors.count == 1,
-                  let producer = predecessors.first,
-                  layout.instructionOffsets.firstIndex(of:consumer).map({ $0 > 0 && layout.instructionOffsets[$0-1] == producer }) == true else { return nil }
+            guard let producer = previous[consumer],
+                  incomingEdges[consumer] == Set([producer]) else { return nil }
         }
         var initial = Array(repeating:Value.undefined,count:header.registers)
         for reg in (header.registers-header.incoming)..<header.registers { initial[reg] = .unknown }

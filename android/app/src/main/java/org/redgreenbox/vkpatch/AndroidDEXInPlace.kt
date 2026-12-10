@@ -30,9 +30,10 @@ internal object AndroidDEXInPlace {
         return true
     }
 
-    private fun readSource(file: File): Source {
-        require(file.length() in 1..MAX_SNAPSHOT)
-        val lines = file.readText(Charsets.UTF_8).split('\n')
+    private fun readSource(bytes: ByteArray): Source {
+        require(bytes.size.toLong() in 1..MAX_SNAPSHOT)
+        // Reject malformed UTF-8 rather than accepting replacement characters.
+        val lines = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().split('\n')
         val owner = lines.first { it.trimStart().startsWith(".class ") }.trim().substringAfterLast(' ')
         require(owner.startsWith("L") && owner.endsWith(";"))
         val skeleton = mutableListOf<String>()
@@ -65,8 +66,15 @@ internal object AndroidDEXInPlace {
             current.values.sumOf { it.length() } > MAX_SNAPSHOT) return null
         val changes = linkedMapOf<String,Stub>()
         for ((path,oldFile) in original) {
-            val old = readSource(oldFile)
-            val new = readSource(current.getValue(path))
+            val newFile = current.getValue(path)
+            require(oldFile.length() in 1..MAX_SNAPSHOT && newFile.length() in 1..MAX_SNAPSHOT)
+            val oldBytes = oldFile.readBytes()
+            val newBytes = newFile.readBytes()
+            // Most selected classes are merely candidates. Skip all parsing
+            // and String allocations for byte-identical files.
+            if (oldBytes.contentEquals(newBytes)) continue
+            val old = readSource(oldBytes)
+            val new = readSource(newBytes)
             if (old.owner != new.owner || old.skeleton != new.skeleton || old.bodies.keys != new.bodies.keys) return null
             for ((signature,body) in old.bodies) {
                 val replacement = new.bodies.getValue(signature)
@@ -179,9 +187,17 @@ internal object AndroidDEXInPlace {
             val upper = offsets.zipWithNext().toMap() + (offsets.last() to codeEnd)
             val file = DexBackedDexFile(null,bytes)
             val found = mutableSetOf<String>()
+            // Resolve full method prototypes only for target owners/names.
+            // Other code_item offsets were already validated above.
+            val owners = changes.keys.groupBy { it.substringBefore("->") }
+                .mapValues { (_,keys) -> keys.map { it.substringAfter("->").substringBefore('(') }.toSet() }
             for (code in codes) {
                 val method = file.methodSection[code.index]
-                val key = method.definingClass+"->"+method.name+"("+method.parameterTypes.joinToString("")+")"+method.returnType
+                val owner = method.definingClass
+                val names = owners[owner] ?: continue
+                val name = method.name
+                if (name !in names) continue
+                val key = owner+"->"+name+"("+method.parameterTypes.joinToString("")+")"+method.returnType
                 val stub = changes[key] ?: continue
                 require(found.add(key) && byOffset[code.offset] == 1)
                 require(code.flags and 0x20520 == 0)

@@ -91,6 +91,7 @@ enum BinaryRuleScanner {
         var bytes: UInt64 = 512 * 1024 * 1024
         var words = 8_000_000
         var flowWords = 1_000_000
+        var classificationWords = 8_000_000
         for name in names {
             try cancellation()
             do {
@@ -122,7 +123,9 @@ enum BinaryRuleScanner {
                     audit.sites[i].instructions = body.instructionCount
                     audit.sites[i].invokes = body.calls.count + body.dynamic
                 }, dependencyCodeFilter: { identities[$0] != nil }, visitRuleCode: { key,header,code,resolve,field,exceptions in
-                    guard let i = indices[key] else { return }
+                    try cancellation()
+                    guard let i = indices[key], code.count <= classificationWords else { return }
+                    classificationWords -= code.count
                     audit.sites[i].state = try BinaryRuleBody.classify(actualID:key,header:header,words:code,field:field,exceptions:exceptions,resolve:resolve).rawValue
                     if code.count <= BinaryDEXRegisterFlow.maxUnits, code.count <= flowWords {
                         flowWords -= code.count
