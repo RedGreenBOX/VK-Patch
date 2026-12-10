@@ -307,6 +307,7 @@ enum PrivacyProfile {
                       let reference = String(line[range.upperBound...])
                       if marker.hasSuffix("(") ? reference.hasPrefix(marker) : reference == marker { return true }
                       if rule.patch == .contactStats && cls == "Lxsna/lpn;" && VK62293Aliases.contactMarkers[marker] == reference { return true }
+                      if VK62555Guards.matches(rule: rule, owner: cls, marker: marker, reference: reference) { return true }
                       if rule.patch == .videoMyTracker && MAX6936Profile.eventAlternatives[rule.id]?[marker] == reference { return true }
                       return rule.patch == .measurementTelemetry &&
                           cls == NativeTelemetryProfile.measurement &&

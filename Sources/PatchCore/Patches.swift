@@ -231,7 +231,7 @@ public struct Report: Codable, Sendable {
     public var canApply: Bool {
         if let universalAds { return universalAds.canApply }
         guard !selected.isEmpty, !hits.isEmpty, !VKDesignProfile.conflicts(Set(selected)) else { return false }
-        if !strict { return true }
+        if !strict { return !CompatibilityCatalog.requiresStrictModification(Set(selected)) }
         return skippedFiles == 0 &&
             compatibility.count == selected.count &&
             Set(compatibility.map(\.patch)) == Set(selected) &&
@@ -396,17 +396,16 @@ public enum Engine {
             self.tabbarAccessor = selected.contains(.vkClips) ? tabbarAccessor : nil
             var identities = Set(PrivacyProfile.rules.filter { selected.contains($0.patch) }.map(\.id))
             identities.formUnion(VK62293Aliases.identities(selected: selected))
-            if VKDesignProfile.mode(selected) != nil { identities.formUnion(VKDesignProfile.sites) }
+            if VKDesignProfile.mode(selected) != nil { identities.formUnion(VKDesignProfile.scanSites) }
             if selected.contains(.localMusicLimit) {
-                identities.insert(MusicLimitProfile.owner + "->" + MusicLimitProfile.signature)
-                identities.insert(MusicLimitProfile.alternateOwner + "->" + MusicLimitProfile.signature)
+                identities.formUnion(MusicLimitProfile.owners.map { $0 + "->" + MusicLimitProfile.signature })
             }
             if selected.contains(.banners) {
                 identities.formUnion(structuralOnly ? CompatibilityCatalog.sdkRules : Engine.sdk)
             }
             scanPopups = selected.contains(.vkPopups)
             scanSmartFeed = selected.contains(.vkSmartFeed)
-            if scanSmartFeed { identities.formUnion(VKChronology62293.sites) }
+            if scanSmartFeed { identities.formUnion(VKChronology62293.scanSites) }
             if selected.contains(.vkClips) {
                 let rule = VKFeatureRules.clipsRecommendation
                 identities.insert(rule.owner + "->" + rule.constructor)
@@ -717,8 +716,8 @@ public enum Engine {
         }
         let selected = profile.selectionForOperation(requested: requested, autoSelect: autoSelect, analysisOnly: analysisOnly)
         guard !VKDesignProfile.conflicts(selected) else { throw PatchError("Выберите только один вариант дизайна приложения.") }
-        if !analysisOnly, !strict, VKDesignProfile.mode(selected) != nil {
-            throw PatchError("Переключение глобального дизайна требует строгой проверки всех точек патча.")
+        if !analysisOnly, !strict, CompatibilityCatalog.requiresStrictModification(selected) {
+            throw PatchError("Изменение порядка ленты или глобального дизайна требует строгой проверки всех точек патча.")
         }
         guard selected.isSubset(of: Set(profile.patches)) else { throw PatchError("Выбранные модификации не относятся к \(profile.title).") }
         let scanManifest = FeatureManifest.canChangeManifest(Array(selected))
