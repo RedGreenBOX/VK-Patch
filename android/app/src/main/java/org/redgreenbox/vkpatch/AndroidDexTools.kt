@@ -155,6 +155,7 @@ internal class AndroidDexTools {
                 var decodedClasses = 0L
                 var preservedDex = 0
                 var preservedClasses = 0L
+                var selectionNanos = 0L
                 for (entry in entries) {
                     require(entry.size >= 0 && entry.size < 0xffffffffL && entry.crc in 0..0xffffffffL)
                     expanded += entry.size
@@ -208,6 +209,7 @@ internal class AndroidDexTools {
                             }
                             log("DEX: " + name + " · выбранные классы " + targets.size + "/" + classes.size)
                         } else if (selection != null) {
+                            val selectionStart = System.nanoTime()
                             val targets = try {
                                 val scoped = selection.forPartition(file)
                                 file.classes.filter(scoped::includes).map { it.type }.toSet()
@@ -217,6 +219,10 @@ internal class AndroidDexTools {
                                 log("DEX: " + name + " · полный анализ после ошибки бинарного отбора")
                                 file.classes.map { it.type }.toSet()
                             }
+                            val selectionElapsed = System.nanoTime() - selectionStart
+                            selectionNanos += selectionElapsed
+                            log("DEX: " + name + " · бинарный отбор " + targets.size + "/" + file.classes.size +
+                                " классов · " + (selectionElapsed / 1_000_000) + " мс")
                             if (targets.isEmpty()) {
                                 Files.write(destination.toPath(), bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
                                 preservedDex++
@@ -270,7 +276,8 @@ internal class AndroidDexTools {
                     " классов. Все записи архива проверены по CRC; остальные тела не исследовались.")
                 if (selection != null) {
                     log("Выборочная модификация: сохранено " + preservedDex + "/" + dexEntries.size + " DEX без декомпиляции.")
-                    log("DEX: не создано Smali для " + preservedClasses + " классов.")
+                    log("DEX: не создано Smali для " + preservedClasses + " классов. Бинарный отбор: " +
+                        (selectionNanos / 1_000_000) + " мс.")
                 }
                 if (analysisOnly) log("Анализ: CRC подтверждён без записи " + skippedEntries + " ресурсов (" + (skippedBytes / 1048576) + " МиБ).")
                 log("CRC и декомпиляция: " + entries.size + " записей · " + (expanded / 1048576) +
@@ -415,6 +422,7 @@ internal class AndroidDexTools {
         val generated = mutableListOf<Pair<Dex, File>>()
         var created = false
         try {
+            var directOrAssembleNanos = 0L
             for (dex in p.dex) {
                 val source = entryFile(p.root, dex.directory)
                 val raw = entryFile(p.root, dex.name)
@@ -439,6 +447,7 @@ internal class AndroidDexTools {
                     this.jobs = workerCount
                     outputDexFile = target.path
                 }
+                val rebuildStart = System.nanoTime()
                 if (dex.selectedClasses != null) {
                     assembleSelected(p,dex,source,target,options,workerCount,log)
                 } else {
@@ -450,8 +459,11 @@ internal class AndroidDexTools {
                     "Изменилась версия DEX: " + dex.name
                 }
                 generated += dex to target
-                log("DEX: " + dex.directory + " → " + dex.name)
+                val elapsed = System.nanoTime() - rebuildStart
+                directOrAssembleNanos += elapsed
+                log("DEX: " + dex.directory + " → " + dex.name + " · " + (elapsed / 1_000_000) + " мс")
             }
+            log("DEX: запись/пересборка изменённых разделов · " + (directOrAssembleNanos / 1_000_000) + " мс.")
             var predicted = 22L
             for (raw in p.raw) {
                 val file = entryFile(p.root, raw.name)
@@ -465,6 +477,7 @@ internal class AndroidDexTools {
                 predicted += file.length() + file.length() / 100 + 256 + 2L * dex.name.toByteArray().size
                 require(predicted < 0xffffffffL)
             }
+            val zipStart = System.nanoTime()
             val stream = Files.newOutputStream(output.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
             created = true
             ZipOutputStream(stream.buffered()).use { zip ->
@@ -476,7 +489,11 @@ internal class AndroidDexTools {
                     if (file.exists()) add(zip, file, raw.name, raw.method)
                 }
             }
+            val zipElapsed = System.nanoTime() - zipStart
+            val verifyStart = System.nanoTime()
             AndroidArchiveTools.verify(output)
+            log("APK: запись ZIP · " + (zipElapsed / 1_000_000) +
+                " мс; контроль CRC · " + ((System.nanoTime() - verifyStart) / 1_000_000) + " мс.")
         } catch (e: Throwable) {
             if (created) output.delete()
             throw e

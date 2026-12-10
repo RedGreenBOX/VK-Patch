@@ -212,8 +212,9 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         appearance = value
         prefs.edit().putString("appearance", value).apply()
     }
-    private fun log(message: String, level: JournalLevel = JournalLevel.INFO) {
-        val time = LocalTime.now().format(journalClock)
+    private data class TimedCoreEvent(val event: JSONObject, val timestamp: String)
+    private fun log(message: String, level: JournalLevel = JournalLevel.INFO,
+                    time: String = LocalTime.now().format(journalClock)) {
         journalEntries.addAll(JournalPolicy.lines(message).map {
             JournalEntry(nextJournalId++, time, it, JournalPolicy.classify(it, level))
         })
@@ -504,18 +505,19 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         log("Android JNI: подготовка приватного запроса ядра…")
         viewModelScope.launch {
             var target: File? = null
-            val events = Channel<JSONObject>(64)
+            val events = Channel<TimedCoreEvent>(128)
             val consumer = launch {
                 for (first in events) {
                     // Drain bounded bursts in one Compose snapshot. Preserve
                     // all log lines and stage ordering, but publish UI once.
-                    val batch = ArrayList<JSONObject>(32)
+                    val batch = ArrayList<TimedCoreEvent>(64)
                     batch += first
-                    while (batch.size < 32) {
+                    while (batch.size < 64) {
                         batch += events.tryReceive().getOrNull() ?: break
                     }
                     Snapshot.withMutableSnapshot {
-                    for (event in batch) {
+                    for (timed in batch) {
+                    val event = timed.event
                     val message = event.optString("message")
                     when (event.optString("kind")) {
                         "stage" -> {
@@ -531,7 +533,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         }
                         "output" -> activity = message.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty()
                     }
-                    if (message.isNotBlank()) log(message, if (event.optString("kind") == "stage") JournalLevel.STAGE else JournalLevel.INFO)
+                    if (message.isNotBlank()) log(message, if (event.optString("kind") == "stage") JournalLevel.STAGE else JournalLevel.INFO, timed.timestamp)
                     }
                     }
                     // Let the UI render and handle gestures between bursts.
@@ -548,7 +550,9 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         check(!target!!.exists())
                     }
                     NativeCore.run(cache, getApplication<Application>().filesDir, input, selection, target, workerLimit, compatibleOnly, universal, categories, approval, advanced, binaryDEXOnly = binaryDEXOnly, partialRules = partialRules) { event ->
-                        if (!events.trySend(event).isSuccess) runBlocking { events.send(event) }
+                        // Timestamp at emission, before any channel backpressure.
+                        val timed = TimedCoreEvent(event,LocalTime.now().format(journalClock))
+                        if (!events.trySend(timed).isSuccess) runBlocking { events.send(timed) }
                     }
                 }
                 events.close()
