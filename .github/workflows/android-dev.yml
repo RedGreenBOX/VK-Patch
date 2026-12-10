@@ -9,6 +9,7 @@ on:
       - include/**
       - scripts/build-android-native.sh
       - scripts/stage-android-libs.py
+      - scripts/sign-android-release.sh
       - .github/workflows/android-dev.yml
   workflow_dispatch:
     inputs:
@@ -36,6 +37,21 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Check release signing configuration
+        if: (github.event_name == 'push' && vars.VKPATCH_ANDROID_AUTO_PUBLISH == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+        shell: bash
+        env:
+          VKPATCH_ANDROID_KEYSTORE_B64: ${{ secrets.VKPATCH_ANDROID_KEYSTORE_B64 }}
+          VKPATCH_ANDROID_STORE_PASSWORD: ${{ secrets.VKPATCH_ANDROID_STORE_PASSWORD }}
+          VKPATCH_ANDROID_KEY_PASSWORD: ${{ secrets.VKPATCH_ANDROID_KEY_PASSWORD }}
+          VKPATCH_ANDROID_KEY_ALIAS: ${{ vars.VKPATCH_ANDROID_KEY_ALIAS }}
+          VKPATCH_ANDROID_CERT_SHA256: ${{ vars.VKPATCH_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          for name in VKPATCH_ANDROID_KEYSTORE_B64 VKPATCH_ANDROID_STORE_PASSWORD VKPATCH_ANDROID_KEY_PASSWORD VKPATCH_ANDROID_KEY_ALIAS VKPATCH_ANDROID_CERT_SHA256; do
+            if [[ -z "${!name}" ]]; then echo "::error::Missing Android signing configuration: $name"; exit 1; fi
+          done
+          [[ "$VKPATCH_ANDROID_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]
       - name: Set up Android command-line tools and SDK
         uses: android-actions/setup-android@v4
         with:
@@ -82,11 +98,11 @@ jobs:
         working-directory: android
         run: gradle --no-daemon -PvkpatchBuild="$GITHUB_RUN_NUMBER" :app:testDebugUnitTest :app:assembleDebug
       - name: Assemble unsigned release
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        if: (github.event_name == 'push' && vars.VKPATCH_ANDROID_AUTO_PUBLISH == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish)
         working-directory: android
         run: gradle --no-daemon -PvkpatchBuild="$GITHUB_RUN_NUMBER" :app:assembleRelease
       - name: Sign release using persistent key
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        if: (github.event_name == 'push' && vars.VKPATCH_ANDROID_AUTO_PUBLISH == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish)
         env:
           VKPATCH_ANDROID_KEYSTORE_B64: ${{ secrets.VKPATCH_ANDROID_KEYSTORE_B64 }}
           VKPATCH_ANDROID_STORE_PASSWORD: ${{ secrets.VKPATCH_ANDROID_STORE_PASSWORD }}
@@ -114,7 +130,7 @@ jobs:
           path: artifacts/VK-Patch-dev-android-arm64.apk
           if-no-files-found: error
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && vars.VKPATCH_ANDROID_AUTO_PUBLISH == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish))
     needs: apk
     runs-on: ubuntu-24.04
     permissions:
@@ -127,30 +143,47 @@ jobs:
       - name: Publish Android-only prerelease
         env:
           GH_TOKEN: ${{ github.token }}
+          VKPATCH_ANDROID_CERT_SHA256: ${{ vars.VKPATCH_ANDROID_CERT_SHA256 }}
         run: |
           set -euo pipefail
           asset=artifacts/VK-Patch-dev-android-arm64.apk
           repo="$GITHUB_REPOSITORY"
           tag=android-dev
+          [[ "$VKPATCH_ANDROID_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]
           current="$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)"
           if [[ "$current" != "$GITHUB_SHA" ]]; then
             relation="$(gh api "repos/$repo/compare/$GITHUB_SHA...$current" --jq .status)"
             [[ "$relation" == ahead || "$relation" == identical ]] || exit 1
           fi
           if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
-            old="$(gh release view "$tag" --repo "$repo" --json body --jq .body | sed -n 's/^Build: \([0-9][0-9]*\)$/\1/p')"
+            old_body="$(gh release view "$tag" --repo "$repo" --json body --jq .body)"
+            old_cert="$(printf '%s\n' "$old_body" | sed -n 's/^Certificate SHA256: \([0-9a-f]\{64\}\)$/\1/p')"
+            [[ "$old_cert" == "$VKPATCH_ANDROID_CERT_SHA256" ]] || { echo "::error::Existing Android release certificate is absent or different; refusing replacement."; exit 1; }
+            old="$(printf '%s\n' "$old_body" | sed -n 's/^Build: \([0-9][0-9]*\)$/\1/p')"
             [[ "$old" =~ ^[0-9]+$ ]]
-            if (( 10#$old >= 10#$GITHUB_RUN_NUMBER )); then
+            if (( 10#$old > 10#$GITHUB_RUN_NUMBER )); then
               echo "Same or newer Android build already published."
               exit 0
             fi
           fi
           digest="$(sha256sum "$asset" | awk '{print $1}')"
-          notes="$(printf 'Commit: %s\nBuild: %s\nAPK SHA256: %s\n\nAndroid ARM64 development build. Device validation required.\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$digest")"
+          notes="$(printf 'Commit: %s\nBuild: %s\nAPK SHA256: %s\nCertificate SHA256: %s\n\nAndroid ARM64 development build. Device validation required.\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$digest" "$VKPATCH_ANDROID_CERT_SHA256")"
+          retry() {
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then return 0; fi
+              if (( attempt < 3 )); then sleep "$((attempt * 10))"; fi
+            done
+            return 1
+          }
           if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
-            gh release upload "$tag" "$asset" --clobber --repo "$repo"
+            retry gh release upload "$tag" "$asset" --clobber --repo "$repo"
+            remote_digest="$(gh api "repos/$repo/releases/tags/$tag" --jq '.assets[] | select(.name == "VK-Patch-dev-android-arm64.apk" and .state == "uploaded") | .digest')"
+            [[ "$remote_digest" == "sha256:$digest" ]]
             gh api --method PATCH "repos/$repo/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true >/dev/null
             gh release edit "$tag" --repo "$repo" --title "Android development build" --prerelease --latest=false --notes "$notes"
           else
             gh release create "$tag" "$asset" --repo "$repo" --target "$GITHUB_SHA" --title "Android development build" --prerelease --latest=false --notes "$notes"
           fi
+          remote_digest="$(gh api "repos/$repo/releases/tags/$tag" --jq '.assets[] | select(.name == "VK-Patch-dev-android-arm64.apk" and .state == "uploaded") | .digest')"
+          [[ "$remote_digest" == "sha256:$digest" ]]

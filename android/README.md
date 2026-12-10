@@ -17,7 +17,7 @@ the workspace scrolls vertically and the action row remains at the bottom.
 - Experimental modification and signing are wired to the common pipeline.
   The UI offers export only after the core publishes a verified private output.
   Full settings, update indicator, advanced options and device verification remain.
-- No server, no Internet permission, no duplicated APK parsing or rule catalog.
+- No server or duplicated APK parsing or rule catalog. Optional update checks use the Internet.
 
 ## Build
 
@@ -30,9 +30,10 @@ cd android
 gradle :app:assembleDebug
 ```
 
-The CI workflow Dev APK (Android ARM64) attempts this same build and uploads
-a single named development APK as an Actions artifact. It is not a published
-release and an assembled APK is not proof of on-device execution.
+CI builds and tests the Android APK on main and uploads an Actions artifact.
+With release signing configured and automatic publication enabled, it also
+updates the separate [android-dev prerelease](https://github.com/RedGreenBOX/VK-Patch/releases/tag/android-dev).
+An assembled APK is not proof of on-device execution.
 
 ## Mobile tool runtime
 
@@ -152,7 +153,7 @@ without additional privileges and are not fabricated.
 
 ## Android update preparation
 
-The version dialog opens the private repository's release page in the user's
+The version dialog opens the public repository's release page in the user's
 browser. An explicitly selected APK is copied into private cache and checked
 for package identity, increasing versionCode, a verified APK signature and
 exact equality of the installed signing certificates. Installation is handed
@@ -163,9 +164,11 @@ release assets are still required for a usable automatic update channel.
 
 ## Persistent Android release signing
 
-Only an explicit `workflow_dispatch` with `publish=true` signs and publishes
-an Android release. Normal builds upload debug artifacts and never replace the
-release. The separate `android-dev` prerelease does not modify macOS `dev`.
+A push to main publishes a persistently signed Android release when
+repository variable `VKPATCH_ANDROID_AUTO_PUBLISH=true` is set. Manual
+`workflow_dispatch` with `publish=true` also signs and publishes. Without
+either condition, CI uploads a debug artifact only. The separate
+`android-dev` prerelease does not modify macOS `dev`.
 Create a persistent PKCS12 key on a trusted machine, back it up offline and set
 repository Actions secrets `VKPATCH_ANDROID_KEYSTORE_B64`,
 `VKPATCH_ANDROID_STORE_PASSWORD`, `VKPATCH_ANDROID_KEY_PASSWORD`; variables
@@ -173,12 +176,21 @@ repository Actions secrets `VKPATCH_ANDROID_KEYSTORE_B64`,
 characters, no colons). The signing script fails if any input is missing, checks
 the actual certificate against the pinned fingerprint and verifies alignment.
 The private key must never be committed. A fresh key is not generated in CI.
+For first-time configuration only, run `bash scripts/setup-android-release-key.sh`
+on a trusted computer with JDK, OpenSSL and an authenticated GitHub CLI.
+It creates a private local backup, uploads the signing secrets and certificate
+pin, and enables auto-publication only after those steps succeed. It refuses to
+overwrite an existing key configuration. If interrupted, retain the backup and
+finish configuring the same key manually; never generate a replacement.
+After setup, run the workflow manually with publish=true, or push a relevant
+change to main. The certificate pin is recorded in release notes; later
+publication rejects a changed pin.
 Use the same signing identity for all updates; debug APKs cannot migrate in
 place to a different signing certificate. This is separate from the local key
 used for patching third-party APKs.
 
 The update dialog supports a user-initiated check and download of `android-dev`
-through GitHub REST. Private repositories require a fine-grained token scoped
+through GitHub REST. The current public repository needs no token. Private repositories require a fine-grained token scoped
 to this repository with Contents read permission (entered locally in the app,
 not chat). No token is committed, persisted or forwarded to redirected hosts.
 The shared Swift parser verifies the tag, unique uploaded asset, build, size and

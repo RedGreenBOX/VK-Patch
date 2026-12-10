@@ -119,7 +119,7 @@ internal fun StudioUpdates(close: () -> Unit) {
                 Column(Modifier.weight(1f,fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Установлено: "+(installed?.let { it.version+" · сборка "+it.build } ?: "неизвестно"))
-                    Text("Репозиторий закрытый. Для проверки и загрузки можно использовать временный GitHub-токен только для этого репозитория (Contents: Read). Токен не сохраняется.",
+                    Text("Репозиторий открытый. Проверка и загрузка обновлений не требуют токена. При ограничении доступа можно указать временный токен GitHub (Contents: Read). Токен не сохраняется.",
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(token,{ token = it; release = null },modifier = Modifier.fillMaxWidth(),singleLine = true,
                         enabled = !busy,label = { Text("GitHub-токен (необязательно для открытого релиза)") },
