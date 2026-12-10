@@ -84,7 +84,7 @@ private fun CompatibilityCard(card: JSONObject,query: String) {
         if (query.isBlank() || card.optString("title").contains(query,true)) all else all.filter { it.contains(query,true) }
     }
     val eligible = card.optBoolean("compatible")
-    val color = if (eligible) androidx.compose.ui.graphics.Color(0xFF219653) else MaterialTheme.colorScheme.error
+    val color = if (eligible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.onSurface.copy(alpha=.045f),RoundedCornerShape(12.dp)).padding(12.dp)) {
         Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 48.dp),verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
