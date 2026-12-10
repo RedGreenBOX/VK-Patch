@@ -36,7 +36,7 @@ enum BinaryRuleBody {
         return widths
     }
 
-    /// Validate instruction boundaries, forward-only control flow, exact
+    /// Validate instruction boundaries, bounded control flow, exact
     /// invocation arity and register spans. Not a complete ART type verifier.
     static func classify(actualID:String, header h:Header, words:[UInt16],
                          field: (Int) throws -> String? = { _ in nil },
@@ -54,10 +54,19 @@ enum BinaryRuleBody {
         if words == [0x000e] && h.registers == h.incoming { return .alreadyStub }
         func valid(_ r:Int, wide:Bool = false) -> Bool { r >= 0 && r + (wide ? 1 : 0) < h.registers }
         var successors: [Int:[Int]] = [:]
+        var payloads: [Int:MAXDEXPayload.Table] = [:]
+        var payloadRefs: [Int:(address:Int, kind:UInt16)] = [:]
+        var returns = Set<Int>()
         var i = 0
         while i < words.count {
             let start = i
             let w = Int(words[i]), op = w & 255
+            if op == 0 && w != 0 {
+                guard let table = MAXDEXPayload.read(words,at:i) else { return .needsSmali }
+                payloads[i] = table
+                i += table.width
+                continue
+            }
             var branch: Int?
             var fallthroughAllowed = true
             switch op {
@@ -66,6 +75,7 @@ enum BinaryRuleBody {
                 i += 1
             case 0x0e:
                 guard w == 0x000e else { return .needsSmali }
+                returns.insert(start)
                 fallthroughAllowed = false
                 i += 1
             case 0x12:
@@ -98,6 +108,12 @@ enum BinaryRuleBody {
             case 0x21: // array-length, 12x
                 guard valid((w >> 8)&15),valid(w >> 12) else { return .needsSmali }
                 i += 1
+            case 0x26,0x2b,0x2c:
+                guard i+2 < words.count,valid(w >> 8) else { return .needsSmali }
+                let address = start+MAXDEXPayload.signed32(words[i+1],words[i+2])
+                let kind:UInt16 = op == 0x26 ? 0x0300 : (op == 0x2b ? 0x0100 : 0x0200)
+                payloadRefs[start] = (address,kind)
+                i += 3
             case 0x28...0x2a:
                 let delta: Int
                 if op == 0x28 { delta = Int(Int8(bitPattern:UInt8(w >> 8))); i += 1 }
@@ -108,7 +124,7 @@ enum BinaryRuleBody {
                     guard w >> 8 == 0, i+2 < words.count else { return .needsSmali }
                     delta = Int(Int32(bitPattern:UInt32(words[i+1]) | (UInt32(words[i+2]) << 16))); i += 3
                 }
-                guard delta > 0 else { return .needsSmali }
+                guard delta != 0 else { return .needsSmali }
                 branch = start+delta
                 fallthroughAllowed = false
             case 0x32...0x3d:
@@ -117,7 +133,7 @@ enum BinaryRuleBody {
                     guard valid((w >> 8)&15),valid(w >> 12) else { return .needsSmali }
                 } else { guard valid(w >> 8) else { return .needsSmali } }
                 let delta = Int(Int16(bitPattern:words[i+1]))
-                guard delta > 0 else { return .needsSmali }
+                guard delta != 0 else { return .needsSmali }
                 branch = start+delta
                 i += 2
             case 0x44...0x51: // aget/aput, 23x; wide values span two registers
@@ -163,7 +179,7 @@ enum BinaryRuleBody {
                     guard count <= 5 else { return .needsSmali }
                     registers = Array([packed&15,(packed>>4)&15,(packed>>8)&15,packed>>12,(w>>8)&15].prefix(count))
                 }
-                guard registers.allSatisfy(valid) else { return .needsSmali }
+                guard registers.allSatisfy({ valid($0) }) else { return .needsSmali }
                 var at = 0
                 for width in widths {
                     if width == 2 && registers[at+1] != registers[at]+1 { return .needsSmali }
@@ -177,13 +193,45 @@ enum BinaryRuleBody {
             if fallthroughAllowed { edges.append(i) }
             successors[start] = edges
         }
-        // No jump into an operand, fall off the end, or unsupported dead
-        // instructions. With strictly forward branches all paths terminate.
+        // Payload words are data, never executable CFG nodes. Switch targets
+        // are relative to the switch instruction, not the table address.
+        var usedPayloads = Set<Int>()
+        for (start, ref) in payloadRefs {
+            guard let table = payloads[ref.address], table.kind == ref.kind,
+                  usedPayloads.insert(ref.address).inserted else { return .needsSmali }
+            if ref.kind != 0x0300 {
+                guard table.relativeTargets.allSatisfy({ $0 != 0 }) else { return .needsSmali }
+                successors[start,default:[]] += table.relativeTargets.map { start+$0 }
+            }
+        }
+        guard usedPayloads.count == payloads.count, successors[0] != nil else { return .needsSmali }
+        // An unreachable single NOP at an odd address immediately before a
+        // payload is permitted alignment, but cannot be a branch destination.
+        let padding = Set(payloads.keys.compactMap { address -> Int? in
+            let before = address-1
+            guard before > 0, words[before] == 0, successors[before] == [address],
+                  !successors.values.contains(where:{ $0.contains(before) }) else { return nil }
+            return before
+        })
+        for offset in padding { successors.removeValue(forKey:offset) }
         guard successors.values.allSatisfy({ $0.allSatisfy { successors[$0] != nil } }) else { return .needsSmali }
+        // Iterative traversal terminates even with back edges. Require every
+        // executable instruction reachable, and a possible path to a return
+        // from every node. This does NOT prove runtime loop termination.
         var reached = Set<Int>(), pending = [0]
         while let offset = pending.popLast() {
             if reached.insert(offset).inserted { pending += successors[offset] ?? [] }
         }
-        return reached.count == successors.count ? .confirmed : .needsSmali
+        guard reached.count == successors.count, !returns.isEmpty else { return .needsSmali }
+        var predecessors: [Int:[Int]] = [:]
+        for (source,edges) in successors {
+            for target in edges { predecessors[target,default:[]].append(source) }
+        }
+        var canReturn = Set<Int>()
+        pending = Array(returns)
+        while let offset = pending.popLast() {
+            if canReturn.insert(offset).inserted { pending += predecessors[offset] ?? [] }
+        }
+        return canReturn.count == successors.count ? .confirmed : .needsSmali
     }
 }

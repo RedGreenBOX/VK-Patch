@@ -69,6 +69,38 @@ final class BinaryRuleScannerTests: XCTestCase {
         XCTAssertEqual(try state([0x0316,0,0x000e]),.needsSmali)
     }
 
+    func testLoopsSwitchAndArrayPayloads() throws {
+        let id = PrivacyProfile.metrica + "->reportAnr(Ljava/util/Map;)V"
+        let header = BinaryRuleBody.Header(flags:9,registers:2,incoming:1,outgoing:0,tries:0,debugInfo:0,annotations:0)
+        func state(_ words:[UInt16]) throws -> BinaryRuleBody.State {
+            try BinaryRuleBody.classify(actualID:id,header:header,words:words) { _ in "" }
+        }
+        // 0: const; 1: if-eqz +3; 3: goto -3; 4: return.
+        XCTAssertEqual(try state([0x0012,0x0038,3,0xfd28,0x000e]),.confirmed)
+        XCTAssertEqual(try state([0x0012,0xff28]),.needsSmali)
+        // 0: switch +6; 3: return; 4: return; 5: alignment;
+        // 6: packed-switch payload with one case jumping to 4.
+        let packed:[UInt16] = [0x002b,6,0,0x000e,0x000e,0,0x0100,1,0,0,4,0]
+        XCTAssertEqual(try state(packed),.confirmed)
+        var wrong = packed; wrong[10] = 1
+        XCTAssertEqual(try state(wrong),.needsSmali) // branch into operand
+        wrong = packed; wrong[10] = 6
+        XCTAssertEqual(try state(wrong),.needsSmali) // branch into data
+        wrong = packed; wrong[1] = 5
+        XCTAssertEqual(try state(wrong),.needsSmali) // unaligned payload
+        wrong = packed; wrong[0] = 0x002c
+        XCTAssertEqual(try state(wrong),.needsSmali) // wrong payload kind
+        // sparse-switch: one signed key and one case.
+        let sparse:[UInt16] = [0x002c,6,0,0x000e,0x000e,0,0x0200,1,0xffff,0xffff,4,0]
+        XCTAssertEqual(try state(sparse),.confirmed)
+        // fill-array-data +4; return; one byte and its zero padding.
+        let array:[UInt16] = [0x0026,4,0,0x000e,0x0300,1,1,0,42]
+        XCTAssertEqual(try state(array),.confirmed)
+        wrong = array; wrong[8] = 0x012a
+        XCTAssertEqual(try state(wrong),.needsSmali)
+        XCTAssertEqual(try state([0x000e,0,0x0100,1,0,0,1,0]),.needsSmali) // orphan
+    }
+
     func testIncompleteAuditNeverReportsAbsence() {
         var audit = BinaryRuleAudit(expected: ["rule"], expectedPartitions: 2)
         audit.partitions = 1
