@@ -4,6 +4,7 @@ import CPatchMapping
 /// Bounded streaming SHA-256 for all hosts, including Android and Windows.
 /// Used for APK approval and native-library integrity; no desktop executable.
 struct FileSHA256 {
+    static var backend: String { vkpatch_sha256_hardware_available() != 0 ? "ARM SHA-256" : "portable SHA-256" }
     private var context = vkpatch_sha256_context()
     init() { vkpatch_sha256_init(&context) }
 

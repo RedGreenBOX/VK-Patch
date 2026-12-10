@@ -1,5 +1,6 @@
 import Foundation
 import CZlib
+import CPatchMapping
 
 /// Sequential bounded extraction shared by APK and APKS readers.
 enum APKEntryStream {
@@ -31,11 +32,14 @@ enum APKEntryStream {
         guard entry.size <= limit, exactSize.map({ $0 == entry.size }) ?? true else { throw invalid }
         try reader.seek(toOffset: entry.offset)
         var remaining = entry.compressed, total: UInt64 = 0
-        var crc = crc32(0, nil, 0)
+        var crc: UInt32 = 0
+        let hardwareCRC = vkpatch_crc32_hardware_available() != 0
         func deliver(_ bytes: Data) throws {
             guard UInt64(bytes.count) <= entry.size - total else { throw invalid }
             crc = bytes.withUnsafeBytes { raw in
-                crc32(crc, raw.bindMemory(to: Bytef.self).baseAddress, uInt(raw.count))
+                let bytes = raw.bindMemory(to: UInt8.self)
+                if hardwareCRC { return vkpatch_crc32_arm_update(crc, bytes.baseAddress, bytes.count) }
+                return UInt32(truncatingIfNeeded: crc32(uLong(crc), bytes.baseAddress, uInt(bytes.count)))
             }
             total += UInt64(bytes.count)
             try write(bytes)

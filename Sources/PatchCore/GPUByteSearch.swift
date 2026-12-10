@@ -17,12 +17,12 @@ enum GPUByteSearch {
     }
 
     static func cpu(_ data: Data, patterns: [UInt32]) -> UInt32 {
-        var mask: UInt32 = 0
-        for (i, pattern) in patterns.enumerated() where i < 32 {
-            let needle = Data((0..<4).map { UInt8(truncatingIfNeeded: pattern >> ($0 * 8)) })
-            if data.range(of: needle) != nil { mask |= UInt32(1) << i }
+        guard !patterns.isEmpty, patterns.count <= 32 else { return 0 }
+        return data.withUnsafeBytes { bytes in
+            patterns.withUnsafeBufferPointer { keys in
+                vkpatch_cpu_prefix_mask(bytes.bindMemory(to:UInt8.self).baseAddress,bytes.count,keys.baseAddress,keys.count)
+            }
         }
-        return mask
     }
 
     static func gpu(_ data: Data, patterns: [UInt32]) -> UInt32? {

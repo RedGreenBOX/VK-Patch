@@ -228,6 +228,7 @@ public enum Pipeline {
             progress(Event(step: step, total: total, message: message))
         }
         event(0, "Проверка Java и инструментов…")
+        activity(CPUAcceleration.description)
         do {
             if let check = runtime.toolchain.javaCheck(for: tools) {
                 _ = try run(check, [], 0)

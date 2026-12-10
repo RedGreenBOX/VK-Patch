@@ -14,7 +14,7 @@ static const uint32_t k[64] = {
     0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
 };
 static uint32_t rotr(uint32_t x, unsigned n) { return (x >> n) | (x << (32 - n)); }
-static void transform(vkpatch_sha256_context *ctx, const uint8_t *p) {
+static void transform_scalar(vkpatch_sha256_context *ctx, const uint8_t *p) {
     uint32_t w[64];
     for (unsigned i = 0; i < 16; ++i) {
         w[i] = ((uint32_t)p[4*i] << 24) | ((uint32_t)p[4*i+1] << 16) |
@@ -34,11 +34,56 @@ static void transform(vkpatch_sha256_context *ctx, const uint8_t *p) {
     ctx->state[0]+=a; ctx->state[1]+=b; ctx->state[2]+=c; ctx->state[3]+=d;
     ctx->state[4]+=e; ctx->state[5]+=f; ctx->state[6]+=g; ctx->state[7]+=h;
 }
+#if defined(__aarch64__) && defined(__clang__) && (defined(__ANDROID__) || defined(__APPLE__))
+#include <arm_neon.h>
+#include <pthread.h>
+__attribute__((target("sha2")))
+static void transform_hw(vkpatch_sha256_context *ctx,const uint8_t *p) {
+    uint32x4_t w[4];
+    for(unsigned i=0;i<4;i++)w[i]=vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p+16*i)));
+    uint32x4_t abcd=vld1q_u32(ctx->state),efgh=vld1q_u32(ctx->state+4);
+    uint32x4_t initial_abcd=abcd,initial_efgh=efgh;
+    for(unsigned i=0;i<16;i++){
+        unsigned j=i&3;
+        uint32x4_t wk=vaddq_u32(w[j],vld1q_u32(k+4*i));
+        uint32x4_t old=abcd;
+        abcd=vsha256hq_u32(abcd,efgh,wk);
+        efgh=vsha256h2q_u32(efgh,old,wk);
+        if(i<12)w[j]=vsha256su1q_u32(vsha256su0q_u32(w[j],w[(j+1)&3]),w[(j+2)&3],w[(j+3)&3]);
+    }
+    vst1q_u32(ctx->state,vaddq_u32(abcd,initial_abcd));
+    vst1q_u32(ctx->state+4,vaddq_u32(efgh,initial_efgh));
+}
+static pthread_once_t sha_once=PTHREAD_ONCE_INIT;
+static int sha_enabled;
+static void check_sha(void) {
+    if(!(vkpatch_cpu_features()&VKPATCH_CPU_SHA2))return;
+    vkpatch_sha256_context a={0},b={0};
+    uint8_t data[64];
+    for(unsigned i=0;i<8;i++)a.state[i]=b.state[i]=UINT32_C(0x10203040)+i*UINT32_C(0x10203);
+    for(unsigned block=0;block<3;block++){
+        for(unsigned i=0;i<64;i++)data[i]=(uint8_t)(i*13+block*71);
+        transform_scalar(&a,data);transform_hw(&b,data);
+        if(memcmp(a.state,b.state,sizeof(a.state)))return;
+    }
+    sha_enabled=1;
+}
+int vkpatch_sha256_hardware_available(void){pthread_once(&sha_once,check_sha);return sha_enabled;}
+#else
+int vkpatch_sha256_hardware_available(void){return 0;}
+#endif
+static void transform(vkpatch_sha256_context *ctx,const uint8_t *p) {
+#if defined(__aarch64__) && defined(__clang__) && (defined(__ANDROID__) || defined(__APPLE__))
+    if(ctx->hardware){transform_hw(ctx,p);return;}
+#endif
+    transform_scalar(ctx,p);
+}
 void vkpatch_sha256_init(vkpatch_sha256_context *ctx) {
     static const uint32_t initial[8]={0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
                                       0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
     memset(ctx,0,sizeof(*ctx));
     memcpy(ctx->state,initial,sizeof(initial));
+    ctx->hardware=vkpatch_sha256_hardware_available();
 }
 void vkpatch_sha256_update(vkpatch_sha256_context *ctx, const uint8_t *p, size_t count) {
     if (!count) return;

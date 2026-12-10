@@ -8,10 +8,21 @@ typedef struct {
     uint64_t length;
     uint8_t block[64];
     size_t used;
+    int hardware;
 } vkpatch_sha256_context;
 void vkpatch_sha256_init(vkpatch_sha256_context *ctx);
 void vkpatch_sha256_update(vkpatch_sha256_context *ctx, const uint8_t *bytes, size_t count);
 void vkpatch_sha256_final(vkpatch_sha256_context *ctx, uint8_t output[32]);
+/* Runtime CPU capabilities, not global compiler architecture requirements. */
+#define VKPATCH_CPU_SHA2 1u
+#define VKPATCH_CPU_CRC32 2u
+#define VKPATCH_CPU_NEON 4u
+#define VKPATCH_CPU_SSE2 8u
+uint32_t vkpatch_cpu_features(void);
+int vkpatch_sha256_hardware_available(void);
+int vkpatch_crc32_hardware_available(void);
+uint32_t vkpatch_crc32_arm_update(uint32_t crc, const uint8_t *bytes, size_t count);
+uint32_t vkpatch_cpu_prefix_mask(const uint8_t *bytes, size_t length, const uint32_t *patterns, size_t count);
 /* Android GPU prefix screening. Zero means unavailable/error; output is then invalid. */
 int vkpatch_gles_prefix_mask(const uint8_t *bytes, size_t length, const uint32_t *patterns, size_t pattern_count, uint32_t *mask);
 #ifdef _WIN32
