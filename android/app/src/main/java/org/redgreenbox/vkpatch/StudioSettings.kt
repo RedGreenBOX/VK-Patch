@@ -106,7 +106,7 @@ fun StudioSettings(model: StudioModel, close: () -> Unit) {
                                     }
                                 }
                                 model.toolCheckError?.let { Text(it,color = MaterialTheme.colorScheme.error) }
-                                Text("ART и Zipalign проверяются на тестовых данных; остальные встроенные инструменты — проверкой запуска. Это не заменяет полный цикл обработки APK.",style = MaterialTheme.typography.bodySmall)
+                                Text("Каждый мобильный компонент проходит функциональный тест на изолированных данных. Java CLI, AAPT2 и настольный Apktool не входят в мобильный комплект. Полная совместимость конкретного APK проверяется отдельно.",style = MaterialTheme.typography.bodySmall)
                                 Text("Smali/Baksmali 3.0.9 · экспериментальный анализ без AAPT2. Zipalign 4 / 16384 байт встроен. APKSigner (apksig 8.13.2) встроен. Встроена генерация локального ключа RSA-2048/PKCS12.", style = MaterialTheme.typography.bodySmall)
                             }
                             SettingsPanel("Версии встроенного комплекта") { Text("ARM64 · Swift 6.4.3 · Dev") }

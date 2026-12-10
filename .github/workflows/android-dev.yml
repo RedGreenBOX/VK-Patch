@@ -205,3 +205,50 @@ jobs:
           fi
           remote_digest="$(gh api "repos/$repo/releases/tags/$tag" --jq '.assets[] | select(.name == "VK-Patch-dev-android-arm64.apk" and .state == "uploaded") | .digest')"
           [[ "$remote_digest" == "sha256:$digest" ]]
+
+  publish-debug:
+    # A separate, explicitly non-updatable test channel. Never replace signed android-dev.
+    if: ${{ github.ref == 'refs/heads/main' && !((github.event_name == 'push' && vars.VKPATCH_ANDROID_AUTO_PUBLISH == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish)) }}
+    needs: apk
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: VK-Patch-dev-android-arm64
+          path: artifacts
+      - name: Publish rolling Android debug prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          tag=android-dev-debug
+          asset=artifacts/VK-Patch-dev-android-arm64-debug.apk
+          mv artifacts/VK-Patch-dev-android-arm64.apk "$asset"
+          digest="$(sha256sum "$asset" | awk '{print $1}')"
+          current="$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            relation="$(gh api "repos/$repo/compare/$GITHUB_SHA...$current" --jq .status)"
+            [[ "$relation" == ahead || "$relation" == identical ]]
+          fi
+          notes="$(printf 'Commit: %s\nBuild: %s\nAPK SHA256: %s\n\nAndroid ARM64 DEBUG. Ephemeral CI debug certificate; in-place upgrades are NOT guaranteed. Do not uninstall a previous app without preserving its data and local signing key. Not the signed android-dev update channel. Device testing required.\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$digest")"
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            old="$(gh release view "$tag" --repo "$repo" --json body --jq .body | sed -n 's/^Build: \([0-9][0-9]*\)$/\1/p')"
+            [[ "$old" =~ ^[0-9]+$ ]]
+            if (( 10#$old > 10#$GITHUB_RUN_NUMBER )); then exit 0; fi
+            uploaded=false
+            for attempt in 1 2 3; do
+              if gh release upload "$tag" "$asset" --clobber --repo "$repo"; then uploaded=true; break; fi
+              if (( attempt < 3 )); then sleep "$((attempt * 10))"; fi
+            done
+            [[ "$uploaded" == true ]]
+            gh api --method PATCH "repos/$repo/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit "$tag" --repo "$repo" --title "Android development (debug, test only)" --prerelease --latest=false --notes "$notes"
+          else
+            gh release create "$tag" "$asset" --repo "$repo" --target "$GITHUB_SHA" --title "Android development (debug, test only)" --prerelease --latest=false --notes "$notes"
+          fi
+          remote="$(gh api "repos/$repo/releases/tags/$tag" --jq '.assets[] | select(.name == "VK-Patch-dev-android-arm64-debug.apk" and .state == "uploaded") | .digest')"
+          [[ "$remote" == "sha256:$digest" ]]

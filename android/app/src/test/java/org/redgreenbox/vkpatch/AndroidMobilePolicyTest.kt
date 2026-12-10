@@ -27,6 +27,10 @@ class AndroidMobilePolicyTest {
         val root = Files.createTempDirectory("mobile-probes").toFile()
         try {
             assertTrue(AndroidComponentChecks.checkZipalign(root).contains("16 КиБ"))
+            assertTrue(AndroidComponentChecks.checkDex(root).contains("DEX"))
+            assertTrue(AndroidComponentChecks.checkArchive(root).contains("APKS"))
+            assertTrue(AndroidComponentChecks.checkKeys(root).contains("PKCS12"))
+            assertTrue(AndroidComponentChecks.checkSigner(root).contains("apksig"))
             assertTrue(root.listFiles()!!.isEmpty())
         } finally { root.deleteRecursively() }
     }

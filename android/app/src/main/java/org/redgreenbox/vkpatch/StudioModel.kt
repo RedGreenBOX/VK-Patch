@@ -232,7 +232,6 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 checks = withContext(Dispatchers.IO) {
-                    val items = NativeCore.diagnose(cache,getApplication<Application>().filesDir).getJSONArray("checks")
                     fun probe(id: String, title: String, action: () -> String): ToolStatus = try {
                         ToolStatus(id, title, "passed", action())
                     } catch (e: Exception) {
@@ -241,17 +240,20 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                     } catch (e: LinkageError) {
                         ToolStatus(id, title, "failed", e.message ?: "Ошибка загрузки компонента")
                     }
-                    val mobile = listOf(
-                        probe("java", "Java / Android ART") { AndroidComponentChecks.checkJavaRuntime() },
-                        ToolStatus("aapt2", "AAPT2", "notRequired",
-                            "Не входит в мобильный комплект. Ресурсы сохраняются в исходном бинарном виде; AAPT2 не запускается."),
-                        probe("zipalign", "Zipalign") { AndroidComponentChecks.checkZipalign(cache) }
+                    listOf(
+                        probe("core", "Swift / JNI") {
+                            check(NativeCore.apiVersion() == 1)
+                            val count = NativeCore.request(cache, "profiles").getJSONArray("profiles").length()
+                            check(count > 0)
+                            "C ABI v1, JNI и каталог профилей: $count."
+                        },
+                        probe("art", "Android ART / JCA") { AndroidComponentChecks.checkJavaRuntime() },
+                        probe("dex", "Smali / Baksmali / dexlib2") { AndroidComponentChecks.checkDex(cache) },
+                        probe("archive", "ZIP / CRC / APKS") { AndroidComponentChecks.checkArchive(cache) },
+                        probe("align", "Встроенный Zipalign") { AndroidComponentChecks.checkZipalign(cache) },
+                        probe("keys", "RSA / PKCS12 / Bouncy Castle") { AndroidComponentChecks.checkKeys(cache) },
+                        probe("signer", "Google apksig") { AndroidComponentChecks.checkSigner(cache) }
                     )
-                    val embedded = List(items.length()) { i ->
-                        val item = items.getJSONObject(i)
-                        ToolStatus(item.getString("id"),item.getString("title"),item.getString("state"),item.getString("detail"))
-                    }.filterNot { it.id in setOf("java", "aapt2", "zipalign") }
-                    mobile + embedded
                 }
                 log("Проверка компонентов завершена.")
             } catch (e: LinkageError) {

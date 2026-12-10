@@ -225,3 +225,16 @@ processing still require an ARM64 Android phone test.
 ## Android CPU and component diagnostics
 
 The CPU count is the runtime's available logical processor count, not the selected worker limit. Swift caps scan workers by physical RAM (4/8/12), and the embedded Smali adapter further bounds workers by Java heap headroom and DEX size. The journal reports the actual DEX worker count. ART and Zipalign run isolated functional probes. AAPT2 is explicitly not required: resources remain binary and no AAPT2 binary is bundled. Other embedded tool version checks do not prove full processing.
+
+## Mobile diagnostics and development distribution
+
+Android diagnostics run seven functional checks: Swift/JNI catalog, ART/JCA,
+Smali/Baksmali/dexlib2 and resource preservation, ZIP/CRC/APKS, alignment,
+RSA/PKCS12/Bouncy Castle, and Google apksig. No desktop-only components appear
+in the check list; temporary signing keys and fixtures are deleted. This is not
+full processing of a third-party APK. Without configured persistent signing,
+CI publishes the verified debug APK to the separate rolling `android-dev-debug`
+prerelease. CI debug certificates can change; in-place installation is not
+guaranteed. The in-app updater continues to use only the persistently signed
+`android-dev` channel. Do not uninstall the existing app merely to bypass a
+certificate mismatch: private signing keys and settings can be lost.
