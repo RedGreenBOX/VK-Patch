@@ -148,7 +148,7 @@ enum GISMusicDEX {
                         shortBodyMaxUnits: Int = MAXShortBody.maxUnits,
                         shortBodyBudget: ((Int) -> Bool)? = nil,
                         dependencyCodeFilter: ((String) -> Bool)? = nil,
-                        visitRuleCode: ((String, BinaryRuleBody.Header, [UInt16], (Int) throws -> String, (Int) throws -> String) throws -> Void)? = nil) throws -> GISMusicInventory.Dex {
+                        visitRuleCode: ((String, BinaryRuleBody.Header, [UInt16], (Int) throws -> String, (Int) throws -> String, (MAXPartialDEX.Body) throws -> [MAXExceptionDEX.Region]) throws -> Void)? = nil) throws -> GISMusicInventory.Dex {
         guard data.count >= 112, data.count <= maxDexBytes else { throw invalid }
         return try data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
             func u32(_ i: Int) -> Int { Int(UInt32(littleEndian: b.loadUnaligned(fromByteOffset: i, as: UInt32.self))) }
@@ -411,7 +411,17 @@ enum GISMusicDEX {
                            dependencyCodeFilter?(key) ?? true {
                             try visitRuleCode(key, .init(flags: flags, registers: u16(code), incoming: u16(code+2),
                                 outgoing: u16(code+4), tries: u16(code+6), debugInfo: u32(code+8),
-                                annotations: annotations), codeWords(), methodReference, dependencyField)
+                                annotations: annotations), codeWords(), methodReference, dependencyField, { body in
+                                    let end = code+16+2*units
+                                    let start = end+(units % 2 == 0 ? 0 : 2)
+                                    guard start <= data.count, start % 4 == 0,
+                                          units % 2 == 0 || u16(end) == 0 else { throw invalid }
+                                    let limit = min(data.count,start+4096)
+                                    return try MAXExceptionDEX.parse(Array(b[start..<limit]),body:body) { index in
+                                        guard index >= 0,index < types.count else { throw invalid }
+                                        return types[index]
+                                    }
+                                })
                         }
                         if let visitDependencyCode,code != 0, dependencyCodeFilter?(key) ?? true {
                             let words = units <= UniversalSDKInvokeReview.maxBodyWords ?

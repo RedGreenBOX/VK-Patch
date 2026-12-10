@@ -101,6 +101,31 @@ final class BinaryRuleScannerTests: XCTestCase {
         XCTAssertEqual(try state([0x000e,0,0x0100,1,0,0,1,0]),.needsSmali) // orphan
     }
 
+    func testBoundedExceptionRegions() throws {
+        let id = PrivacyProfile.metrica + "->reportAnr(Ljava/util/Map;)V"
+        let header = BinaryRuleBody.Header(flags:9,registers:2,incoming:1,outgoing:0,tries:1,debugInfo:0,annotations:0)
+        // 0: invoke-static {v1}, 3: return, 4: move-exception v0, 5: return.
+        let callHeader = BinaryRuleBody.Header(flags:9,registers:2,incoming:1,outgoing:1,tries:1,debugInfo:0,annotations:0)
+        let words:[UInt16] = [0x1071,0,1,0x000e,0x000d,0x000e]
+        // try_item start=0, length=3, handler_off=1; one catch-all at 4.
+        let bytes:[UInt8] = [0,0,0,0,3,0,1,0,1,0,4]
+        func state(_ code:[UInt16], _ table:[UInt8]) throws -> BinaryRuleBody.State {
+            try BinaryRuleBody.classify(actualID:id,header:callHeader,words:code,exceptions:{ layout in
+                try MAXExceptionDEX.parse(table,body:layout) { _ in "Ljava/lang/Exception;" }
+            }) { _ in "Lexample/Target;->accept(Ljava/util/Map;)V" }
+        }
+        XCTAssertEqual(try state(words,bytes),.confirmed)
+        var wrong = bytes; wrong[10] = 1
+        XCTAssertThrowsError(try state(words,wrong)) // handler in operand
+        wrong = bytes; wrong[10] = 3
+        XCTAssertEqual(try state(words,wrong),.needsSmali) // normal entry
+        wrong = bytes; wrong[4] = 2
+        XCTAssertThrowsError(try state(words,wrong)) // range ends in operand
+        var bad = words; bad[4] = 0x0012
+        XCTAssertEqual(try state(bad,bytes),.needsSmali) // no move-exception
+        XCTAssertEqual(try BinaryRuleBody.classify(actualID:id,header:header,words:[0x000e]) { _ in "" },.needsSmali)
+    }
+
     func testIncompleteAuditNeverReportsAbsence() {
         var audit = BinaryRuleAudit(expected: ["rule"], expectedPartitions: 2)
         audit.partitions = 1

@@ -40,23 +40,25 @@ enum BinaryRuleBody {
     /// invocation arity and register spans. Not a complete ART type verifier.
     static func classify(actualID:String, header h:Header, words:[UInt16],
                          field: (Int) throws -> String? = { _ in nil },
+                         exceptions: (MAXPartialDEX.Body) throws -> [MAXExceptionDEX.Region] = { _ in [] },
                          resolve:(Int)throws->String) throws -> State {
         guard let rule = PrivacyProfile.resolve(actualID), case .noReport = rule.action,
               let arrow = actualID.range(of:"->"), actualID.hasSuffix(")V"),
               !actualID[arrow.upperBound...].hasPrefix("<"),
-              h.flags & 0x20520 == 0, h.tries == 0, h.debugInfo == 0, h.annotations == 0,
+              h.flags & 0x20520 == 0, (0...8).contains(h.tries), h.debugInfo == 0, h.annotations == 0,
               h.registers >= h.incoming, h.incoming >= 0,
               h.registers <= 65535, !words.isEmpty, words.count <= maxUnits,
               (h.flags & 8 != 0) == (String(actualID[..<arrow.lowerBound]) == PrivacyProfile.metrica),
               let parameters = argumentWidths(actualID),
               h.incoming == parameters.reduce(0,+) + (h.flags & 8 == 0 ? 1 : 0)
         else { return .needsSmali }
-        if words == [0x000e] && h.registers == h.incoming { return .alreadyStub }
+        if words == [0x000e] && h.registers == h.incoming && h.tries == 0 { return .alreadyStub }
         func valid(_ r:Int, wide:Bool = false) -> Bool { r >= 0 && r + (wide ? 1 : 0) < h.registers }
         var successors: [Int:[Int]] = [:]
         var payloads: [Int:MAXDEXPayload.Table] = [:]
         var payloadRefs: [Int:(address:Int, kind:UInt16)] = [:]
         var returns = Set<Int>()
+        var moveExceptions = Set<Int>()
         var i = 0
         while i < words.count {
             let start = i
@@ -72,6 +74,10 @@ enum BinaryRuleBody {
             switch op {
             case 0:
                 guard w == 0 else { return .needsSmali }
+                i += 1
+            case 0x0d:
+                guard h.tries > 0, valid(w >> 8) else { return .needsSmali }
+                moveExceptions.insert(start)
                 i += 1
             case 0x0e:
                 guard w == 0x000e else { return .needsSmali }
@@ -215,6 +221,43 @@ enum BinaryRuleBody {
         })
         for offset in padding { successors.removeValue(forKey:offset) }
         guard successors.values.allSatisfy({ $0.allSatisfy { successors[$0] != nil } }) else { return .needsSmali }
+        if h.tries > 0 {
+            // Reuse the bounded try_item/handler parser with the actual
+            // instruction boundaries, including non-executable payloads.
+            let offsets = (Array(successors.keys) + Array(payloads.keys) + Array(padding)).sorted()
+            let dataIndices = Set(offsets.indices.filter { payloads[offsets[$0]] != nil || padding.contains(offsets[$0]) })
+            let layout = MAXPartialDEX.Body(registers:h.registers,incoming:h.incoming,tries:h.tries,
+                offsets:offsets,units:words.count,ops:offsets.map { .init(words:[words[$0]]) },
+                payloadIndices:dataIndices)
+            let regions = try exceptions(layout)
+            guard regions.count == h.tries else { return .needsSmali }
+            var handlers = Set<Int>()
+            var previousEnd = 0
+            let normalTargets = Set(successors.values.flatMap { $0 })
+            for region in regions {
+                guard region.start >= previousEnd, region.start < region.end,
+                      region.end <= offsets.count, !region.handlers.isEmpty,
+                      !dataIndices.contains(where:{ $0 >= region.start && $0 < region.end }) else { return .needsSmali }
+                previousEnd = region.end
+                var destinations: [Int] = []
+                for handler in region.handlers {
+                    guard offsets.indices.contains(handler.target) else { return .needsSmali }
+                    let target = offsets[handler.target]
+                    guard target != 0, moveExceptions.contains(target), !normalTargets.contains(target) else { return .needsSmali }
+                    handlers.insert(target)
+                    destinations.append(target)
+                }
+                // Conservative exception edges from each protected instruction.
+                // This models possible handler reachability, not precise
+                // throwability or exception type inference.
+                for index in region.start..<region.end {
+                    let source = offsets[index]
+                    guard successors[source] != nil else { return .needsSmali }
+                    successors[source,default:[]] += destinations
+                }
+            }
+            guard handlers == moveExceptions else { return .needsSmali }
+        } else if !moveExceptions.isEmpty { return .needsSmali }
         // Iterative traversal terminates even with back edges. Require every
         // executable instruction reachable, and a possible path to a return
         // from every node. This does NOT prove runtime loop termination.

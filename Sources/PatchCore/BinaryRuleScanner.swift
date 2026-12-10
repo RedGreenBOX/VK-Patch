@@ -109,9 +109,9 @@ enum BinaryRuleScanner {
                     guard let body = UniversalSDKInvokeReview.decode(code, methodCount: methodCount, fieldCount: fieldCount, countOpcodes: true) else { return }
                     audit.sites[i].instructions = body.instructionCount
                     audit.sites[i].invokes = body.calls.count + body.dynamic
-                }, dependencyCodeFilter: { identities[$0] != nil }, visitRuleCode: { key,header,code,resolve,field in
+                }, dependencyCodeFilter: { identities[$0] != nil }, visitRuleCode: { key,header,code,resolve,field,exceptions in
                     guard let i = indices[key] else { return }
-                    audit.sites[i].state = try BinaryRuleBody.classify(actualID:key,header:header,words:code,field:field,resolve:resolve).rawValue
+                    audit.sites[i].state = try BinaryRuleBody.classify(actualID:key,header:header,words:code,field:field,exceptions:exceptions,resolve:resolve).rawValue
                 })
                 guard !duplicate else { throw PatchError("Повторное объявление целевого класса") }
                 classCount += info.classCount
