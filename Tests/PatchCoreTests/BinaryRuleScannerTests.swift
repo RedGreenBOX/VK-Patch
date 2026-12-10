@@ -161,6 +161,28 @@ final class BinaryRuleScannerTests: XCTestCase {
         XCTAssertNil(BinaryDEXRegisterFlow.inspect([0x0071,0,0,0x000e],header:h))
     }
 
+    func testRegisterFlowWideFieldsArraysAndInvokes() {
+        let h = BinaryRuleBody.Header(flags:9,registers:4,incoming:1,outgoing:2,tries:0,debugInfo:0,annotations:0)
+        let wide = BinaryDEXRegisterFlow.inspect([0x0016,7,0x0104,0x0110],header:h)
+        XCTAssertEqual(wide?.constantReads,4) // two words read by move-wide and return-wide
+        XCTAssertEqual(wide?.maybeUndefinedReads,0)
+        XCTAssertNil(BinaryDEXRegisterFlow.inspect([0x0316,7,0x000e],header:h))
+        let fields = BinaryDEXRegisterFlow.inspect([0x3054,0,0x0011],header:h,field:{ _ in "LExample;->field:Ljava/lang/Object;" })
+        XCTAssertEqual(fields?.maybeUndefinedReads,0)
+        XCTAssertNil(BinaryDEXRegisterFlow.inspect([0x3054,0,0x0011],header:h,field:{ _ in "LExample;->field:J" }))
+        // index = 0; aget v1,v3,v0; return v1
+        let array = BinaryDEXRegisterFlow.inspect([0x0012,0x0144,0x0003,0x010f],header:h)
+        XCTAssertEqual(array?.constantReads,1)
+        XCTAssertEqual(array?.maybeUndefinedReads,0)
+        let invoke:[UInt16] = [0x1012,0x2071,0,0x0030,0x010a,0x010f]
+        let called = BinaryDEXRegisterFlow.inspect(invoke,header:h,resolve:{ _ in "LExample;->read(ILjava/lang/Object;)I" })
+        XCTAssertEqual(called?.constantReads,1)
+        XCTAssertEqual(called?.maybeUndefinedReads,0)
+        XCTAssertNil(BinaryDEXRegisterFlow.inspect(invoke,header:h,resolve:{ _ in "LExample;->read(J)J" }))
+        XCTAssertNil(BinaryDEXRegisterFlow.inspect([0x000a,0x000f],header:h))
+        XCTAssertNil(BinaryDEXRegisterFlow.inspect([0x0338,5,0x0071,0,0,0x000a,0x000f],header:h,resolve:{ _ in "LExample;->read()I" }))
+    }
+
     func testIncompleteAuditNeverReportsAbsence() {
         var audit = BinaryRuleAudit(expected: ["rule"], expectedPartitions: 2)
         audit.partitions = 1

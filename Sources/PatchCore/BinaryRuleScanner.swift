@@ -126,7 +126,7 @@ enum BinaryRuleScanner {
                     audit.sites[i].state = try BinaryRuleBody.classify(actualID:key,header:header,words:code,field:field,exceptions:exceptions,resolve:resolve).rawValue
                     if code.count <= BinaryDEXRegisterFlow.maxUnits, code.count <= flowWords {
                         flowWords -= code.count
-                        if let flow = BinaryDEXRegisterFlow.inspect(code,header:header) {
+                        if let flow = BinaryDEXRegisterFlow.inspect(code,header:header,resolve:resolve,field:field) {
                             audit.sites[i].registerFlow = .init(reachableInstructions:flow.reachableInstructions,
                                 constantReads:flow.constantReads,maybeUndefinedReads:flow.maybeUndefinedReads,iterations:flow.iterations)
                         }
