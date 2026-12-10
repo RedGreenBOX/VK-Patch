@@ -19,6 +19,11 @@ public struct BinaryDEXAudit: Codable, Sendable {
         public var fieldReads = 0
         public var fieldWrites = 0
         public var opcodeCounts: [String:Int] = [:]
+        public var cfgChecked: Int? = nil
+        public var cfgUnsupported: Int? = nil
+        public var cfgEdges: Int? = nil
+        public var cfgBackwardEdges: Int? = nil
+        public var cfgUnreachable: Int? = nil
         public var error: String? = nil
     }
     public let partitions: [Partition]
@@ -32,9 +37,12 @@ public struct BinaryDEXAudit: Codable, Sendable {
         for p in partitions {
             result.append("  \(p.name): классов \(p.classes), методов \(p.methods), полей \(p.fields); тел \(p.decodedBodies)/\(p.bodies), пропущено \(p.skippedBodies); инструкций \(p.instructions), payload \(p.payloads).")
             result.append("    invoke \(p.invokes), динамических \(p.dynamicInvokes); чтение/запись полей \(p.fieldReads)/\(p.fieldWrites).")
+            if let checked = p.cfgChecked {
+                result.append("    CFG: проверено \(checked) тел; вне покрытия \(p.cfgUnsupported ?? 0); рёбер \(p.cfgEdges ?? 0), обратных \(p.cfgBackwardEdges ?? 0), недостижимых по обычным переходам инструкций \(p.cfgUnreachable ?? 0).")
+            }
             if let error = p.error { result.append("    Ограничение: " + error) }
         }
-        result.append("Границы стандартных инструкций DEX 035–040, индексы обычных invoke и полей; не проверяет все операнды, CFG, рефлексию или исполнение. Не является разрешением на патч.")
+        result.append("Границы стандартных инструкций DEX 035–040, индексы обычных invoke и полей; ограниченный CFG обычных переходов; исключительные рёбра, типы регистров, рефлексия и исполнение не подтверждаются. Не является разрешением на патч.")
         return result
     }
 
@@ -49,10 +57,12 @@ public struct BinaryDEXAudit: Codable, Sendable {
         guard !names.isEmpty, names.count <= 128 else { throw PatchError("Недопустимое количество DEX.") }
         var partitions: [Partition] = []
         var remainingWords = 150_000_000
+        var remainingCFGWords = 20_000_000
         var remainingBytes: UInt64 = 512 * 1024 * 1024
         for name in names {
             try cancellation()
             var p = Partition(name: name)
+            p.cfgChecked = 0; p.cfgUnsupported = 0; p.cfgEdges = 0; p.cfgBackwardEdges = 0; p.cfgUnreachable = 0
             do {
                 guard let size = archive.entries[name]?.size,
                       size <= UInt64(GISMusicDEX.maxDexBytes), size <= remainingBytes else {
@@ -73,9 +83,17 @@ public struct BinaryDEXAudit: Codable, Sendable {
                     visitDependencyCode: { _, words, methodCount, fieldCount, _, _ in
                         guard let words, words.count <= remainingWords else { p.skippedBodies += 1; return }
                         remainingWords -= words.count
-                        guard let body = UniversalSDKInvokeReview.decode(words, methodCount: methodCount, fieldCount: fieldCount, countOpcodes: true) else {
+                        let cfgEligible = words.count <= BinaryDEXControlFlow.maxUnits && words.count <= remainingCFGWords
+                        if cfgEligible { remainingCFGWords -= words.count }
+                        guard let body = UniversalSDKInvokeReview.decode(words, methodCount: methodCount, fieldCount: fieldCount, countOpcodes: true, captureOffsets: cfgEligible) else {
                             p.skippedBodies += 1; return
                         }
+                        if cfgEligible, let cfg = BinaryDEXControlFlow.inspect(words,offsets:body.instructionOffsets) {
+                            p.cfgChecked = (p.cfgChecked ?? 0) + 1
+                            p.cfgEdges = (p.cfgEdges ?? 0) + cfg.edges
+                            p.cfgBackwardEdges = (p.cfgBackwardEdges ?? 0) + cfg.backwardEdges
+                            p.cfgUnreachable = (p.cfgUnreachable ?? 0) + cfg.unreachable
+                        } else { p.cfgUnsupported = (p.cfgUnsupported ?? 0) + 1 }
                         p.decodedBodies += 1
                         p.codeWords += words.count
                         p.instructions += body.instructionCount

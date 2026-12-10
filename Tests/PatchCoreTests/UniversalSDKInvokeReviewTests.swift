@@ -14,6 +14,29 @@ final class UniversalSDKInvokeReviewTests:XCTestCase {
         XCTAssertEqual(body?.calls.count,0)
         XCTAssertNil(UniversalSDKInvokeReview.decode([0x0052,1],methodCount:1,fieldCount:1,countOpcodes:true))
     }
+    func testBinaryNormalControlFlow() {
+        func cfg(_ code:[UInt16]) -> BinaryDEXControlFlow.Result? {
+            guard let body = UniversalSDKInvokeReview.decode(code,methodCount:1,captureOffsets:true) else { return nil }
+            return BinaryDEXControlFlow.inspect(code,offsets:body.instructionOffsets)
+        }
+        let loop = cfg([0x0012,0x0038,3,0xfd28,0x000e])
+        XCTAssertEqual(loop?.instructions,4)
+        XCTAssertEqual(loop?.edges,4)
+        XCTAssertEqual(loop?.backwardEdges,1)
+        XCTAssertEqual(loop?.unreachable,0)
+        XCTAssertNil(cfg([0x0038,1,0x000e]))
+        XCTAssertNil(cfg([0x0012]))
+        XCTAssertEqual(cfg([0x0228,0x0012,0x000e])?.unreachable,1)
+        let packed:[UInt16] = [0x002b,6,0,0x000e,0x000e,0,0x0100,1,0,0,4,0]
+        XCTAssertEqual(cfg(packed)?.instructions,3)
+        XCTAssertEqual(cfg(packed)?.edges,2)
+        var wrong = packed; wrong[10] = 6
+        XCTAssertNil(cfg(wrong))
+        wrong = packed; wrong[10] = 5
+        XCTAssertNil(cfg(wrong))
+        XCTAssertNil(cfg([0x000e,0,0x0100,1,0,0,1,0]))
+        XCTAssertEqual(cfg([0x0026,4,0,0x000e,0x0300,1,1,0,42])?.instructions,2)
+    }
     func testPayloadAndUnsupportedCode() {
         let body = UniversalSDKInvokeReview.decode([0x0100,1,0,0,0x006e,0x0074,0x000e],methodCount:1)
         XCTAssertEqual(body?.calls.count,0)

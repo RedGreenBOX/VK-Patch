@@ -49,12 +49,13 @@ enum UniversalSDKInvokeReview {
         var instructionCount = 0
         var payloadCount = 0
         var opcodeCounts: [UInt8:Int] = [:]
+        var instructionOffsets: [Int] = []
     }
     private static let names = ["invoke-virtual","invoke-super","invoke-direct","invoke-static","invoke-interface"]
 
     /// DEX 035–040 standard opcodes. Do not scan raw words for opcode
     /// patterns: operands and payload data can contain identical bytes.
-    static func decode(_ words:[UInt16],methodCount:Int,fieldCount:Int? = nil, countOpcodes:Bool = false) -> Body? {
+    static func decode(_ words:[UInt16],methodCount:Int,fieldCount:Int? = nil, countOpcodes:Bool = false, captureOffsets:Bool = false) -> Body? {
         guard !words.isEmpty,words.count <= maxBodyWords else { return nil }
         var result = Body(), i = 0
         while i < words.count {
@@ -107,6 +108,7 @@ enum UniversalSDKInvokeReview {
             default: return nil
             }
             guard width > 0,width <= words.count-i else { return nil }
+            if captureOffsets { result.instructionOffsets.append(i) }
             if countOpcodes {
                 if op == 0 && word != 0 { result.payloadCount += 1 }
                 else {
