@@ -30,12 +30,30 @@ internal class AndroidDexTools {
     private var project: Project? = null
 
     private val maxDex: Long get() = minOf(128L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 4)
+    private val dexPattern = Regex("^classes([2-9][0-9]*|1[0-9]+)\\.dex$")
+    private val transferBuffer = ByteArray(256 * 1024)
+    // Allocate exactly the validated expanded size. Avoid a disk round trip
+    // and the temporary growing ByteArrayOutputStream in fromInputStream.
+    private fun readDex(zip: ZipFile, entry: ZipEntry): ByteArray {
+        require(entry.size in 8..maxDex && entry.crc in 0..0xffffffffL) {
+            "DEX превышает безопасный лимит памяти или имеет неверный размер: " + entry.name
+        }
+        val bytes = ByteArray(entry.size.toInt())
+        zip.getInputStream(entry).use { stream ->
+            DataInputStream(stream).readFully(bytes)
+            require(stream.read() == -1) { "Размер DEX не соответствует ZIP: " + entry.name }
+        }
+        require(CRC32().apply { update(bytes) }.value == entry.crc) { "Ошибка CRC: " + entry.name }
+        require(bytes[0] == 100.toByte() && bytes[1] == 101.toByte() &&
+            bytes[2] == 120.toByte() && bytes[3] == 10.toByte()) { "Некорректный заголовок DEX: " + entry.name }
+        return bytes
+    }
     private fun magic(file: File): ByteArray = ByteArray(8).also { bytes ->
         DataInputStream(file.inputStream()).use { it.readFully(bytes) }
     }
     private fun dexDirectory(name: String): String? {
         if (name == "classes.dex") return "smali"
-        val number = Regex("^classes([2-9][0-9]*|1[0-9]+)\\.dex$").matchEntire(name)?.groupValues?.get(1) ?: return null
+        val number = dexPattern.matchEntire(name)?.groupValues?.get(1) ?: return null
         require(number.toIntOrNull() != null) { "Некорректный номер DEX" }
         return "smali_classes" + number
     }
@@ -55,7 +73,7 @@ internal class AndroidDexTools {
         return file
     }
     private fun copy(input: InputStream, output: OutputStream, maximum: Long): Pair<Long, Long> {
-        val buffer = ByteArray(65536)
+        val buffer = transferBuffer
         val crc = CRC32()
         var size = 0L
         while (true) {
@@ -91,8 +109,8 @@ internal class AndroidDexTools {
             ZipFile(input).use { zip ->
                 val entries = zip.entries().toList()
                 require(entries.size in 1..65534)
-                val names = entries.map { it.name }
-                require(names.toSet().size == names.size)
+                val names = HashSet<String>(entries.size)
+                require(entries.all { names.add(it.name) })
                 val dexEntries = entries.filter { !it.isDirectory && dexDirectory(it.name) != null }
                 require(dexEntries.any { it.name == "classes.dex" })
                 val reserved = dexEntries.map { dexDirectory(it.name)!! }.toSet()
@@ -101,7 +119,7 @@ internal class AndroidDexTools {
                 var skippedBytes = 0L
                 var skippedEntries = 0
                 for (entry in entries) {
-                    require(entry.size >= 0 && entry.size < 0xffffffffL)
+                    require(entry.size >= 0 && entry.size < 0xffffffffL && entry.crc in 0..0xffffffffL)
                     expanded += entry.size
                     require(expanded <= 8L * 1024 * 1024 * 1024)
                     val name = entry.name.removeSuffix("/")
@@ -116,32 +134,29 @@ internal class AndroidDexTools {
                     }
                     val directory = dexDirectory(name)
                     if (directory != null) {
-                        require(entry.size in 1..maxDex) { "DEX превышает безопасный лимит памяти: " + name }
-                        val source = File(scratch, name)
                         val started = System.nanoTime()
                         log("DEX " + (finishedDex + 1) + "/" + dexEntries.size + ": " + name + " · " + (entry.size / 1048576) + " МиБ")
-                        try {
-                            extract(zip, entry, source)
-                            val magic = magic(source)
-                            require(magic.size == 8 && magic.copyOfRange(0,4).contentEquals(byteArrayOf(100,101,120,10)))
-                            val file = source.inputStream().buffered().use { DexBackedDexFile.fromInputStream(null, it) }
-                            val api = file.opcodes.api
-                            require(api >= 1)
-                            val options = BaksmaliOptions().apply {
-                                apiLevel = api
-                                localsDirective = true
-                                debugInfo = true
-                                accessorComments = false
-                            }
-                            val workerCount = AndroidWorkerPolicy.dexLimit(jobs, entry.size)
-                            log("DEX: " + name + " · декомпиляция: " + workerCount + "/" + jobs + " потоков")
-                            check(Baksmali.disassembleDexFile(file, entryFile(root, directory), workerCount, options)) {
-                                "Не удалось декомпилировать " + name
-                            }
-                            dex += Dex(name, directory, api, magic, entry.method, entry.size)
-                            finishedDex++
-                            log("DEX " + finishedDex + "/" + dexEntries.size + ": " + name + " готов за " + ((System.nanoTime() - started) / 1000000000) + " с")
-                        } finally { source.delete() }
+                        val bytes = readDex(zip, entry)
+                        val magic = bytes.copyOfRange(0,8)
+                        // DexBackedDexFile keeps this exact array and validates
+                        // the DEX header/version. One partition at a time.
+                        val file = DexBackedDexFile(null, bytes)
+                        val api = file.opcodes.api
+                        require(api >= 1)
+                        val options = BaksmaliOptions().apply {
+                            apiLevel = api
+                            localsDirective = true
+                            debugInfo = true
+                            accessorComments = false
+                        }
+                        val workerCount = AndroidWorkerPolicy.dexLimit(jobs, entry.size)
+                        log("DEX: " + name + " · декомпиляция: " + workerCount + "/" + jobs + " потоков")
+                        check(Baksmali.disassembleDexFile(file, entryFile(root, directory), workerCount, options)) {
+                            "Не удалось декомпилировать " + name
+                        }
+                        dex += Dex(name, directory, api, magic, entry.method, entry.size)
+                        finishedDex++
+                        log("DEX " + finishedDex + "/" + dexEntries.size + ": " + name + " готов за " + ((System.nanoTime() - started) / 1000000000) + " с")
                     } else if (!signature(name)) {
                         if (analysisOnly && name != "AndroidManifest.xml") {
                             // The shared pipeline verified full CRC before this
@@ -171,16 +186,31 @@ internal class AndroidDexTools {
         }, 0xffffffffL - 1) }
 
     private fun add(zip: ZipOutputStream, file: File, name: String, method: Int) {
-        val (size, crc) = measured(file)
+        val size = file.length()
+        require(size in 0 until 0xffffffffL)
+        // STORED needs CRC before its local header. DEFLATED can write a
+        // data descriptor, so it only needs one bounded read.
+        val expectedCRC = if (method == ZipEntry.STORED) {
+            val (measuredSize, crc) = measured(file)
+            require(measuredSize == size)
+            crc
+        } else null
         val entry = ZipEntry(name).apply {
             this.method = method
             this.size = size
-            this.crc = crc
-            if (method == ZipEntry.STORED) compressedSize = size
+            if (expectedCRC != null) {
+                this.crc = expectedCRC
+                compressedSize = size
+            }
         }
         zip.putNextEntry(entry)
-        require(file.inputStream().use { copy(it, zip, size) } == (size to crc)) { "Файл изменился при пересборке: " + name }
+        val (copied, crc) = file.inputStream().use { copy(it, zip, size) }
+        require(copied == size && (expectedCRC == null || crc == expectedCRC)) {
+            "Файл изменился при пересборке: " + name
+        }
         zip.closeEntry()
+        // The entire output is independently verified below; unchanged
+        // entries also retain Swift's original size/CRC and DEX byte checks.
     }
 
     fun rebuild(decoded: File, output: File, framework: File, jobs: Int, log: (String) -> Unit = {}) {
@@ -201,8 +231,9 @@ internal class AndroidDexTools {
                     // the staged file for byte verification after signing.
                     require(!source.exists() && raw.isFile && raw.length() in 1..maxDex)
                     require(magic(raw).contentEquals(dex.magic))
-                    Files.copy(raw.toPath(), target.toPath())
-                    generated += dex to target
+                    // Reuse Swift's staged original directly. It must remain
+                    // in decoded for the signed/unsigned byte comparisons.
+                    generated += dex to raw
                     log("DEX: оригинал " + dex.name)
                     continue
                 }
@@ -252,7 +283,9 @@ internal class AndroidDexTools {
             if (created) output.delete()
             throw e
         } finally {
-            generated.forEach { it.second.delete() }
+            generated.forEach { (_, file) ->
+                if (file.parentFile == p.scratch) file.delete()
+            }
         }
     }
 }

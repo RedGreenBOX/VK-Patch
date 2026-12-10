@@ -171,3 +171,5 @@ gh workflow run android-dev.yml --repo RedGreenBOX/VK-Patch --ref main -f publis
 Источники инструментов: [Swift](https://www.swift.org/) · [Apktool](https://apktool.org/docs/cli-parameters/) · [Smali](https://github.com/google/smali) · [apksigner](https://developer.android.com/tools/apksigner) · [zipalign](https://developer.android.com/tools/zipalign).
 
 Универсальный аудит вычисляет SHA-256 встроенным потоковым FileSHA256, без /usr/bin/shasum; проверка нативной библиотеки 2ГИС читает ZIP-запись непосредственно. Это сохраняет проверки хеша и убирает зависимость от настольных утилит на Android.
+
+Мобильная оптимизация: DEX читается непосредственно из ZIP в один ограниченный массив с проверкой CRC; неизменённые staged DEX используются без второй копии, DEFLATED-записи упаковываются за один проход, STORED по-прежнему предварительно измеряются. Буфер ZIP-выравнивания переиспользуется. Финальные проверки сохранности, CRC, подписи и выравнивания остаются обязательными. События журнала группируются в ограниченные пакеты без потери строк.

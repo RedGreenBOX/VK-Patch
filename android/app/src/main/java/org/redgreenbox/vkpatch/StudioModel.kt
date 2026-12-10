@@ -16,6 +16,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import android.provider.OpenableColumns
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
@@ -484,7 +485,16 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             var target: File? = null
             val events = Channel<JSONObject>(64)
             val consumer = launch {
-                for (event in events) {
+                for (first in events) {
+                    // Drain bounded bursts in one Compose snapshot. Preserve
+                    // all log lines and stage ordering, but publish UI once.
+                    val batch = ArrayList<JSONObject>(32)
+                    batch += first
+                    while (batch.size < 32) {
+                        batch += events.tryReceive().getOrNull() ?: break
+                    }
+                    Snapshot.withMutableSnapshot {
+                    for (event in batch) {
                     val message = event.optString("message")
                     when (event.optString("kind")) {
                         "stage" -> {
@@ -501,6 +511,10 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         "output" -> activity = message.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty()
                     }
                     if (message.isNotBlank()) log(message, if (event.optString("kind") == "stage") JournalLevel.STAGE else JournalLevel.INFO)
+                    }
+                    }
+                    // Let the UI render and handle gestures between bursts.
+                    kotlinx.coroutines.yield()
                 }
             }
             consumer.invokeOnCompletion { events.cancel() }
@@ -513,7 +527,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         check(!target!!.exists())
                     }
                     NativeCore.run(cache, getApplication<Application>().filesDir, input, selection, target, workerLimit, compatibleOnly, universal, categories, approval, advanced) { event ->
-                        runBlocking { events.send(event) }
+                        if (!events.trySend(event).isSuccess) runBlocking { events.send(event) }
                     }
                 }
                 events.close()

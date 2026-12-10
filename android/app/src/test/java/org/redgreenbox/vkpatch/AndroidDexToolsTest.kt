@@ -62,6 +62,7 @@ class AndroidDexToolsTest {
             entry(zip, "classes2.dex", secondary)
             entry(zip, "AndroidManifest.xml", manifest, true)
             entry(zip, "resources.arsc", resource, true)
+            entry(zip, "assets/deflated.bin", resource)
             entry(zip, "lib/arm64-v8a/libexample.so", lib, true)
             entry(zip, "META-INF/OLD.SF", byteArrayOf(1))
         }
@@ -69,6 +70,7 @@ class AndroidDexToolsTest {
         val decoded = File(root, "decoded")
         val tools = AndroidDexTools()
         tools.decode(input, decoded, framework, 1)
+        assertTrue(framework.listFiles()!!.single().listFiles()!!.isEmpty())
         val smali = File(decoded, "smali/Primary.smali")
         assertTrue(smali.isFile)
         assertTrue(File(decoded, "smali_classes2/Secondary.smali").isFile)
@@ -78,10 +80,12 @@ class AndroidDexToolsTest {
         val output = File(root, "rebuilt.apk")
         tools.rebuild(decoded, output, framework, 1)
         ZipFile(output).use { zip ->
-            assertEquals(5, zip.size())
+            assertEquals(6, zip.size())
             fun read(name: String) = zip.getInputStream(zip.getEntry(name)).use { it.readBytes() }
             assertArrayEquals(manifest, read("AndroidManifest.xml"))
             assertArrayEquals(resource, read("resources.arsc"))
+            assertArrayEquals(resource, read("assets/deflated.bin"))
+            assertEquals(ZipEntry.DEFLATED, zip.getEntry("assets/deflated.bin").method)
             assertArrayEquals(lib, read("lib/arm64-v8a/libexample.so"))
             assertEquals(ZipEntry.STORED, zip.getEntry("resources.arsc").method)
             assertEquals(ZipEntry.STORED, zip.getEntry("lib/arm64-v8a/libexample.so").method)
@@ -130,6 +134,7 @@ class AndroidDexToolsTest {
             assertEquals(2, (instruction as com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction).narrowLiteral)
         }
         assertArrayEquals(primary, File(decoded, "classes.dex").readBytes())
+        assertTrue(framework.listFiles()!!.single().listFiles()!!.isEmpty())
     }
 
     @Test fun rejectsAmbiguousRawAndSmaliPartition() = temp { root ->
@@ -180,6 +185,21 @@ class AndroidDexToolsTest {
         val output = File(root, "rebuilt.apk")
         assertThrows(IllegalArgumentException::class.java) { tools.rebuild(decoded, output, framework, 1) }
         assertFalse(output.exists())
+    }
+
+    @Test fun rejectsTruncatedDexWithoutLeavingWorkspace() = temp { root ->
+        val input = File(root, "bad-dex.apk")
+        ZipOutputStream(input.outputStream()).use { zip ->
+            entry(zip, "classes.dex", byteArrayOf(100,101,120,10,48,51,53,0))
+            entry(zip, "AndroidManifest.xml", byteArrayOf(3,0,8,0,8,0,0,0))
+        }
+        val framework = File(root, "framework").apply { mkdir() }
+        val decoded = File(root, "decoded")
+        assertThrows(Exception::class.java) {
+            AndroidDexTools().decode(input, decoded, framework, 1)
+        }
+        assertFalse(decoded.exists())
+        assertTrue(framework.listFiles()!!.isEmpty())
     }
 
     @Test fun rejectsRawSmaliPathCollision() = temp { root ->

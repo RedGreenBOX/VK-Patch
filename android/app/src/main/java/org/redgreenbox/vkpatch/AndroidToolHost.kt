@@ -51,18 +51,19 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                             args[3] == "-p" && args[5] == "-o" && args[7] == "--no-res" &&
                             (args.size == 9 || args[8] == "--analysis-only") -> {
                             dexTools.decode(privateFile(args.last()), privateFile(args[6]), privateFile(args[4]), args[2].toInt(), analysisOnly = args.size == 10) {
-                                log.appendText(it + "\n")
-                                // HostCommandRunner emits its log only after the
-                                // synchronous call returns. Report DEX progress now.
+                                // DEX progress is already stored by the UI's
+                                // journal. Avoid reopening the log and replaying
+                                // every line after the synchronous host returns.
                                 progress(JSONObject().put("kind", "activity").put("message", it))
                             }
+                            log.appendText("Мобильная декомпиляция завершена.\n")
                         }
                         args.size == 8 && args[0] == "b" && args[1] == "--jobs" &&
                             args[3] == "-p" && args[5] == "-o" -> {
                             dexTools.rebuild(privateFile(args[7]), privateFile(args[6]), privateFile(args[4]), args[2].toInt()) {
-                                log.appendText(it + "\n")
                                 progress(JSONObject().put("kind", "activity").put("message", it))
                             }
+                            log.appendText("Мобильная пересборка завершена.\n")
                         }
                         else -> error("Неподдерживаемая команда мобильного Smali-адаптера")
                     }

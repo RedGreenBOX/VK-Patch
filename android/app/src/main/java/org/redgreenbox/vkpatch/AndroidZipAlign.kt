@@ -173,10 +173,9 @@ internal object AndroidZipAlign {
         return kept+field
     }
 
-    private fun transfer(input: RandomAccessFile, output: RandomAccessFile, start: Long, size: Long) {
+    private fun transfer(input: RandomAccessFile, output: RandomAccessFile, start: Long, size: Long, block: ByteArray) {
         input.seek(start)
         var remaining = size
-        val block = ByteArray(65536)
         while (remaining > 0) {
             val n = minOf(remaining,block.size.toLong()).toInt()
             input.readFully(block,0,n); output.write(block,0,n); remaining -= n
@@ -202,6 +201,7 @@ internal object AndroidZipAlign {
                 Files.newOutputStream(output.toPath(),StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE).use { created = true }
                 RandomAccessFile(output,"rw").use { target ->
                     val offsets = HashMap<Long,Long>()
+                    val block = ByteArray(256 * 1024)
                     for ((entry,local) in entries) {
                         val offset = target.filePointer
                         offsets[entry.offset] = offset
@@ -211,7 +211,7 @@ internal object AndroidZipAlign {
                         require(offset+30+entry.name.size+extra.size+local.end-local.data < LIMIT)
                         target.write(h); target.write(entry.name); target.write(extra)
                         require(target.filePointer % entry.boundary == 0L)
-                        transfer(source,target,local.data,local.end-local.data)
+                        transfer(source,target,local.data,local.end-local.data,block)
                     }
                     val centralOffset = target.filePointer
                     for (entry in d.entries) {
