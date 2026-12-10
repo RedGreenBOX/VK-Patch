@@ -99,9 +99,24 @@ jobs:
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (!$vs) { throw "Visual Studio C++ toolchain not found" }
           $devcmd = Join-Path $vs "Common7/Tools/VsDevCmd.bat"
-          $command = '"' + '"' + $devcmd + '" -arch=x64 -host_arch=x64 >nul && set"'
-          $environment = & cmd.exe /d /s /c $command
-          if ($LASTEXITCODE -ne 0) { throw "VsDevCmd failed" }
+          if (!(Test-Path -LiteralPath $devcmd -PathType Leaf)) { throw "VsDevCmd missing: $devcmd" }
+          # A temporary batch avoids PowerShell/cmd nested-quote rewriting.
+          $batchName = "vkpatch-vs-" + [Guid]::NewGuid().ToString("N") + ".cmd"
+          $batch = Join-Path $env:RUNNER_TEMP $batchName
+          @(
+            '@echo off'
+            ('call "' + $devcmd + '" -arch=x64 -host_arch=x64 >nul')
+            'if errorlevel 1 exit /b 1'
+            'set'
+          ) | Set-Content -LiteralPath $batch -Encoding ascii
+          Push-Location $env:RUNNER_TEMP
+          try {
+            $environment = & cmd.exe /d /c $batchName
+            if ($LASTEXITCODE -ne 0) { throw "VsDevCmd failed: $LASTEXITCODE" }
+          } finally {
+            Pop-Location
+            Remove-Item -LiteralPath $batch -Force
+          }
           $vars = @{}
           foreach ($line in $environment) {
             $parts = $line -split '=', 2

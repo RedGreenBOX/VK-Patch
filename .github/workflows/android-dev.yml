@@ -36,6 +36,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Set up Android command-line tools and SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
@@ -67,8 +71,13 @@ jobs:
           mkdir -p "$private_sdk/ndk"
           ln -sfn "$ANDROID_NDK_HOME" "$private_sdk/ndk/$version"
           ANDROID_HOME="$private_sdk" ANDROID_SDK_ROOT="$private_sdk" bash scripts/build-android-native.sh
-      - name: Install Android SDK
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Verify installed Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --version
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
       - name: Assemble development APK
         working-directory: android
         run: gradle --no-daemon -PvkpatchBuild="$GITHUB_RUN_NUMBER" :app:testDebugUnitTest :app:assembleDebug
