@@ -67,19 +67,20 @@ The patched aapt2 used for Apktool reconstruction is extracted from the SHA-256 
 https://github.com/iBotPeaches/Apktool/tree/v3.0.3
 Only these open-source Build-Tools components are copied, not the SDK.
 EOF
+bash "$(dirname "$0")/jvm-heap.sh" --self-test
+cp "$(dirname "$0")/jvm-heap.sh" "$ROOT/lib/jvm-heap.sh"
 cat > "$ROOT/bin/apktool" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
+source "$here/../lib/jvm-heap.sh"
 memory="$(/usr/sbin/sysctl -n hw.memsize 2>/dev/null || echo 8589934592)"
 if [[ ! "$memory" =~ ^[0-9]+$ ]]; then memory=8589934592; fi
-heap=3g
-if (( memory > 34359738368 )); then heap=8g
-elif (( memory > 17179869184 )); then heap=6g
-elif (( memory > 8589934592 )); then heap=4g
-fi
-echo "Apktool: JVM heap limit $heap" >&2
+physical_mib=$((memory / 1048576))
+available_mib="$(LC_ALL=C /usr/bin/vm_stat 2>/dev/null | vkpatch_vm_available_mib)" || available_mib=0
+heap="$(vkpatch_heap_mib "$physical_mib" "$available_mib")m"
+echo "Apktool: JVM heap limit $heap; physical ${physical_mib} MiB; estimated reclaimable ${available_mib} MiB (0 = unavailable)" >&2
 if [[ "${1:-}" == --raw-build ]]; then
   shift
   decoded="${@: -1}"
