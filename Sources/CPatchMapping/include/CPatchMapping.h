@@ -12,6 +12,8 @@ typedef struct {
 void vkpatch_sha256_init(vkpatch_sha256_context *ctx);
 void vkpatch_sha256_update(vkpatch_sha256_context *ctx, const uint8_t *bytes, size_t count);
 void vkpatch_sha256_final(vkpatch_sha256_context *ctx, uint8_t output[32]);
+/* Android GPU prefix screening. Zero means unavailable/error; output is then invalid. */
+int vkpatch_gles_prefix_mask(const uint8_t *bytes, size_t length, const uint32_t *patterns, size_t pattern_count, uint32_t *mask);
 #ifdef _WIN32
 /* File is exclusively opened, newly created and deleted on close.
  * The view is read-only and remains valid after closing the file handle. */

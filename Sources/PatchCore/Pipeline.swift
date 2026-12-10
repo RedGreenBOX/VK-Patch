@@ -322,7 +322,7 @@ public enum Pipeline {
             let music = GISMusicDEX.inventory(apk: input, archive: inventory)
             report.gisMusicInventory = music
             activity("2ГИС: поиск строковых ссылок SDK в нативных библиотеках и ресурсах…")
-            let binary = GISMusicBinaryScanner.scan(root: decoded, archive: inventory) { done, total in
+            let binary = GISMusicBinaryScanner.scan(root: decoded, archive: inventory, gpuLog: { activity($0) }) { done, total in
                 activity("Звук: нативные файлы и ресурсы \(done)/\(total)")
             }
             report.gisMusicBinaryAudit = binary

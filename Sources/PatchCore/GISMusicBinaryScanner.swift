@@ -72,10 +72,21 @@ enum GISMusicBinaryScanner {
         return result
     }
 
-    static func inspect(_ data: Data, path: String) throws -> GISMusicBinaryAudit.FileEvidence {
+    private static let prefixes = ["com/zvuk/", "com.zvuk.", "ru/dublgis/zvuk/", "ru.dublgis.zvuk.", "Java_com_zvuk_"]
+    private static func prefixWord(_ prefix: String, wide: Bool) -> UInt32 {
+        GPUByteSearch.word(Data(prefix.utf8.flatMap { wide ? [$0,0] : [$0] }))!
+    }
+
+    static func inspect(_ data: Data, path: String, acceleration: GPUByteSearch.Session? = nil) throws -> GISMusicBinaryAudit.FileEvidence {
+        let patterns = Array(Set([false,true].flatMap { wide in prefixes.map { prefixWord($0,wide:wide) } })).sorted()
+        let mask = acceleration?.mask(data,patterns:patterns)
+        func possible(_ prefix: String, _ wide: Bool) -> Bool {
+            guard let mask, let index = patterns.firstIndex(of:prefixWord(prefix,wide:wide)) else { return true }
+            return mask & (UInt32(1) << index) != 0
+        }
         var sdk = Set<String>(), integration = Set<String>(), symbols = Set<String>()
         for wide in [false, true] {
-            for prefix in ["com/zvuk/", "com.zvuk.", "ru/dublgis/zvuk/", "ru.dublgis.zvuk."] {
+            for prefix in prefixes.dropLast() where possible(prefix,wide) {
                 let dotted = prefix.contains(".")
                 for name in try tokens(data, prefix: prefix, wide: wide, separators: dotted ? "." : "/") {
                     let normalized = name.replacingOccurrences(of: ".", with: "/")
@@ -85,12 +96,18 @@ enum GISMusicBinaryScanner {
                     else { integration.insert(descriptor) }
                 }
             }
-            symbols.formUnion(try tokens(data, prefix: "Java_com_zvuk_", wide: wide, separators: ""))
+            if possible("Java_com_zvuk_",wide) {
+                symbols.formUnion(try tokens(data, prefix: "Java_com_zvuk_", wide: wide, separators: ""))
+            }
         }
         return .init(path: path, sdkClasses: sdk.sorted(), integrationClasses: integration.sorted(), jniSymbols: symbols.sorted())
     }
 
-    static func scan(root: URL, archive: APKArchive, progress: (Int, Int) -> Void) -> GISMusicBinaryAudit {
+    static func scan(root: URL, archive: APKArchive, gpuLog: ((String) -> Void)? = nil,
+                     progress: (Int, Int) -> Void) -> GISMusicBinaryAudit {
+        // Only read-only diagnostics opt in. Modification callers keep the
+        // full existing CPU scan, including all deletion protection checks.
+        let acceleration = gpuLog.map { GPUByteSearch.Session(progress:$0) }
         let names = archive.entries.keys.sorted()
         let native = names.filter { $0.hasPrefix("lib/") && $0.hasSuffix(".so") }
         let resources = names.filter { $0 == "resources.arsc" || $0.hasPrefix("res/") || $0.hasPrefix("assets/") }
@@ -122,7 +139,7 @@ enum GISMusicBinaryScanner {
                 }
                 let data = try Data(contentsOf: url, options: .mappedIfSafe)
                 guard UInt64(data.count) == entry.size else { throw invalid }
-                let found = try inspect(data, path: path)
+                let found = try inspect(data, path: path, acceleration: acceleration)
                 let hasEvidence = !found.sdkClasses.isEmpty || !found.integrationClasses.isEmpty || !found.jniSymbols.isEmpty
                 if path.hasPrefix("lib/") {
                     nativeScanned += 1
