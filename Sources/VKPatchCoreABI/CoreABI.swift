@@ -131,7 +131,7 @@ public func vkpatch_core_android_read(_ request: UnsafePointer<CChar>?,
           let cacheDirectory, let path = String(validatingUTF8: cacheDirectory),
           path.hasPrefix("/"), !path.isEmpty,
           let parsed = try? JSONDecoder().decode(CoreAPI.Request.self, from: Data(json.utf8)),
-          ["profiles", "identify", "preview", "selection", "cleanup", "androidRelease"].contains(parsed.operation) else { return nil }
+          ["profiles", "identify", "preview", "selection", "cleanup", "androidRelease", "gpuCheck"].contains(parsed.operation) else { return nil }
     let directory = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
     if ["identify", "preview"].contains(parsed.operation) {
         guard let input = parsed.input, input.hasPrefix("/"), !input.contains("\0") else { return nil }

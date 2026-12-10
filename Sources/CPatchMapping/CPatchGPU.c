@@ -9,7 +9,7 @@
 /* Load platform libraries optionally. No mandatory GPU dependency and no
  * changes to the UI renderer. Only the current worker owns this context. */
 #define EGL_FUNCTIONS(X) X(eglGetDisplay) X(eglInitialize) X(eglBindAPI) X(eglChooseConfig) X(eglCreatePbufferSurface) X(eglCreateContext) X(eglMakeCurrent) X(eglDestroyContext) X(eglDestroySurface) X(eglTerminate) X(eglGetCurrentContext)
-#define GL_FUNCTIONS(X) X(glGetIntegerv) X(glGetError) X(glCreateShader) X(glShaderSource) X(glCompileShader) X(glGetShaderiv) X(glCreateProgram) X(glAttachShader) X(glLinkProgram) X(glGetProgramiv) X(glDeleteShader) X(glDeleteProgram) X(glUseProgram) X(glGenBuffers) X(glDeleteBuffers) X(glBindBuffer) X(glBufferData) X(glBindBufferBase) X(glGetUniformLocation) X(glUniform1ui) X(glDispatchCompute) X(glMemoryBarrier) X(glMapBufferRange) X(glUnmapBuffer)
+#define GL_FUNCTIONS(X) X(glGetIntegerv) X(glGetString) X(glGetError) X(glCreateShader) X(glShaderSource) X(glCompileShader) X(glGetShaderiv) X(glCreateProgram) X(glAttachShader) X(glLinkProgram) X(glGetProgramiv) X(glDeleteShader) X(glDeleteProgram) X(glUseProgram) X(glGenBuffers) X(glDeleteBuffers) X(glBindBuffer) X(glBufferData) X(glBindBufferBase) X(glGetUniformLocation) X(glUniform1ui) X(glDispatchCompute) X(glMemoryBarrier) X(glMapBufferRange) X(glUnmapBuffer)
 #define DECLARE(name) __typeof__(&name) name;
 typedef struct { EGL_FUNCTIONS(DECLARE) GL_FUNCTIONS(DECLARE) } Api;
 #undef DECLARE
@@ -58,6 +58,8 @@ int vkpatch_gles_prefix_mask(const uint8_t *bytes,size_t length,const uint32_t *
     GLint major=0,minor=0;
     api.glGetIntegerv(GL_MAJOR_VERSION,&major); api.glGetIntegerv(GL_MINOR_VERSION,&minor);
     if(major<3||(major==3&&minor<1))goto cleanup;
+    const char *renderer=(const char *)api.glGetString(GL_RENDERER);
+    if(!renderer||strstr(renderer,"SwiftShader")||strstr(renderer,"llvmpipe")||strstr(renderer,"softpipe"))goto cleanup;
     compute=api.glCreateShader(GL_COMPUTE_SHADER); if(!compute)goto cleanup;
     const GLchar *src=shader;
     api.glShaderSource(compute,1,&src,NULL); api.glCompileShader(compute);
@@ -76,6 +78,7 @@ int vkpatch_gles_prefix_mask(const uint8_t *bytes,size_t length,const uint32_t *
     const size_t chunk=4u*1024u*1024u;
     staging=malloc(chunk+8); if(!staging)goto cleanup;
     uint32_t result=0;
+    const uint32_t all=count==32?UINT32_MAX:((UINT32_C(1)<<count)-1);
     // Each chunk owns its start offsets, with three bytes of lookahead.
     // Two padded words make unaligned loads safe at the end.
     for(size_t offset=0;offset<length-3;) {
@@ -97,6 +100,7 @@ int vkpatch_gles_prefix_mask(const uint8_t *bytes,size_t length,const uint32_t *
         result=*mapped;
         if(!api.glUnmapBuffer(GL_SHADER_STORAGE_BUFFER)||api.glGetError()!=GL_NO_ERROR)goto cleanup;
         offset+=starts;
+        if(result==all)break;
     }
     *mask=result; ok=1;
 cleanup:

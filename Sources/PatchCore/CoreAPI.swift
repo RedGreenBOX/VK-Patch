@@ -325,6 +325,8 @@ public enum CoreAPI {
                 }
             try runtime.checkCancellation()
             progress(Progress(Event(step: 1, total: 1, message: "Проверка CRC завершена.")))
+        case "gpuCheck":
+            checks = [GPUByteSearch.check()]
         case "diagnose":
             let collector = CheckCollector()
             try Pipeline.diagnose(tools: runtime.toolchain.discover(), runtime: runtime) { collector.append($0) }

@@ -45,6 +45,9 @@ extension Pipeline {
         check("apksigner", "APKSigner", tools.apksigner, ["version"])
         check("zipalign", "Zipalign", tools.zipalign, nil)
         check("keytool", "Keytool", tools.keytool, ["-help"])
+        #if os(macOS)
+        onCheck(GPUByteSearch.check())
+        #endif
     }
 }
 

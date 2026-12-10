@@ -43,6 +43,38 @@ enum GPUByteSearch {
         #endif
     }
 
+    static func fixture() -> (Data, [UInt32]) {
+        var fixture = Data(repeating: 0, count: chunkBytes + 8)
+        fixture.replaceSubrange(1..<5, with: [1,2,3,4])
+        fixture.replaceSubrange((chunkBytes-2)..<(chunkBytes+2), with: [5,6,7,8])
+        fixture.replaceSubrange((fixture.count-4)..<fixture.count, with: [9,10,11,12])
+        return (fixture,[0x04030201,0x08070605,0x0c0b0a09,0xffffffff])
+    }
+
+    static func check() -> ToolCheck {
+        #if os(macOS)
+        let title = "GPU / Metal"
+        #elseif os(Android)
+        let title = "GPU / OpenGL ES 3.1"
+        #else
+        let title = "GPU compute"
+        #endif
+        let (data, patterns) = fixture()
+        let start = ProcessInfo.processInfo.systemUptime
+        let result = gpu(data, patterns: patterns)
+        let gpuTime = ProcessInfo.processInfo.systemUptime-start
+        guard let result else {
+            return .init(id:"gpu",title:title,state:.notChecked,detail:"GPU недоступен или драйвер отклонил вычисления. Необязательный компонент; CPU работает без него.")
+        }
+        let cpuStart = ProcessInfo.processInfo.systemUptime
+        let reference = cpu(data, patterns: patterns)
+        let cpuTime = ProcessInfo.processInfo.systemUptime-cpuStart
+        guard result == 7, result == reference else {
+            return .init(id:"gpu",title:title,state:.failed,detail:"GPU не прошёл проверку результата. Используется CPU.")
+        }
+        return .init(id:"gpu",title:title,state:.passed,detail:String(format:"Контрольное вычисление совпало с CPU; GPU %.1f мс, CPU %.1f мс. Это тест доступности, а не замер всего APK. При аудите выбирается быстрый путь.",gpuTime*1000,cpuTime*1000))
+    }
+
     // One session per audit. Verify a known boundary/unaligned fixture and
     // compare the first real input with the CPU. Disable if it is slower.
     final class Session {
@@ -53,11 +85,7 @@ enum GPUByteSearch {
         func mask(_ data: Data, patterns: [UInt32]) -> UInt32? {
             guard data.count >= minimumBytes, usable != false else { return nil }
             if usable == nil {
-                var fixture = Data(repeating: 0, count: chunkBytes + 8)
-                fixture.replaceSubrange(1..<5, with: [1,2,3,4])
-                fixture.replaceSubrange((chunkBytes-2)..<(chunkBytes+2), with: [5,6,7,8])
-                fixture.replaceSubrange((fixture.count-4)..<fixture.count, with: [9,10,11,12])
-                let test: [UInt32] = [0x04030201,0x08070605,0x0c0b0a09,0xffffffff]
+                let (fixture,test) = GPUByteSearch.fixture()
                 guard gpu(fixture, patterns: test) == 7 else {
                     usable = false; progress("GPU: недоступен или не прошёл контрольный тест; используется CPU.")
                     return nil
@@ -123,6 +151,7 @@ enum GPUByteSearch {
               }) else { return nil }
         output.contents().storeBytes(of: UInt32(0), as: UInt32.self)
         var offset = 0
+        let all = patterns.count == 32 ? UInt32.max : (UInt32(1) << patterns.count) - 1
         while offset < data.count-3 {
             let starts = min(chunkBytes,data.count-3-offset)
             let copied = starts+3
@@ -144,6 +173,7 @@ enum GPUByteSearch {
             command.commit(); command.waitUntilCompleted()
             guard command.status == .completed else { return nil }
             offset += starts
+            if output.contents().load(as: UInt32.self) == all { break }
         }
         return output.contents().load(as: UInt32.self)
     }

@@ -123,7 +123,12 @@ final class CoreAPITests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let result = try CoreAPI.execute(.init(operation: "diagnose"), runtime: runtime)
         let checks = try XCTUnwrap(result.checks)
+        #if os(macOS)
+        XCTAssertEqual(checks.count, 7)
+        XCTAssertNotNil(checks.first { $0.id == "gpu" })
+        #else
         XCTAssertEqual(checks.count, 6)
+        #endif
         XCTAssertEqual(checks.first { $0.id == "apktool" }?.state, .passed)
         XCTAssertEqual(checks.first { $0.id == "apksigner" }?.state, .failed)
         XCTAssertEqual(checks.first { $0.id == "zipalign" }?.state, .notChecked)
@@ -163,4 +168,12 @@ final class CoreAPITests: XCTestCase {
             XCTAssertEqual(session.preferences.workers, 2)
         }
     }
+    func testOptionalGPUCheckResponse() throws {
+        let response = try CoreAPI.execute(.init(operation: "gpuCheck"))
+        XCTAssertTrue(response.ok)
+        XCTAssertEqual(response.checks?.count,1)
+        XCTAssertEqual(response.checks?.first?.id,"gpu")
+        XCTAssertFalse(response.checks?.first?.detail.isEmpty ?? true)
+    }
+
 }

@@ -259,7 +259,12 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         probe("align", "Встроенный Zipalign") { AndroidComponentChecks.checkZipalign(cache) },
                         probe("keys", "RSA / PKCS12 / Bouncy Castle") { AndroidComponentChecks.checkKeys(cache) },
                         probe("signer", "Google apksig") { AndroidComponentChecks.checkSigner(cache) }
-                    )
+                    ) + run {
+                        val item = NativeCore.request(cache, "gpuCheck").getJSONArray("checks").getJSONObject(0)
+                        ToolStatus(item.getString("id"), item.getString("title"),
+                            if (item.getString("state") == "notChecked") "notRequired" else item.getString("state"),
+                            item.getString("detail"))
+                    }
                 }
                 log("Проверка компонентов завершена.")
             } catch (e: LinkageError) {
