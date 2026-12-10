@@ -32,6 +32,16 @@ internal class AndroidDexTools {
     private val maxDex: Long get() = minOf(128L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 4)
     private val dexPattern = Regex("^classes([2-9][0-9]*|1[0-9]+)\\.dex$")
     private val transferBuffer = ByteArray(256 * 1024)
+    private val discard = object : OutputStream() {
+        override fun write(b: Int) {}
+        override fun write(b: ByteArray, off: Int, len: Int) {}
+    }
+
+    // Every entry is verified, including those omitted from the decoded tree.
+    private fun verifyEntry(zip: ZipFile, entry: ZipEntry) {
+        val measured = zip.getInputStream(entry).use { copy(it, discard, entry.size) }
+        require(measured == (entry.size to entry.crc)) { "Ошибка CRC: " + entry.name }
+    }
     // Allocate exactly the validated expanded size. Avoid a disk round trip
     // and the temporary growing ByteArrayOutputStream in fromInputStream.
     private fun readDex(zip: ZipFile, entry: ZipEntry): ByteArray {
@@ -103,6 +113,7 @@ internal class AndroidDexTools {
         check(root.mkdir())
         val scratch = Files.createTempDirectory(framework.toPath(), "mobile-dex-").toFile()
         var done = false
+        val startedAt = System.nanoTime()
         try {
             val raw = mutableListOf<Raw>()
             val dex = mutableListOf<Dex>()
@@ -130,6 +141,7 @@ internal class AndroidDexTools {
                         !name.endsWith(".smali", ignoreCase = true)) { "Конфликт пути Smali: " + name }
                     if (entry.isDirectory) {
                         require(entry.size == 0L)
+                        verifyEntry(zip, entry)
                         continue
                     }
                     val directory = dexDirectory(name)
@@ -157,19 +169,21 @@ internal class AndroidDexTools {
                         dex += Dex(name, directory, api, magic, entry.method, entry.size)
                         finishedDex++
                         log("DEX " + finishedDex + "/" + dexEntries.size + ": " + name + " готов за " + ((System.nanoTime() - started) / 1000000000) + " с")
-                    } else if (!signature(name)) {
-                        if (analysisOnly && name != "AndroidManifest.xml") {
-                            // The shared pipeline verified full CRC before this
-                            // read-only decode. Never omit any entry during modification.
-                            skippedBytes += entry.size
-                            skippedEntries++
-                        } else {
-                            extract(zip, entry, destination)
-                            raw += Raw(name, entry.method, entry.size, entry.crc)
-                        }
+                    } else if (signature(name)) {
+                        // Excluded from output, not from input verification.
+                        verifyEntry(zip, entry)
+                    } else if (analysisOnly && name != "AndroidManifest.xml") {
+                        verifyEntry(zip, entry)
+                        skippedBytes += entry.size
+                        skippedEntries++
+                    } else {
+                        extract(zip, entry, destination)
+                        raw += Raw(name, entry.method, entry.size, entry.crc)
                     }
                 }
-                if (analysisOnly) log("Анализ: не распаковано " + skippedEntries + " ресурсов (" + (skippedBytes / 1048576) + " МиБ).")
+                if (analysisOnly) log("Анализ: CRC подтверждён без записи " + skippedEntries + " ресурсов (" + (skippedBytes / 1048576) + " МиБ).")
+                log("CRC и декомпиляция: " + entries.size + " записей · " + (expanded / 1048576) +
+                    " МиБ · " + ((System.nanoTime() - startedAt) / 1000000) + " мс.")
             }
             require(raw.any { it.name == "AndroidManifest.xml" })
             project = Project(root, scratch, raw, dex, analysisOnly)
@@ -180,10 +194,7 @@ internal class AndroidDexTools {
     }
 
     private fun measured(file: File): Pair<Long, Long> =
-        file.inputStream().use { copy(it, object : OutputStream() {
-            override fun write(b: Int) {}
-            override fun write(b: ByteArray, off: Int, len: Int) {}
-        }, 0xffffffffL - 1) }
+        file.inputStream().use { copy(it, discard, 0xffffffffL - 1) }
 
     private fun add(zip: ZipOutputStream, file: File, name: String, method: Int) {
         val size = file.length()

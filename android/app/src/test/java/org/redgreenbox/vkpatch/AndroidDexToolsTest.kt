@@ -182,9 +182,45 @@ class AndroidDexToolsTest {
         assertFalse(File(decoded, "assets").exists())
         assertFalse(File(decoded, "lib").exists())
         assertTrue(messages.any { it.contains("DEX 2/2") })
+        assertTrue(messages.any { it.contains("CRC и декомпиляция: 6 записей") })
         val output = File(root, "rebuilt.apk")
         assertThrows(IllegalArgumentException::class.java) { tools.rebuild(decoded, output, framework, 1) }
         assertFalse(output.exists())
+    }
+
+    @Test fun decodeChecksCRCOfDiscardedResourcesAndSignatures() = temp { root ->
+        val dex = makeDex(root, "Primary")
+        val payload = byteArrayOf(91, 82, 73, 64, 55, 46, 37, 28, 19, 10)
+        for ((name, analysis) in listOf(
+            "assets/ignored.bin" to true,
+            "META-INF/OLD.SF" to true,
+            "META-INF/OLD.SF" to false,
+            "resources.arsc" to false
+        )) {
+            val input = File(root, "bad.apk")
+            ZipOutputStream(input.outputStream()).use { zip ->
+                entry(zip, "classes.dex", dex)
+                entry(zip, "AndroidManifest.xml", byteArrayOf(3,0,8,0,8,0,0,0))
+                entry(zip, name, payload, true)
+            }
+            val bytes = input.readBytes()
+            val offsets = (0..bytes.size-payload.size).filter { offset ->
+                payload.indices.all { bytes[offset + it] == payload[it] }
+            }
+            assertEquals(1, offsets.size)
+            val offset = offsets.single()
+            bytes[offset] = (bytes[offset].toInt() xor 1).toByte()
+            input.writeBytes(bytes)
+            val framework = File(root, "framework").apply { check(mkdir()) }
+            val decoded = File(root, "decoded")
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                AndroidDexTools().decode(input, decoded, framework, 1, analysisOnly = analysis)
+            }
+            assertTrue(failure.message.orEmpty().contains("CRC"))
+            assertFalse(decoded.exists())
+            assertTrue(framework.listFiles()!!.isEmpty())
+            framework.delete()
+        }
     }
 
     @Test fun rejectsTruncatedDexWithoutLeavingWorkspace() = temp { root ->

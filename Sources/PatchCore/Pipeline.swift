@@ -238,8 +238,15 @@ public enum Pipeline {
             throw PatchError("Не удалось запустить Java или Apktool. Проверьте совместимость инструментов с операционной системой.\n\(error.localizedDescription)")
         }
         activity("Проверка Java и Apktool пройдена.")
+        #if os(Android)
+        // The mobile decoder validates size and CRC of every ZIP entry,
+        // including discarded resources, directories and signature files.
+        // A failed decode cannot advance to inspection or publication.
+        activity("Android: полная проверка CRC совмещена с декомпиляцией.")
+        #else
         activity("Проверка CRC исходного APK…")
         _ = try run(runtime.unzip, ["-tq", input.path], -2)
+        #endif
         let decoded = root.appendingPathComponent("decoded")
         let preserveResources = true
         activity("Быстрый режим: оригинальные ресурсы сохраняются. Манифест изменяется напрямую, без AAPT2.")
@@ -248,7 +255,7 @@ public enum Pipeline {
         if preserveResources { decodeArgs.append("--no-res") }
         #if os(Android)
         // The mobile host can avoid writing opaque resources in a read-only
-        // profile analysis. Full CRC verification above still covers all entries.
+        // profile analysis. The mobile decoder still checks all entry CRCs.
         // GIS and universal audits depend on decoded native/resource files.
         if analysis && profile != .gis && !universalAds {
             decodeArgs.append("--analysis-only")
