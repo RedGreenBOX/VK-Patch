@@ -254,7 +254,8 @@ class AndroidDexToolsTest {
         val primary = result.classes.first { it.type == "LPrimary;" }.methods.single()
         assertEquals(1,(primary.implementation!!.instructions.first() as com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction).narrowLiteral)
         val report = result.classes.first { it.type == "LStub;" }.methods.single()
-        assertEquals(listOf("NOP","RETURN_VOID"),report.implementation!!.instructions.map { it.opcode.name })
+        assertEquals(listOf(com.android.tools.smali.dexlib2.Opcode.NOP,com.android.tools.smali.dexlib2.Opcode.RETURN_VOID),
+            report.implementation!!.instructions.map { it.opcode })
         val rejected = before.copyOf()
         assertFalse(AndroidDEXInPlace.rewrite(rejected,mapOf("LStub;->missing()V" to AndroidDEXInPlace.Stub.VOID)))
         assertArrayEquals(before,rejected)
@@ -262,6 +263,44 @@ class AndroidDexToolsTest {
         val saved = corrupt.copyOf()
         assertFalse(AndroidDEXInPlace.rewrite(corrupt,mapOf("LStub;->report()V" to AndroidDEXInPlace.Stub.VOID)))
         assertArrayEquals(saved,corrupt)
+    }
+
+    @Test fun selectedSimpleStubUsesDirectWriterWithoutAssemblingPartition() = temp { root ->
+        makeDex(root,"Primary")
+        val stub = File(root,"Stub.smali")
+        stub.writeText("""
+            .class public LStub;
+            .super Ljava/lang/Object;
+            .method public static enabled()Z
+                .locals 1
+                const/4 v0, 0x1
+                return v0
+            .end method
+        """.trimIndent())
+        val original = File(root,"original.dex")
+        val opts = SmaliOptions().apply { apiLevel = 23; jobs = 1; outputDexFile = original.path }
+        assertTrue(Smali.assemble(opts,File(root,"Primary.smali").path,stub.path))
+        val input = File(root,"input.apk")
+        ZipOutputStream(input.outputStream()).use { zip ->
+            entry(zip,"classes.dex",original.readBytes())
+            entry(zip,"AndroidManifest.xml",byteArrayOf(3,0,8,0,8,0,0,0))
+        }
+        val framework = File(root,"framework").apply { mkdir() }
+        val decoded = File(root,"decoded")
+        val tools = AndroidDexTools()
+        tools.decode(input,decoded,framework,1,modifyOwners = setOf("LStub;"))
+        val source = File(decoded,"smali/Stub.smali")
+        source.writeText(source.readText().replace("const/4 v0, 0x1","const/4 v0, 0x0"))
+        val output = File(root,"output.apk")
+        val messages = mutableListOf<String>()
+        tools.rebuild(decoded,output,framework,1) { messages += it }
+        assertTrue(messages.toString(),messages.any { it.contains("прямая запись 1 тел") })
+        ZipFile(output).use { zip ->
+            val bytes = zip.getInputStream(zip.getEntry("classes.dex")).use { it.readBytes() }
+            assertEquals(original.length(),bytes.size.toLong())
+            val method = DexBackedDexFile(null,bytes).classes.first { it.type == "LStub;" }.methods.single()
+            assertEquals(0,(method.implementation!!.instructions.first() as com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction).narrowLiteral)
+        }
     }
 
     @Test fun rejectsAmbiguousRawAndSmaliPartition() = temp { root ->

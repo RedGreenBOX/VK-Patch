@@ -174,6 +174,7 @@ internal object AndroidDEXInPlace {
             }
             require(codes.isNotEmpty() && codes.size <= methodCount)
             val byOffset = codes.groupingBy { it.offset }.eachCount()
+            require(byOffset.size == codeSection.second)
             val offsets = byOffset.keys.sorted()
             val upper = offsets.zipWithNext().toMap() + (offsets.last() to codeEnd)
             val file = DexBackedDexFile(null,bytes)

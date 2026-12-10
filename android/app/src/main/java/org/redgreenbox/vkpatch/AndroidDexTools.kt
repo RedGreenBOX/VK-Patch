@@ -231,7 +231,13 @@ internal class AndroidDexTools {
                                 }
                                 require(destinationDir.walkTopDown().count { it.isFile && it.extension == "smali" } == targets.size)
                                 selectedClasses = targets
-                                AndroidDEXInPlace.snapshot(destinationDir,File(scratch,"baseline-" + name))
+                                val baseline = File(scratch,"baseline-" + name)
+                                try {
+                                    AndroidDEXInPlace.snapshot(destinationDir,baseline)
+                                } catch (_: Exception) {
+                                    baseline.deleteRecursively()
+                                    log("DEX: " + name + " · снимок для прямой записи недоступен")
+                                }
                                 preservedClasses += (file.classes.size - targets.size).toLong()
                                 log("DEX: " + name + " · только " + targets.size + "/" + file.classes.size + " классов")
                             } else {
