@@ -389,6 +389,17 @@ public enum Pipeline {
         }
         var markerOriginal = markerRemoved.isEmpty ? nil : try UniversalSDKUtilityClass.snapshot(apk:input,archive:inventory)
         let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
+        var unchangedDEX = Set<String>()
+        if profile == .vk && !universalAds {
+            // Only VK's strict reported edits qualify. GIS and universal modes
+            // can have additional edits outside the ordinary hit inventory.
+            unchangedDEX = try SelectiveDEXRebuild.unchanged(dex: inventory.dex, hits: report.hits,
+                applied: Set(report.appliedPatches ?? []))
+            activity("DEX: пересборка \(inventory.dex.count - unchangedDEX.count)/\(inventory.dex.count); оригиналы без изменений: \(unchangedDEX.count).")
+            try SelectiveDEXRebuild.stage(unchangedDEX, original: input, inventory: inventory, decoded: decoded) {
+                try runtime.checkCancellation()
+            }
+        }
         let rawCommand = runtime.toolchain.rebuildCommand(for: tools)
         let rebuildJobs = javaJobs()
         activity("Пересборка: до \(rebuildJobs)/\(workerLimit) потоков с учётом памяти.")
@@ -396,6 +407,10 @@ public enum Pipeline {
         guard try APKInspector.readManifest(unsigned) == expectedManifest else { throw PatchError("Пересборка изменила бинарный манифест.") }
         activity("Проверка сохранности файлов и DEX после пересборки…")
         let unsignedInventory = try APKArchive.read(unsigned, requireCaseInsensitivePaths:false)
+        try SelectiveDEXRebuild.verify(unchangedDEX, apk: unsigned, original: inventory, rebuilt: unsignedInventory, decoded: decoded) {
+            try runtime.checkCancellation()
+        }
+        if !unchangedDEX.isEmpty { activity("DEX: \(unchangedDEX.count) оригиналов побайтово подтверждены (unsigned).") }
         try inventory.verifyRebuilt(unsignedInventory, preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true || report.universalAds?.manifestChanged == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let original = markerOriginal {
             let rebuilt = try UniversalSDKUtilityClass.snapshot(apk:unsigned,archive:unsignedInventory)
@@ -458,6 +473,10 @@ public enum Pipeline {
         activity("Проверка CRC всех записей готового APK…")
         _ = try run(runtime.unzip, ["-tq", signed.path], 9)
         let signedInventory = try APKArchive.read(signed, requireCaseInsensitivePaths:false)
+        try SelectiveDEXRebuild.verify(unchangedDEX, apk: signed, original: inventory, rebuilt: signedInventory, decoded: decoded) {
+            try runtime.checkCancellation()
+        }
+        if !unchangedDEX.isEmpty { activity("DEX: \(unchangedDEX.count) оригиналов побайтово подтверждены (signed).") }
         try inventory.verifyRebuilt(signedInventory, preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true || report.universalAds?.manifestChanged == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let original = markerOriginal {
             let rebuilt = try UniversalSDKUtilityClass.snapshot(apk:signed,archive:signedInventory)

@@ -177,9 +177,20 @@ internal class AndroidDexTools {
         try {
             for (dex in p.dex) {
                 val source = entryFile(p.root, dex.directory)
-                require(source.isDirectory)
+                val raw = entryFile(p.root, dex.name)
                 val target = File(p.scratch, dex.name)
                 require(!target.exists())
+                if (raw.exists()) {
+                    // Swift stages only untouched original partitions. Keep
+                    // the staged file for byte verification after signing.
+                    require(!source.exists() && raw.isFile && raw.length() in 1..maxDex)
+                    require(magic(raw).contentEquals(dex.magic))
+                    Files.copy(raw.toPath(), target.toPath())
+                    generated += dex to target
+                    log("DEX: оригинал " + dex.name)
+                    continue
+                }
+                require(source.isDirectory)
                 val workerCount = workers(jobs)
                 val options = SmaliOptions().apply {
                     apiLevel = dex.api
