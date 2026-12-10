@@ -38,9 +38,9 @@ import PatchCore
         load(url)
     }
 
-    func start(analysis: Bool, chooseDestination: Bool = false, compatibleOnly: Bool = false) {
+    func start(analysis: Bool, chooseDestination: Bool = false, compatibleOnly: Bool = false, binaryDEXOnly: Bool = false) {
         super.start(analysis: analysis, chooseDestination: chooseDestination, compatibleOnly: compatibleOnly,
-                    selectDestination: { input, suggested in
+                    binaryDEXOnly: binaryDEXOnly, selectDestination: { input, suggested in
             let panel = NSSavePanel()
             let fileExtension = input.pathExtension.lowercased()
             panel.allowedContentTypes = [UTType(filenameExtension: fileExtension) ?? .data]
@@ -572,10 +572,11 @@ struct ContentView: View {
                     Label("Анализ APK", systemImage: "magnifyingglass")
                 }.buttonStyle(.bordered).disabled(!ready)
                 Menu {
-                    Button("Требовать совпадения всех категорий") { model.start(analysis: false) }
-                    Button("Сохранить APK в другом месте…") { model.start(analysis: false, chooseDestination: true, compatibleOnly: true) }
+                    Button("Бинарный анализ DEX") { model.start(analysis: true, binaryDEXOnly: true) }.disabled(!model.canAnalyzeDEX)
+                    Button("Требовать совпадения всех категорий") { model.start(analysis: false) }.disabled(!readyToModify)
+                    Button("Сохранить APK в другом месте…") { model.start(analysis: false, chooseDestination: true, compatibleOnly: true) }.disabled(!readyToModify)
                 } label: { Image(systemName: "ellipsis.circle") }
-                    .menuStyle(.borderlessButton).fixedSize().disabled(!readyToModify)
+                    .menuStyle(.borderlessButton).fixedSize().disabled(!readyToModify && !model.canAnalyzeDEX)
                     .help("Дополнительные действия")
                 Button {
                     model.start(analysis: false, compatibleOnly: true)

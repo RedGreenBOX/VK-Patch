@@ -148,7 +148,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             report = null; reportSummary = null; resetProgress(); status = ""
         }
     }
-    val canAnalyzeDEX get() = ready && !locked && imported?.extension == "apk"
+    val canAnalyzeDEX get() = ready && !locked && canUseUniversal
     val canAnalyze get() = ready && !locked && (if (universalMode) canUseUniversal else profile != null && selected.isNotEmpty())
     val canModify get() = canAnalyze && (!universalMode || (approvedUniversalSHA != null &&
         universalCategories.isNotEmpty() && availableUniversal.containsAll(universalCategories))) &&
@@ -474,7 +474,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             error = e.localizedMessage ?: "Недопустимые параметры"
             return
         }
-        if (!modify && isGis) gisOptions = gisOptions.copy(dynamic = false, arm64 = gisOptions.arm64 && gisFixed)
+        if (!modify && !binaryDEXOnly && isGis) gisOptions = gisOptions.copy(dynamic = false, arm64 = gisOptions.arm64 && gisFixed)
             .normalized(source?.supportedNative == true,false,source?.knownBuild == true)
         val selection = selected.toSet()
         val memory = memoryInfo()
@@ -490,7 +490,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         status = if (modify) "Подготовка модификации…" else if (binaryDEXOnly) "Подготовка бинарного анализа DEX…" else "Подготовка анализа…"
         log(status, JournalLevel.STAGE)
         log("CPU: $cpuCount · предел потоков: $workerLimit из $effectiveWorkers · Java heap: ${heapBytes / 1048576} МиБ (обычный класс: $normalHeapMiB, расширенный: $largeHeapMiB).")
-        log("ОЗУ доступно системе: ${memory.availMem / 1048576} МиБ · низкая память: ${memory.lowMemory}. Smali адаптирует потоки по фактической памяти.")
+        log("ОЗУ доступно системе: ${memory.availMem / 1048576} МиБ · низкая память: ${memory.lowMemory}." + if (binaryDEXOnly) " DEX читается по одному разделу без Smali." else " Smali адаптирует потоки по фактической памяти.")
         log("Android JNI: подготовка приватного запроса ядра…")
         viewModelScope.launch {
             var target: File? = null

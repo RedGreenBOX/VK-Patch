@@ -83,6 +83,12 @@ object NativeCore {
             }
             // The universal path hashes the source before decoding. Compare
             // the report digest against ART/JCA independently when applicable.
+            val binary = run(cache, sandbox, fixture, emptySet(), workers = 1, binaryDEXOnly = true) {}
+            val dex = binary.getJSONObject("report").getJSONObject("binaryDEXAudit").getJSONArray("partitions")
+            check(dex.length() > 0 && dex.getJSONObject(0).optInt("decodedBodies") > 0 &&
+                !binary.getJSONObject("summary").optBoolean("canApply")) {
+                "Сквозной тест: не подтверждён бинарный анализ DEX"
+            }
             val universal = run(cache, sandbox, fixture, emptySet(), workers = 1, universal = true) {}
             check(universal.getJSONObject("summary").optJSONObject("universal") != null) {
                 "Сквозной тест: отсутствует отчёт универсального анализа"

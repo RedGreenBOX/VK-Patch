@@ -168,6 +168,13 @@ final class CoreAPITests: XCTestCase {
             XCTAssertEqual(session.preferences.workers, 2)
         }
     }
+    func testBinaryDEXRejectsOutputBeforeReadingInput() throws {
+        var request = CoreRunRequest(input: "/missing.apk", output: "/result.apk", tools: Tools.discover())
+        request.binaryDEXOnly = true
+        XCTAssertThrowsError(try CoreAPI.run(request) { _ in }) {
+            XCTAssertTrue($0.localizedDescription.contains("не модифицирует"))
+        }
+    }
     func testOptionalGPUCheckResponse() throws {
         let response = try CoreAPI.execute(.init(operation: "gpuCheck"))
         XCTAssertTrue(response.ok)

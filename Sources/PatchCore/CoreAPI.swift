@@ -256,8 +256,10 @@ public enum CoreAPI {
         if r.binaryDEXOnly == true {
             guard r.output == nil else { throw PatchError("Бинарный анализ не модифицирует APK.") }
             let input = URL(fileURLWithPath: r.input)
-            let identity = try APKInspector.identify(input)
             progress(Event(step: 0, total: 3, message: "Бинарный анализ DEX без Smali…"))
+            let identity = try APKInspector.identify(input)
+            guard !identity.isSplit else { throw PatchError("Бинарный анализ поддерживает самостоятельный APK.") }
+            progress(Event(step: 1, total: 3, message: "Чтение таблиц и инструкций DEX…"))
             let audit = try BinaryDEXAudit.inspect(input, cancellation: { try runtime.checkCancellation() }) { done,total,name in
                 progress(Event(step: 1, total: 3, message: "DEX \(done)/\(total) · " + name, kind: .activity))
             }
@@ -267,7 +269,8 @@ public enum CoreAPI {
                 versionName: identity.versionName, versionCode: identity.versionCode, candidates: [], compatibility: [], strict: true)
             report.binaryDEXAudit = audit
             progress(Event(step: 2, total: 3, message: audit.lines.joined(separator: "\n"), kind: .output))
-            progress(Event(step: 2, total: 3, message: report.analysisSummary))
+            try runtime.checkCancellation()
+            progress(Event(step: 3, total: 3, message: report.analysisSummary))
             return report
         }
         guard r.nativeOptions == nil || r.nativeOptionIDs == nil else { throw PatchError("Use one native options representation") }

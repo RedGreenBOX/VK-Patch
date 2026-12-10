@@ -226,18 +226,20 @@ import Foundation
             }
         }
     }
+    public var canAnalyzeDEX: Bool { !locked && input?.pathExtension.lowercased() == "apk" && identity?.isSplit == false }
+
     public func start(analysis: Bool, chooseDestination: Bool = false, compatibleOnly: Bool = false,
-                      selectDestination: (URL, URL?) -> URL?, reveal: @escaping (URL) -> Void = { _ in }) {
+                      binaryDEXOnly: Bool = false, selectDestination: (URL, URL?) -> URL?, reveal: @escaping (URL) -> Void = { _ in }) {
         guard let input, !busy, !checkingTools else { return }
-        let universal = universalAdMode
-        guard universal ? canUseUniversalAds : (profile != nil && !selected.isEmpty) else { return }
+        let universal = universalAdMode && !binaryDEXOnly
+        guard binaryDEXOnly ? (analysis && canAnalyzeDEX) : (universal ? canUseUniversalAds : (profile != nil && !selected.isEmpty)) else { return }
         let adApproval = universal && !analysis ? approvedAdSHA : nil
         let chosenUniversalCategories = universalCategories
         if universal && !analysis && adApproval == nil {
             status = "Сначала выполните анализ APK и проверьте найденные рекламные вызовы."
             return
         }
-        if analysis {
+        if analysis && !binaryDEXOnly {
             gisDynamicNative = false
             gisDynamicSHA = nil
             if !gisFixedARM64 { gisARM64Only = false }
@@ -298,6 +300,11 @@ import Foundation
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     defer { continuation.finish() }
+                    if binaryDEXOnly {
+                        var request = CoreRunRequest(input: input.path, tools: settings)
+                        request.binaryDEXOnly = true
+                        return try CoreAPI.run(request, runtime: runtime) { continuation.yield($0) }
+                    }
                     return try Pipeline.run(input: input, output: target, selected: patches, tools: settings, compatibleOnly: compatibleOnly, scanWorkers: workers, arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, musicMembersOnly: musicMembersOnly, universalAds: universal, approvedAdSHA: adApproval, universalCategories: chosenUniversalCategories, runtime: runtime) { event in
                         continuation.yield(event)
                     }

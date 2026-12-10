@@ -95,6 +95,7 @@ private fun Studio(model: StudioModel, window: Window) {
         var journalOpen by rememberSaveable { mutableStateOf(false) }
         var journalExpanded by rememberSaveable { mutableStateOf(false) }
         var journalPreview by remember { mutableStateOf(false) }
+        var compactJournalLayout by remember { mutableStateOf(false) }
         var previewConsumedAt by rememberSaveable { mutableStateOf<Long?>(null) }
         val workspaceScroll = rememberScrollState()
         val journalViewport = rememberJournalViewport(model)
@@ -118,6 +119,12 @@ private fun Studio(model: StudioModel, window: Window) {
         }
         LaunchedEffect(model.busy) {
             if (model.busy) workspaceScroll.scrollTo(0)
+        }
+        LaunchedEffect(journalViewport.paused, journalViewport.searching) {
+            if (journalPreview && (journalViewport.paused || journalViewport.searching)) {
+                if (compactJournalLayout) journalOpen = true else journalExpanded = true
+                journalPreview = false
+            }
         }
         var diagnostics by rememberSaveable { mutableStateOf(false) }
         var updates by rememberSaveable { mutableStateOf(false) }
@@ -188,7 +195,8 @@ private fun Studio(model: StudioModel, window: Window) {
                                 // Reserve space for the entire journal panel, including tabs and tools.
                                 // Never enforce a minimum height larger than the available workspace.
                                 val journalHeight = ((maxHeight * 0.43f).coerceAtMost(348.dp) - 48.dp).coerceAtLeast(0.dp)
-                                val compactJournal = maxHeight < 340.dp
+                                val compactJournal = journalHeight < 150.dp
+                                SideEffect { compactJournalLayout = compactJournal }
                                 Column(Modifier.fillMaxSize().studioPanel(RoundedCornerShape(22.dp))) {
                                     Column(Modifier.weight(1f).fillMaxWidth()
                                         .verticalScroll(workspaceScroll).padding(14.dp),
@@ -302,7 +310,7 @@ private fun Studio(model: StudioModel, window: Window) {
                                     HorizontalDivider(color = colors.outlineVariant)
                                     CollapsibleJournal(model, viewport = journalViewport,
                                         expanded = journalExpanded || journalPreview,
-                                        fullscreen = journalOpen, compact = compactJournal, height = journalHeight,
+                                        fullscreen = journalOpen || (journalPreview && compactJournalLayout), compact = compactJournal, height = journalHeight,
                                         toggle = {
                                             if (compactJournal) journalOpen = true
                                             else journalExpanded = !(journalExpanded || journalPreview)
@@ -412,8 +420,8 @@ private fun Studio(model: StudioModel, window: Window) {
                 }
             }
         }
-        if (journalOpen && model.source != null) StudioJournal(model, viewport = journalViewport,
-            save = { saveLog.launch("VK-Patch.log") }, close = { journalOpen = false })
+        if ((journalOpen || (journalPreview && compactJournalLayout)) && model.source != null) StudioJournal(model, viewport = journalViewport,
+            save = { saveLog.launch("VK-Patch.log") }, close = { journalOpen = false; journalPreview = false })
         if (updates) StudioUpdates { updates = false }
         if (diagnostics) AndroidDiagnostics(model.profiles) { diagnostics = false }
         if (settings) StudioSettings(model) { settings = false }
