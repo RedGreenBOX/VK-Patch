@@ -167,6 +167,38 @@ class AndroidDexToolsTest {
         assertTrue(messages.any { it.contains("сохранено 1/2 DEX") })
     }
 
+    @Test fun selectedClassesMergeWithUntouchedClassesInSameDex() = temp { root ->
+        makeDex(root,"Primary")
+        makeDex(root,"Secondary")
+        val combined = File(root,"combined.dex")
+        val options = SmaliOptions().apply { apiLevel = 23; jobs = 1; outputDexFile = combined.path }
+        assertTrue(Smali.assemble(options,File(root,"Primary.smali").path,File(root,"Secondary.smali").path))
+        val input = File(root,"selected.apk")
+        ZipOutputStream(input.outputStream()).use { zip ->
+            entry(zip,"classes.dex",combined.readBytes())
+            entry(zip,"AndroidManifest.xml",byteArrayOf(3,0,8,0,8,0,0,0),true)
+        }
+        val framework = File(root,"framework").apply { mkdir() }
+        val decoded = File(root,"decoded")
+        val tools = AndroidDexTools()
+        tools.decode(input,decoded,framework,1,modifyOwners = setOf("LSecondary;"))
+        assertFalse(File(decoded,"smali/Primary.smali").exists())
+        val changed = File(decoded,"smali/Secondary.smali")
+        changed.writeText(changed.readText().replace("const/4 v0, 0x1","const/4 v0, 0x2"))
+        val output = File(root,"rebuilt.apk")
+        tools.rebuild(decoded,output,framework,1)
+        ZipFile(output).use { zip ->
+            val bytes = zip.getInputStream(zip.getEntry("classes.dex")).use { it.readBytes() }
+            val result = DexBackedDexFile(null,bytes)
+            assertEquals(setOf("LPrimary;","LSecondary;"),result.classes.map { it.type }.toSet())
+            for (cls in result.classes) {
+                val op = cls.methods.single().implementation!!.instructions.first()
+                assertEquals(if (cls.type == "LSecondary;") 2 else 1,
+                    (op as com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction).narrowLiteral)
+            }
+        }
+    }
+
     @Test fun rejectsAmbiguousRawAndSmaliPartition() = temp { root ->
         val input = File(root, "ambiguous.apk")
         val primary = makeDex(root, "Primary")

@@ -3,6 +3,9 @@ package org.redgreenbox.vkpatch
 import com.android.tools.smali.baksmali.Baksmali
 import com.android.tools.smali.baksmali.BaksmaliOptions
 import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile
+import com.android.tools.smali.dexlib2.writer.pool.DexPool
+import com.android.tools.smali.dexlib2.writer.io.FileDataStore
+import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.android.tools.smali.smali.Smali
 import com.android.tools.smali.smali.SmaliOptions
 import java.io.File
@@ -25,7 +28,8 @@ import java.util.zip.ZipOutputStream
  */
 internal class AndroidDexTools {
     private data class Raw(val name: String, val method: Int, val size: Long, val crc: Long)
-    private data class Dex(val name: String, val directory: String, val api: Int, val magic: ByteArray, val method: Int, val size: Long)
+    private data class Dex(val name: String, val directory: String, val api: Int, val magic: ByteArray, val method: Int, val size: Long,
+                           val selectedClasses: Set<String>? = null)
     private data class Project(val root: File, val scratch: File, val raw: List<Raw>, val dex: List<Dex>, val analysisOnly: Boolean)
     private var project: Project? = null
 
@@ -147,6 +151,7 @@ internal class AndroidDexTools {
                 var allClasses = 0L
                 var decodedClasses = 0L
                 var preservedDex = 0
+                var preservedClasses = 0L
                 for (entry in entries) {
                     require(entry.size >= 0 && entry.size < 0xffffffffL && entry.crc in 0..0xffffffffL)
                     expanded += entry.size
@@ -182,6 +187,7 @@ internal class AndroidDexTools {
                         val workerCount = AndroidWorkerPolicy.dexLimit(jobs, entry.size)
                         log("DEX: " + name + " · декомпиляция: " + workerCount + "/" + jobs + " потоков")
                         val destinationDir = entryFile(root, directory)
+                        var selectedClasses: Set<String>? = null
                         if (analysisOwners != null) {
                             // Inspect the actual class_def entries, not a raw
                             // string search. Include duplicate owners from
@@ -198,18 +204,36 @@ internal class AndroidDexTools {
                                 require(written == targets.size) { "Неполная выборочная декомпиляция " + name }
                             }
                             log("DEX: " + name + " · выбранные классы " + targets.size + "/" + classes.size)
-                        } else if (modifyOwners != null && file.classes.none { it.type in modifyOwners }) {
-                            // No target class in this partition. Never feed an
-                            // incomplete class set to the assembler.
-                            Files.write(destination.toPath(), bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-                            preservedDex++
-                            log("DEX: " + name + " · оригинал без декомпиляции")
+                        } else if (modifyOwners != null) {
+                            val targets = file.classes.map { it.type }.filter { it in modifyOwners }.toSet()
+                            if (targets.isEmpty()) {
+                                Files.write(destination.toPath(), bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                                preservedDex++
+                                preservedClasses += file.classes.size.toLong()
+                                log("DEX: " + name + " · оригинал без декомпиляции")
+                            } else if (targets.size < file.classes.size) {
+                                // Keep original binary classes outside the decoded tree.
+                                // The rebuild must merge, never publish this subset alone.
+                                val original = File(scratch, "original-" + name)
+                                Files.write(original.toPath(), bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                                check(Baksmali.disassembleDexFile(file, destinationDir, workerCount, options, targets.sorted())) {
+                                    "Не удалось декомпилировать выбранные классы " + name
+                                }
+                                require(destinationDir.walkTopDown().count { it.isFile && it.extension == "smali" } == targets.size)
+                                selectedClasses = targets
+                                preservedClasses += (file.classes.size - targets.size).toLong()
+                                log("DEX: " + name + " · только " + targets.size + "/" + file.classes.size + " классов")
+                            } else {
+                                check(Baksmali.disassembleDexFile(file, destinationDir, workerCount, options)) {
+                                    "Не удалось декомпилировать " + name
+                                }
+                            }
                         } else {
                             check(Baksmali.disassembleDexFile(file, destinationDir, workerCount, options)) {
                                 "Не удалось декомпилировать " + name
                             }
                         }
-                        dex += Dex(name, directory, api, magic, entry.method, entry.size)
+                        dex += Dex(name, directory, api, magic, entry.method, entry.size, selectedClasses)
                         finishedDex++
                         log("DEX " + finishedDex + "/" + dexEntries.size + ": " + name + " готов за " + ((System.nanoTime() - started) / 1000000000) + " с")
                     } else if (signature(name)) {
@@ -226,7 +250,10 @@ internal class AndroidDexTools {
                 }
                 if (analysisOwners != null) log("Выборочный анализ: декомпилировано " + decodedClasses + "/" + allClasses +
                     " классов. Все записи архива проверены по CRC; остальные тела не исследовались.")
-                if (modifyOwners != null) log("Выборочная модификация: сохранено " + preservedDex + "/" + dexEntries.size + " DEX без декомпиляции.")
+                if (modifyOwners != null) {
+                    log("Выборочная модификация: сохранено " + preservedDex + "/" + dexEntries.size + " DEX без декомпиляции.")
+                    log("DEX: не создано Smali для " + preservedClasses + " классов.")
+                }
                 if (analysisOnly) log("Анализ: CRC подтверждён без записи " + skippedEntries + " ресурсов (" + (skippedBytes / 1048576) + " МиБ).")
                 log("CRC и декомпиляция: " + entries.size + " записей · " + (expanded / 1048576) +
                     " МиБ · " + ((System.nanoTime() - startedAt) / 1000000) + " мс.")
@@ -270,6 +297,87 @@ internal class AndroidDexTools {
         // entries also retain Swift's original size/CRC and DEX byte checks.
     }
 
+    private fun declarations(cls: ClassDef): List<String> {
+        val result = mutableListOf("class:" + cls.type + ":" + cls.accessFlags + ":" + cls.superclass + ":" +
+            cls.interfaces.joinToString(","))
+        for (field in cls.fields) result += "field:" + field.name + ":" + field.type + ":" + field.accessFlags
+        for (method in cls.methods) result += "method:" + method.name + "(" +
+            method.parameterTypes.joinToString("") + ")" + method.returnType + ":" + method.accessFlags
+        return result.sorted()
+    }
+
+    private fun mergeSelected(dex: Dex, original: File, replacement: File, output: File) {
+        val targets = requireNotNull(dex.selectedClasses)
+        val before = DexBackedDexFile(null, original.readBytes())
+        val edited = DexBackedDexFile(null, replacement.readBytes())
+        val originals = before.classes.associateBy { it.type }
+        val replacements = edited.classes.associateBy { it.type }
+        require(originals.size == before.classes.size && replacements.size == edited.classes.size)
+        require(replacements.keys == targets && originals.keys.containsAll(targets)) {
+            "Изменился набор выбранных классов"
+        }
+        // The catalog changes method bodies, not class/member declarations.
+        require(replacements.all { (type,cls) -> declarations(cls) == declarations(originals.getValue(type)) }) {
+            "Изменились объявления выбранного класса"
+        }
+        val pool = DexPool(before.opcodes)
+        for ((type,cls) in originals) pool.internClass(replacements[type] ?: cls)
+        pool.writeTo(FileDataStore(output))
+        require(output.length() in 1..maxDex && magic(output).contentEquals(dex.magic))
+        val merged = DexBackedDexFile(null, output.readBytes())
+        require(merged.classes.size == originals.size && merged.classes.map { it.type }.toSet() == originals.keys)
+        require(merged.classes.all { declarations(it) == declarations(originals.getValue(it.type)) }) {
+            "Неполная сборка классов DEX"
+        }
+    }
+
+    private fun assembleSelected(p: Project, dex: Dex, source: File, target: File,
+                                 options: SmaliOptions, workers: Int, log: (String) -> Unit) {
+        val original = File(p.scratch, "original-" + dex.name)
+        val subset = File(p.scratch, "subset-" + dex.name)
+        val remaining = File(p.scratch, "remaining-" + dex.name)
+        val targets = requireNotNull(dex.selectedClasses)
+        require(original.isFile && original.length() == dex.size && magic(original).contentEquals(dex.magic))
+        try {
+            // A conservative ART budget prevents the pool from competing
+            // with the assembler when heap headroom is low.
+            val runtime = Runtime.getRuntime()
+            val free = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
+            if (free >= maxOf(192L * 1024 * 1024, dex.size * 16)) {
+                try {
+                    options.outputDexFile = subset.path
+                    check(Smali.assemble(options, source.path) && subset.isFile && subset.length() in 1..maxDex)
+                    mergeSelected(dex, original, subset, target)
+                    log("DEX: " + dex.name + " · бинарное объединение " + targets.size + " выбранных классов")
+                    return
+                } catch (e: Exception) {
+                    target.delete()
+                    log("DEX: " + dex.name + " · резервная полная сборка (" + e.javaClass.simpleName + ")")
+                }
+            } else {
+                log("DEX: " + dex.name + " · резервная сборка по лимиту памяти")
+            }
+            // Decode only the omitted originals into a separate directory.
+            // Never overwrite the edited Smali, even on case-colliding paths.
+            val file = DexBackedDexFile(null, original.readBytes())
+            val omitted = file.classes.map { it.type }.filterNot { it in targets }
+            require(omitted.isNotEmpty())
+            val bak = BaksmaliOptions().apply {
+                apiLevel = dex.api; localsDirective = true; debugInfo = true; accessorComments = false
+            }
+            check(Baksmali.disassembleDexFile(file, remaining, workers, bak, omitted))
+            require(remaining.walkTopDown().count { it.isFile && it.extension == "smali" } == omitted.size)
+            options.outputDexFile = target.path
+            check(Smali.assemble(options, source.path, remaining.path) && target.isFile && target.length() in 1..maxDex)
+            val rebuilt = DexBackedDexFile(null,target.readBytes())
+            require(rebuilt.classes.size == file.classes.size &&
+                rebuilt.classes.map { it.type }.toSet() == file.classes.map { it.type }.toSet())
+        } finally {
+            subset.delete()
+            remaining.deleteRecursively()
+        }
+    }
+
     fun rebuild(decoded: File, output: File, framework: File, jobs: Int, log: (String) -> Unit = {}) {
         val p = project ?: error("Нет декомпилированного проекта")
         require(!p.analysisOnly) { "Проект только для анализа: пересборка запрещена." }
@@ -302,8 +410,12 @@ internal class AndroidDexTools {
                     this.jobs = workerCount
                     outputDexFile = target.path
                 }
-                check(Smali.assemble(options, source.path) && target.isFile && target.length() in 1..maxDex) {
-                    "Не удалось собрать " + dex.name
+                if (dex.selectedClasses != null) {
+                    assembleSelected(p,dex,source,target,options,workerCount,log)
+                } else {
+                    check(Smali.assemble(options, source.path) && target.isFile && target.length() in 1..maxDex) {
+                        "Не удалось собрать " + dex.name
+                    }
                 }
                 require(magic(target).contentEquals(dex.magic)) {
                     "Изменилась версия DEX: " + dex.name
