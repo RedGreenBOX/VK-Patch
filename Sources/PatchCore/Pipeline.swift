@@ -83,6 +83,48 @@ public enum Pipeline {
         return plan.exactOwners
     }
 
+    struct MobileVideoSelection: Codable {
+        let owners: [String]
+        let flags: [String]
+        let references: [String]
+    }
+
+    /// Conservative class-level superset of every current VK Video catalog
+    /// transformation and diagnostic candidate. A new category requires review.
+    static func mobileVideoSelection(profile: ApplicationProfile?, selected: Set<Patch>,
+                                     universal: Bool, split: Bool) -> MobileVideoSelection? {
+        let reviewed: Set<Patch> = [.video,.feed,.clips,.manifestPrivacy,.nativeDiagnostics,
+            .measurementTelemetry,.videoSportAds,.videoBannerRequests,.videoMyTracker,
+            .videoMyTrackerConfig,.videoVKTracker,.videoNetworkAds,.videoAdStats,.videoUsageStats,
+            .vkMarusia,.vkClips,.installedApps,.deviceData]
+        guard profile == .video, !universal, !split, !selected.isEmpty,
+              selected.isSubset(of:reviewed), selected.isSubset(of:Set(ApplicationProfile.video.patches)) else { return nil }
+        let plan = Engine.ScanPlan(selected:selected,structuralOnly:false)
+        guard !plan.scanPopups,!plan.scanSmartFeed else { return nil }
+        var owners = plan.exactOwners.union(plan.listOwners)
+        owners.formUnion(ListFilterProfile.rules.filter { selected.contains($0.patch) }.flatMap(\.excluded))
+        // Public class presence affects list replacement, even if a type is
+        // not itself a patch target.
+        var refs = Set<String>()
+        if selected.contains(.vkClips) {
+            refs.insert("Lcom/vk/video/channel/channelscreen/ui/entity/ChannelTabType;")
+        }
+        if selected.contains(.installedApps) {
+            refs.formUnion(["Landroid/content/pm/PackageManager;",
+                "Lcom/my/tracker/MyTrackerConfig$InstalledPackagesProvider;"])
+        }
+        if selected.contains(.deviceData) {
+            refs.formUnion(["Landroid/os/Build;","Landroid/provider/Settings$Secure;",
+                "Landroid/telephony/TelephonyManager;","Landroid/net/wifi/WifiInfo;",
+                "Landroid/bluetooth/BluetoothAdapter;",
+                "Lcom/google/android/gms/ads/identifier/AdvertisingIdClient$Info;",
+                "Lcom/huawei/hms/ads/identifier/AdvertisingIdClient$Info;",
+                "Lcom/google/android/gms/appset/AppSetIdInfo;","Landroid/adservices/adid/AdId;"])
+        }
+        guard owners.count <= 4096, plan.candidateFlags.count <= 4096 else { return nil }
+        return .init(owners:owners.sorted(),flags:plan.candidateFlags.sorted(),references:refs.sorted())
+    }
+
     public static func cleanupStaleWorkspaces(runtime: PatchRuntime = .desktop) -> CleanupResult { runtime.workspaces.sweep(base: runtime.workspaceBase) }
     static func command(_ path: String, _ args: [String], log: URL, temporaryDirectory: URL? = nil, captureOutput: Bool = true, onOutput: (String) -> Void = { _ in }) throws -> String {
         try DesktopCommandRunner().execute(path, args, log: log, temporaryDirectory: temporaryDirectory, captureOutput: captureOutput, onOutput: onOutput)
@@ -367,6 +409,12 @@ public enum Pipeline {
                 decodeArgs += ["--analysis-owners", plan.path]
                 activity("Android: точный анализ выбранных классов (до \(owners.count) имён); остальные тела не декомпилируются. Это не полный аудит всех классов.")
             }
+        } else if !analysis, let selection = mobileVideoSelection(profile:profile,selected:selected,
+                    universal:universalAds,split:allowSplitBase || identity.isSplit) {
+            let plan = temp.appendingPathComponent("modify-video-selection.json")
+            try JSONEncoder().encode(selection).write(to:plan,options:.atomic)
+            decodeArgs += ["--modify-plan",plan.path]
+            activity("Android: бинарный отбор классов VK Видео · точные: \(selection.owners.count), группы ссылок: \(selection.references.count).")
         } else if !analysis, (profile == .vk || profile == .video),
                   let owners = selectiveAnalysisOwners(profile: profile, selected: selected,
                       analysis: true, universal: universalAds, split: allowSplitBase || identity.isSplit) {

@@ -49,10 +49,10 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                         args == listOf("v") -> log.appendText("VK-Patch raw Smali adapter 3.0.9 (experimental)\n")
                         args.size in setOf(9,10,11,12) && args[0] == "d" && args[1] == "--jobs" &&
                             args[3] == "-p" && args[5] == "-o" && args[7] == "--no-res" &&
-                            (args.size == 9 || (args.size == 11 && args[8] == "--modify-owners") ||
+                            (args.size == 9 || (args.size == 11 && args[8] in setOf("--modify-owners","--modify-plan")) ||
                                 (args.size in setOf(10,12) && args[8] == "--analysis-only")) &&
                             (args.size != 12 || args[9] == "--analysis-owners") -> {
-                            val owners = if (args.size == 12 || args.size == 11) {
+                            val owners = if (args.size == 12 || (args.size == 11 && args[8] == "--modify-owners")) {
                                 val plan = privateFile(args[args.size-2])
                                 require(plan.isFile && plan.length() in 1..524288L)
                                 val list = JSONArray(plan.readText(Charsets.UTF_8))
@@ -61,10 +61,23 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                                     require(it.size == list.length())
                                 }
                             } else null
+                            val selection = if (args.size == 11 && args[8] == "--modify-plan") {
+                                val plan = privateFile(args[9])
+                                require(plan.isFile && plan.length() in 1..524288L)
+                                val json = JSONObject(plan.readText(Charsets.UTF_8))
+                                fun strings(key: String, limit: Int): Set<String> {
+                                    val list = json.getJSONArray(key)
+                                    require(list.length() in 0..limit)
+                                    return List(list.length()) { list.getString(it) }.toSet().also {
+                                        require(it.size == list.length())
+                                    }
+                                }
+                                AndroidDexSelection(strings("owners",4096),strings("flags",4096),strings("references",128))
+                            } else null
                             dexTools.decode(privateFile(args.last()), privateFile(args[6]), privateFile(args[4]),
                                 args[2].toInt(), analysisOnly = args.size in setOf(10,12),
                                 analysisOwners = owners.takeIf { args.size == 12 },
-                                modifyOwners = owners.takeIf { args.size == 11 }) {
+                                modifyOwners = owners.takeIf { args.size == 11 }, modifyPlan = selection) {
                                 // DEX progress is already stored by the UI's
                                 // journal. Avoid reopening the log and replaying
                                 // every line after the synchronous host returns.

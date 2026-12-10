@@ -199,6 +199,38 @@ class AndroidDexToolsTest {
         }
     }
 
+    @Test fun binaryCandidateSelectionFindsExactOwnersFlagsAndReferences() = temp { root ->
+        makeDex(root,"Unrelated")
+        val callers = File(root,"Caller.smali")
+        callers.writeText("""
+            .class public LCaller;
+            .super Ljava/lang/Object;
+            .method public static collect(Landroid/content/pm/PackageManager;)V
+                .locals 1
+                const/4 v0, 0x0
+                invoke-virtual {p0, v0}, Landroid/content/pm/PackageManager;->getInstalledApplications(I)Ljava/util/List;
+                return-void
+            .end method
+        """.trimIndent())
+        val flag = File(root,"Flag.smali")
+        flag.writeText("""
+            .class public LFlag;
+            .super Ljava/lang/Object;
+            .method public static adFlag()Z
+                .locals 1
+                const/4 v0, 0x1
+                return v0
+            .end method
+        """.trimIndent())
+        val combined = File(root,"combined.dex")
+        val options = SmaliOptions().apply { apiLevel = 23; jobs = 1; outputDexFile = combined.path }
+        assertTrue(Smali.assemble(options,File(root,"Unrelated.smali").path,callers.path,flag.path))
+        val classes = DexBackedDexFile(null,combined.readBytes()).classes
+        val selection = AndroidDexSelection(emptySet(),setOf("adFlag"),setOf("Landroid/content/pm/PackageManager;"))
+        assertEquals(setOf("LCaller;","LFlag;"),classes.filter(selection::includes).map { it.type }.toSet())
+        assertEquals(setOf("LUnrelated;"),classes.filter(AndroidDexSelection(setOf("LUnrelated;"))::includes).map { it.type }.toSet())
+    }
+
     @Test fun rejectsAmbiguousRawAndSmaliPartition() = temp { root ->
         val input = File(root, "ambiguous.apk")
         val primary = makeDex(root, "Primary")

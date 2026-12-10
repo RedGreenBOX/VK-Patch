@@ -117,7 +117,8 @@ internal class AndroidDexTools {
     }
 
     fun decode(input: File, output: File, framework: File, jobs: Int, analysisOnly: Boolean = false,
-               analysisOwners: Set<String>? = null, modifyOwners: Set<String>? = null, log: (String) -> Unit = {}) {
+               analysisOwners: Set<String>? = null, modifyOwners: Set<String>? = null,
+               modifyPlan: AndroidDexSelection? = null, log: (String) -> Unit = {}) {
         check(project == null && !output.exists() && framework.isDirectory)
         require(analysisOwners == null || (analysisOnly && analysisOwners.size in 1..4096 &&
             analysisOwners.all { it.length in 3..1024 && it.matches(Regex("L[A-Za-z0-9_/$-]+;")) })) {
@@ -127,6 +128,8 @@ internal class AndroidDexTools {
             modifyOwners.size in 1..4096 && modifyOwners.all {
                 it.length in 3..1024 && it.matches(Regex("L[A-Za-z0-9_/$-]+;"))
             })) { "Некорректный план выборочной модификации DEX" }
+        require(modifyPlan == null || (!analysisOnly && analysisOwners == null && modifyOwners == null))
+        val selection = modifyPlan ?: modifyOwners?.let { AndroidDexSelection(it) }
         require(input.isFile)
         val root = output.canonicalFile
         check(root.mkdir())
@@ -204,8 +207,15 @@ internal class AndroidDexTools {
                                 require(written == targets.size) { "Неполная выборочная декомпиляция " + name }
                             }
                             log("DEX: " + name + " · выбранные классы " + targets.size + "/" + classes.size)
-                        } else if (modifyOwners != null) {
-                            val targets = file.classes.map { it.type }.filter { it in modifyOwners }.toSet()
+                        } else if (selection != null) {
+                            val targets = try {
+                                file.classes.filter(selection::includes).map { it.type }.toSet()
+                            } catch (e: Exception) {
+                                // A decoder limitation cannot mean that a
+                                // class is irrelevant. Full partition fallback.
+                                log("DEX: " + name + " · полный анализ после ошибки бинарного отбора")
+                                file.classes.map { it.type }.toSet()
+                            }
                             if (targets.isEmpty()) {
                                 Files.write(destination.toPath(), bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
                                 preservedDex++
@@ -250,7 +260,7 @@ internal class AndroidDexTools {
                 }
                 if (analysisOwners != null) log("Выборочный анализ: декомпилировано " + decodedClasses + "/" + allClasses +
                     " классов. Все записи архива проверены по CRC; остальные тела не исследовались.")
-                if (modifyOwners != null) {
+                if (selection != null) {
                     log("Выборочная модификация: сохранено " + preservedDex + "/" + dexEntries.size + " DEX без декомпиляции.")
                     log("DEX: не создано Smali для " + preservedClasses + " классов.")
                 }

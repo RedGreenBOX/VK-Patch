@@ -126,6 +126,20 @@ final class BinaryRuleScannerTests: XCTestCase {
         XCTAssertEqual(try BinaryRuleBody.classify(actualID:id,header:header,words:[0x000e]) { _ in "" },.needsSmali)
     }
 
+    func testMobileVideoSelectionCoversAllCurrentCategories() throws {
+        let selected = Set(ApplicationProfile.video.patches)
+        let plan = try XCTUnwrap(Pipeline.mobileVideoSelection(profile:.video,selected:selected,universal:false,split:false))
+        let scan = Engine.ScanPlan(selected:selected,structuralOnly:false)
+        XCTAssertTrue(Set(plan.owners).isSuperset(of:scan.exactOwners.union(scan.listOwners)))
+        XCTAssertTrue(Set(plan.owners).isSuperset(of:Set(ListFilterProfile.rules.flatMap(\.excluded))))
+        XCTAssertEqual(Set(plan.flags),scan.candidateFlags)
+        XCTAssertTrue(plan.references.contains("Landroid/content/pm/PackageManager;"))
+        XCTAssertTrue(plan.references.contains("Landroid/os/Build;"))
+        XCTAssertTrue(plan.references.contains("Lcom/vk/video/channel/channelscreen/ui/entity/ChannelTabType;"))
+        XCTAssertNil(Pipeline.mobileVideoSelection(profile:.video,selected:selected,universal:true,split:false))
+        XCTAssertNil(Pipeline.mobileVideoSelection(profile:.video,selected:selected.union([.music]),universal:false,split:false))
+    }
+
     func testIncompleteAuditNeverReportsAbsence() {
         var audit = BinaryRuleAudit(expected: ["rule"], expectedPartitions: 2)
         audit.partitions = 1
