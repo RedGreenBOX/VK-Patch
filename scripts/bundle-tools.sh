@@ -70,7 +70,11 @@ EOF
 bash "$(dirname "$0")/jvm-heap.sh" --self-test
 cp "$(dirname "$0")/jvm-heap.sh" "$ROOT/lib/jvm-heap.sh"
 mkdir -p "$ROOT/lib/selective-analysis"
-"$ROOT/jdk/bin/javac" -cp "$ROOT/lib/apktool.jar" -d "$ROOT/lib/selective-analysis" "$(dirname "$0")/SelectiveAnalysis.java"
+# The optional accelerator must not block a release when a bundled
+# Apktool fork changes its private Java ABI. Pipeline checks availability
+# and falls back to the full decoder.
+rm -f "$ROOT/bin/selective-analysis"
+if "$ROOT/jdk/bin/javac" -cp "$ROOT/lib/apktool.jar" -d "$ROOT/lib/selective-analysis" "$(dirname "$0")/SelectiveAnalysis.java"; then
 cat > "$ROOT/bin/selective-analysis" <<'EOF'
 #!/bin/bash
 set -euo pipefail
@@ -83,6 +87,11 @@ available="$(LC_ALL=C /usr/bin/vm_stat 2>/dev/null | vkpatch_vm_available_mib)" 
 heap="$(vkpatch_heap_mib "$((memory / 1048576))" "$available")m"
 exec "$here/../jdk/bin/java" -Djava.awt.headless=true "-Xmx$heap" -cp "$here/../lib/selective-analysis:$here/../lib/apktool.jar" SelectiveAnalysis "$@"
 EOF
+chmod 755 "$ROOT/bin/selective-analysis"
+else
+  rm -rf "$ROOT/lib/selective-analysis"
+  echo "WARNING: selective-analysis Java ABI unavailable; full Apktool fallback enabled." >&2
+fi
 cat > "$ROOT/bin/apktool" <<'EOF'
 #!/bin/bash
 set -euo pipefail

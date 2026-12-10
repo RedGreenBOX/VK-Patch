@@ -17,8 +17,12 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"
 mkdir -p "$HOME/Library/Application Support" "$T/framework" "$T/selective-test"
-"$BIN/selective-analysis" --self-test "$T/selective-test" | tee "$T/selective.log"
-grep -Fq SELECTIVE_ANALYSIS_SELF_TEST_OK "$T/selective.log"
+if [[ -x "$BIN/selective-analysis" ]]; then
+  "$BIN/selective-analysis" --self-test "$T/selective-test" | tee "$T/selective.log"
+  grep -Fq SELECTIVE_ANALYSIS_SELF_TEST_OK "$T/selective.log"
+else
+  echo "Selective Java helper unavailable; testing full decoder fallback."
+fi
 "$BIN/apktool" --check-aapt2 2>&1 | tee "$T/aapt-first.log"
 "$BIN/apktool" --check-aapt2 2>&1 | tee "$T/aapt-second.log"
 grep -Fq 'AAPT2_LAUNCH_OK' "$T/aapt-first.log"
