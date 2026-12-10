@@ -85,7 +85,10 @@ public enum Pipeline {
                   dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning, !musicGroupPruning, !musicCompactOnly, !musicMembersOnly else {
                 throw PatchError("Универсальный режим используется отдельно от пресетов и только для самостоятельного APK.")
             }
-            let digest = try GISNativePlan.digestFile(input)
+            progress(Event(step: 0, total: total, message: "Универсальный аудит: вычисление SHA-256 исходного APK…", kind: .activity))
+            let digest: String
+            do { digest = try GISNativePlan.digestFile(input) }
+            catch { throw PatchError("Не удалось вычислить SHA-256 исходного APK: " + error.localizedDescription) }
             guard analysis || (!universalCategories.isEmpty && approvedAdSHA == digest) else { throw PatchError("Сначала выполните анализ этого APK. SHA-256 изменился или анализ отсутствует.") }
             adSHA = digest
         } else {

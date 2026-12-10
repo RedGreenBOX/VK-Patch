@@ -81,6 +81,24 @@ object NativeCore {
             check(analysis.getJSONObject("summary").optBoolean("canApply")) {
                 "Сквозной тест: не подтверждено правило тестового APK"
             }
+            // The universal path hashes the source before decoding. Compare
+            // the report digest against ART/JCA independently when applicable.
+            val universal = run(cache, sandbox, fixture, emptySet(), workers = 1, universal = true) {}
+            check(universal.getJSONObject("summary").optJSONObject("universal") != null) {
+                "Сквозной тест: отсутствует отчёт универсального анализа"
+            }
+            val universalReport = universal.getJSONObject("report").getJSONObject("universalAds")
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            fixture.inputStream().use { stream ->
+                val buffer = ByteArray(65536)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            val expected = digest.digest().joinToString("") { "%02x".format(java.util.Locale.ROOT, it.toInt() and 255) }
+            check(universalReport.getString("sourceSHA256") == expected) { "SHA-256 Swift/JCA не совпадает" }
             val candidate = File(folder, "verified.apk")
             val modified = run(cache, sandbox, fixture, selection, output = candidate, workers = 1) {
                 if (it.optString("kind") == "stage") stages += it.optInt("step")

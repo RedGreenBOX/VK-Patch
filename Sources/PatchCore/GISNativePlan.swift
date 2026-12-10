@@ -190,59 +190,20 @@ struct GISNativePlan {
         }
     }
 
-    // Hash only one file/stream; do not buffer the 333 MiB library in RAM.
-    private static func digest(_ input: Any) throws -> String {
-        let p = Process(), output = Pipe()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/shasum")
-        p.arguments = ["-a", "256"]
-        p.standardInput = input
-        p.standardOutput = output
-        p.standardError = FileHandle.nullDevice
-        try p.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        guard p.terminationReason == .exit, p.terminationStatus == 0,
-              let value = String(data: data, encoding: .utf8)?.split(whereSeparator: \.isWhitespace).first,
-              value.count == 64, value.allSatisfy({ "0123456789abcdef".contains($0) }) else {
-            throw PatchError("2ГИС: не удалось вычислить SHA-256.")
-        }
-        return String(value)
-    }
-
     static func digestFile(_ url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        return try digest(handle)
+        try FileSHA256.digest(url)
     }
 
     /// The archive has already passed CRC and bounded entry inventory checks.
-    /// Extract only the one known entry into a private workspace file.
+    /// Verify the actual entry directly instead of starting a desktop unzip.
     func verifyAPK(_ apk: URL, temporary: URL) throws {
-        let fm = FileManager.default
-        guard fm.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-            throw PatchError("2ГИС: не удалось создать временный файл проверки.")
+        // Keep the existing API; no temporary library copy is required.
+        _ = temporary
+        var hash = FileSHA256()
+        try APKEntryStream.extract(apk, name: Self.path, limit: sourceLength, exactSize: sourceLength) {
+            hash.update($0)
         }
-        defer { try? fm.removeItem(at: temporary) }
-        let output = try FileHandle(forWritingTo: temporary)
-        do {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-            process.arguments = ["-p", apk.path, Self.path]
-            var env = ProcessInfo.processInfo.environment
-            env.removeValue(forKey: "UNZIP"); env.removeValue(forKey: "UNZIPOPT")
-            process.environment = env
-            process.standardInput = FileHandle.nullDevice
-            process.standardOutput = output
-            process.standardError = FileHandle.nullDevice
-            try process.run()
-            process.waitUntilExit()
-            try output.close()
-            guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-                throw PatchError("2ГИС: не удалось извлечь библиотеку для итоговой проверки.")
-            }
-        } catch { try? output.close(); throw error }
-        let size = try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize
-        guard size == Int(sourceLength), try Self.digestFile(temporary) == sha else {
+        guard hash.finish() == sha else {
             throw PatchError("2ГИС: SHA-256 итоговой библиотеки не совпадает с ожидаемым.")
         }
     }

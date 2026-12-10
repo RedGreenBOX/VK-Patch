@@ -2,6 +2,29 @@ import Foundation
 import XCTest
 @testable import PatchCore
 final class GISNativePlanTests: XCTestCase {
+    func testPortableSHA256KnownVectorsAndStreaming() throws {
+        for (bytes, expected) in [
+            (Data(), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+            (Data("abc".utf8), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
+            (Data("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".utf8), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"),
+            (Data(repeating: 97, count: 1_000_000), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
+        ] {
+            var hash = FileSHA256()
+            var offset = 0
+            while offset < bytes.count {
+                let end = min(offset + 113, bytes.count)
+                hash.update(bytes.subdata(in: offset..<end))
+                offset = end
+            }
+            hash.update(Data())
+            XCTAssertEqual(hash.finish(), expected)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: url) }
+            try bytes.write(to: url)
+            XCTAssertEqual(try GISNativePlan.digestFile(url), expected)
+        }
+    }
+
     func testExactVariantsAndArchiveGuards() throws {
         let ads = try GISNativePlan(.adStories)
         let salute = try GISNativePlan(.saluteFlag)

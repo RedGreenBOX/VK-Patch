@@ -2,6 +2,16 @@
 #define VKPATCH_MAPPING_H
 #include <stddef.h>
 #include <stdint.h>
+/* FIPS 180-4 streaming SHA-256, independent of OS executables. */
+typedef struct {
+    uint32_t state[8];
+    uint64_t length;
+    uint8_t block[64];
+    size_t used;
+} vkpatch_sha256_context;
+void vkpatch_sha256_init(vkpatch_sha256_context *ctx);
+void vkpatch_sha256_update(vkpatch_sha256_context *ctx, const uint8_t *bytes, size_t count);
+void vkpatch_sha256_final(vkpatch_sha256_context *ctx, uint8_t output[32]);
 #ifdef _WIN32
 /* File is exclusively opened, newly created and deleted on close.
  * The view is read-only and remains valid after closing the file handle. */
