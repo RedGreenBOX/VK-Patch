@@ -6,6 +6,13 @@ public struct APKPresentation: Sendable {
     public let canRemoveARM32: Bool
     public let hasSupportedNativeLibrary: Bool
 
+    static func prepareWrappedAPK(_ input: URL, tools: Tools, runtime: PatchRuntime) throws -> (APKIdentity, APKPresentation?) {
+        try APKZipInput.withExtracted(input, runtime: runtime) { apk in
+            let identity = try APKInspector.identify(apk)
+            return (identity, try? APKPresentation(input: apk, identity: identity, tools: tools, runtime: runtime))
+        }
+    }
+
     public static func preparePackageSet(_ input: URL, tools: Tools, runtime: PatchRuntime = .desktop) throws -> (APKIdentity, APKPresentation?) {
         let cacheKey = APKIconCache.key(input)
         return try APKPackageSet.withExtracted(input, workspaceBase: runtime.workspaceBase, workspaces: runtime.workspaces) { package in

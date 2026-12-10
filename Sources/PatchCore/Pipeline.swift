@@ -96,9 +96,16 @@ public enum Pipeline {
             return try runPackageSet(input: input, output: output, selected: requested, tools: tools,
                 autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, runtime: runtime, progress: progress)
         }
-        return try runAPK(input: input, output: output, selected: requested, tools: tools,
-            autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers,
-            arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, musicMembersOnly: musicMembersOnly, universalAds: universalAds, approvedAdSHA: approvedAdSHA, universalCategories: universalCategories, runtime: runtime, progress: progress)
+        func runSingleAPK(_ apk: URL) throws -> Report {
+            try runAPK(input: apk, output: output, selected: requested, tools: tools,
+                autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers,
+                arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, musicMembersOnly: musicMembersOnly, universalAds: universalAds, approvedAdSHA: approvedAdSHA, universalCategories: universalCategories, runtime: runtime, progress: progress)
+        }
+        if APKZipInput.matches(input) {
+            progress(Event(step: 0, total: totalStages(analysis: output == nil), message: "Извлечение APK из ZIP…"))
+            return try APKZipInput.withExtracted(input, runtime: runtime, use: runSingleAPK)
+        }
+        return try runSingleAPK(input)
     }
 
     private static func runAPK(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools,

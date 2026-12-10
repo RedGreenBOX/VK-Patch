@@ -182,9 +182,10 @@ enum PrivacyProfile {
         guard !inAnnotation, !parameterAnnotated, let registers else { return nil }
         return (registers, metadata, code)
     }
-    static func resolve(_ identity: String) -> Rule? {
-        byID[identity] ?? VK62293Aliases.canonical[identity].flatMap { byID[$0] }
-    }
+    static let aliases = VK62293Aliases.canonical.merging(VK62837Profile.aliases) { old, _ in old }
+        .merging(VKVideo58126Profile.aliases) { old, _ in old }
+
+    static func resolve(_ identity: String) -> Rule? { byID[identity] ?? aliases[identity].flatMap { byID[$0] } }
     static func transform(cls: String, signature: String, modifiers: [String], body: [String]) -> (Rule, [String])? {
         guard let rule = resolve(cls + "->" + signature),
               !modifiers.contains("native"), !modifiers.contains("abstract"),
@@ -209,7 +210,7 @@ enum PrivacyProfile {
             guard !isStatic, let prefix = SAKDatabaseProfile.prefix(rule: rule, registers: parsed.registers, code: instructions, actualOwner: cls) else { return nil }
             replacement = [parsed.registers] + parsed.metadata + prefix + parsed.code
         case .videoEmptyAdResponse, .videoEmptyAdTracking:
-            guard let body = VKVideoNetworkProfile.replacement(rule: rule, isStatic: isStatic, instructions: instructions) else { return nil }
+            guard let body = VKVideoNetworkProfile.replacement(rule: rule, isStatic: isStatic, instructions: instructions, actualOwner: cls) else { return nil }
             replacement = ["    .locals 1"] + parsed.metadata + body
         case .guardedClearBanner:
             guard !isStatic, signature == "b(Ljava/lang/String;Ljava/lang/String;)V",
@@ -302,17 +303,20 @@ enum PrivacyProfile {
                                                              registers: parsed.registers, code: parsed.code) else { return nil }
             }
             guard isStatic == expectedStatic, signature.hasSuffix(")V"),
-                  markers.allSatisfy({ marker in instructions.contains(where: { line in
+                  (NativeTelemetryProfile.isMeasurementForwarder(rule: rule, instructions: instructions) ||
+                   markers.allSatisfy({ marker in instructions.contains(where: { line in
                       guard line.hasPrefix("invoke-"), let range = line.range(of: "}, ") else { return false }
                       let reference = String(line[range.upperBound...])
                       if marker.hasSuffix("(") ? reference.hasPrefix(marker) : reference == marker { return true }
                       if rule.patch == .contactStats && cls == "Lxsna/lpn;" && VK62293Aliases.contactMarkers[marker] == reference { return true }
                       if VK62555Guards.matches(rule: rule, owner: cls, marker: marker, reference: reference) { return true }
+                      if VK62837Profile.invokeAlternative(for: rule.patch, owner: cls, marker: marker) == reference { return true }
+                      if VKVideo58126Profile.invokeAlternative(for: rule.patch, owner: cls, marker: marker) == reference { return true }
                       if rule.patch == .videoMyTracker && MAX6936Profile.eventAlternatives[rule.id]?[marker] == reference { return true }
                       return rule.patch == .measurementTelemetry &&
                           cls == NativeTelemetryProfile.measurement &&
                           VKVideo57043Profile.measurementAlternatives[marker] == reference
-                  }) }) else { return nil }
+                  }) })) else { return nil }
             replacement = ["    .locals 0"] + parsed.metadata + ["    return-void"]
         case let .vpnPrimitiveWrite(register, total):
             guard !isStatic, signature.hasPrefix("<init>("),

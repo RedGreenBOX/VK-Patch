@@ -119,7 +119,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     var universalCategories by mutableStateOf<Set<String>>(emptySet())
         private set
-    val canUseUniversal get() = source?.identity?.optBoolean("isSplit",true) == false && imported?.extension == "apk"
+    val canUseUniversal get() = source?.identity?.optBoolean("isSplit",true) == false && isSingleApk
     val universalSummary get() = reportSummary?.optJSONObject("universal")
     private val availableUniversal: Set<String> get() {
         val categories = universalSummary?.optJSONArray("categories") ?: return emptySet()
@@ -132,7 +132,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             ?.optString("approvedSHA","")?.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
     var gisOptions by mutableStateOf(GisOptions())
         private set
-    val isGis get() = !universalMode && profile?.id == "ru.dublgis.dgismobile" && imported?.extension == "apk"
+    val isGis get() = !universalMode && profile?.id == "ru.dublgis.dgismobile" && isSingleApk
     val gisDynamicSHA get() = reportSummary?.takeIf { report?.optBoolean("analysisOnly") == true }
         ?.optString("gisDynamicSHA","")?.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
     val gisFixed get() = source?.let { it.knownBuild || it.supportedNative } == true
@@ -148,7 +148,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             report = null; reportSummary = null; resetProgress(); status = ""
         }
     }
-    val canAnalyzeDEX get() = ready && !locked && canUseUniversal
+    val canAnalyzeDEX get() = ready && !locked && canUseUniversal && imported?.extension == "apk"
     val canAnalyze get() = ready && !locked && (if (universalMode) canUseUniversal else profile != null && selected.isNotEmpty())
     val canModify get() = canAnalyze && (!universalMode || (approvedUniversalSHA != null &&
         universalCategories.isNotEmpty() && availableUniversal.containsAll(universalCategories))) &&
@@ -178,15 +178,18 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     val locked get() = busy || selectionBusy
     private var imported: File? = null
+    private val isSingleApk get() = imported?.let { it.extension == "apk" || it.name.endsWith(".apk.zip") } == true
+    private val outputExtension get() = if (imported?.extension == "apks") "apks" else "apk"
     private var sourceUri: Uri? = null
     private var output by mutableStateOf<File?>(null)
     val hasOutput get() = output != null
     private var outputSaved by mutableStateOf(false)
     val hasUnsavedOutput get() = hasOutput && !outputSaved
     val outputName: String get() {
-        val suffix = imported?.extension ?: "apk"
-        val stem = source?.name?.substringBeforeLast('.')?.take(100)?.replace(Regex("[^\\p{L}\\p{N}._-]"), "_")?.ifBlank { "VK-Patch" } ?: "VK-Patch"
-        return "$stem-patched.$suffix"
+        val name = source?.name
+        val stem = if (name?.endsWith(".apk.zip", ignoreCase = true) == true) name.dropLast(8) else name?.substringBeforeLast('.')
+        val safeStem = stem?.take(100)?.replace(Regex("[^\\p{L}\\p{N}._-]"), "_")?.ifBlank { "VK-Patch" } ?: "VK-Patch"
+        return "$safeStem-patched.$outputExtension"
     }
     private fun discardOutput() {
         savePrompt = false
@@ -402,8 +405,8 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                     val resolver = getApplication<Application>().contentResolver
                     val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                         ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "input.apk"
-                    val extension = name.substringAfterLast('.', "").lowercase()
-                    require(extension in listOf("apk", "apks")) { "Выберите APK или APKS." }
+                    val extension = if (name.endsWith(".apk.zip", ignoreCase = true)) "apk.zip" else name.substringAfterLast('.', "").lowercase()
+                    require(extension in listOf("apk", "apks", "apk.zip")) { "Выберите APK, APKS или .apk.zip." }
                     val dir = File(cache, "imported").apply { check(isDirectory || mkdirs()) }
                     val file = File(dir, UUID.randomUUID().toString() + "." + extension)
                     next = file
@@ -534,7 +537,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                     if (modify) {
                         val folder = File(cache,"verified-results")
                         check(folder.isDirectory || folder.mkdirs())
-                        target = File(folder,UUID.randomUUID().toString()+"."+input.extension)
+                        target = File(folder, UUID.randomUUID().toString() + "." + outputExtension)
                         check(!target!!.exists())
                     }
                     NativeCore.run(cache, getApplication<Application>().filesDir, input, selection, target, workerLimit, compatibleOnly, universal, categories, approval, advanced, binaryDEXOnly = binaryDEXOnly) { event ->

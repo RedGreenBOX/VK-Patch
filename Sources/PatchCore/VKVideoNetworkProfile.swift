@@ -56,7 +56,7 @@ enum VKVideoNetworkProfile {
         return r
     }()
 
-    static func replacement(rule: PrivacyProfile.Rule, isStatic: Bool, instructions: [String]) -> [String]? {
+    static func replacement(rule: PrivacyProfile.Rule, isStatic: Bool, instructions: [String], actualOwner: String? = nil) -> [String]? {
         let calls = Set(instructions.compactMap { line -> String? in
             guard line.hasPrefix("invoke-"), let range = line.range(of: "}, ") else { return nil }
             return String(line[range.upperBound...])
@@ -69,11 +69,21 @@ enum VKVideoNetworkProfile {
         }
         switch rule.action {
         case .videoEmptyAdResponse:
-            guard rule.owner == fetchOwner, !isStatic, Set(fetchCalls).isSubset(of: calls),
+            let current = actualOwner == VKVideo58126Profile.fetchOwner
+            let factory = current ? VKVideo58126Profile.optionalFactory : optionalFactory
+            let required = current ? [
+                "Lokhttp3/internal/connection/e;->execute()Lokhttp3/e0;", "Lokhttp3/e0;->o()Z",
+                "Lorg/json/JSONObject;->optJSONArray(Ljava/lang/String;)Lorg/json/JSONArray;",
+                "Lk83/w$a;-><init>(Ly83/q;Ljava/util/ArrayList;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;)V", factory
+            ] : fetchCalls
+            guard rule.owner == fetchOwner, !isStatic, Set(required).isSubset(of: calls),
                   hasStrings(fetchStrings), instructions.contains(where: { $0.hasPrefix("return-object ") }) else { return nil }
-            return ["    invoke-static {}, \(optionalFactory)", "    move-result-object v0", "    return-object v0"]
+            return ["    invoke-static {}, \(factory)", "    move-result-object v0", "    return-object v0"]
         case .videoEmptyAdTracking:
-            guard rule.owner == adsService, isStatic, Set(trackingCalls).isSubset(of: calls),
+            let required = actualOwner == VKVideo58126Profile.adsService ? trackingCalls.map {
+                $0.replacingOccurrences(of: "Lqt/e;->V(Lqt/e;)", with: "Lqt/k;->V(Lqt/k;)")
+            } : trackingCalls
+            guard rule.owner == adsService, isStatic, Set(required).isSubset(of: calls),
                   hasStrings(trackingStrings),
                   instructions.contains(where: { $0.hasPrefix("sget-object ") && $0.hasSuffix(", " + emptyCompletable) }) else { return nil }
             return ["    sget-object v0, \(emptyCompletable)", "    return-object v0"]

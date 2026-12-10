@@ -7,7 +7,8 @@ enum MusicLimitProfile {
     static let owner = "Lxsna/dq61;"
     static let alternateOwner = "Lxsna/r971;"
     static let newestOwner = "Lxsna/lw61;"
-    static let owners = [owner, alternateOwner, newestOwner]
+    static let currentOwner = "Lxsna/n971;"
+    static let owners = [owner, alternateOwner, newestOwner, currentOwner]
     static let signature = "j(Lorg/json/JSONObject;)V"
     static let ruleID = owner + "->" + signature + "#audio_background_limit"
     static func transform(cls: String, signature: String, modifiers: [String], body: [String]) -> [String]? {
@@ -40,6 +41,9 @@ enum MusicLimitProfile {
         case newestOwner:
             setting = "sget-object v9, Lxsna/lw61;->S:Lxsna/gbx;"
             store = "invoke-virtual {v0, v9, v8}, Lxsna/gqn;->f(Lxsna/zax;Ljava/lang/Object;)V"
+        case currentOwner:
+            setting = "sget-object v9, Lxsna/n971;->S:Lxsna/jfx;"
+            store = "invoke-virtual {v0, v9, v8}, Lxsna/utn;->f(Lxsna/cfx;Ljava/lang/Object;)V"
         default: return nil
         }
         let box = "invoke-static {v8}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;"

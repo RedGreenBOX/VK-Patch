@@ -12,7 +12,10 @@ import Foundation
     public var selected = Set<Patch>() { willSet { stateWillChange() } }
     public var universalAdMode = false { willSet { stateWillChange() } }
     public var universalCategories: Set<UniversalModification> = [] { willSet { stateWillChange() } }
-    public var canUseUniversalAds: Bool { identity?.isSplit == false && input?.pathExtension.lowercased() == "apk" }
+    public var canUseUniversalAds: Bool {
+        guard identity?.isSplit == false, let input else { return false }
+        return input.pathExtension.lowercased() == "apk" || APKZipInput.matches(input)
+    }
     public var approvedAdSHA: String? {
         guard let report, report.analysisOnly, let ads = report.universalAds, ads.canApply else { return nil }
         let available = Set((ads.modifications ?? []).filter { $0.available > 0 }.map(\.category))
@@ -194,13 +197,15 @@ import Foundation
             defer { busy = false }
             do {
                 let isPackageSet = url.pathExtension.lowercased() == "apks"
+                let wrappedAPK = APKZipInput.matches(url)
                 let settings = tools, runtime = self.runtime
                 let (info, packagePreview) = try await Task.detached(priority: .userInitiated) { () throws -> (APKIdentity, APKPresentation?) in
                     if isPackageSet { return try APKPresentation.preparePackageSet(url, tools: settings, runtime: runtime) }
+                    if wrappedAPK { return try APKPresentation.prepareWrappedAPK(url, tools: settings, runtime: runtime) }
                     return (try APKInspector.identify(url), nil)
                 }.value
                 identity = info
-                if isPackageSet {
+                if isPackageSet || wrappedAPK {
                     apkPresentation = packagePreview
                 } else {
                     presentationTask = Task {

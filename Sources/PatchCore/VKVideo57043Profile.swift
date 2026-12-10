@@ -28,12 +28,12 @@ enum VKVideo57043Profile {
         "Lnp/b;->h()V"
     ]
     static func clearBanner(owner: String, instructions: [String]) -> [String]? {
-        guard owner == banner else { return nil }
+        guard owner == banner || owner == VKVideo58126Profile.banner else { return nil }
         let calls = Set(instructions.compactMap { line -> String? in
             guard line.hasPrefix("invoke-"), let range = line.range(of: "}, ") else { return nil }
             return String(line[range.upperBound...])
         })
-        guard Set(bannerCalls).isSubset(of: calls),
+        guard bannerCalls.allSatisfy({ calls.contains($0.replacingOccurrences(of: banner + "->", with: owner + "->")) }),
               ["request_id", "video_id", "device_id", "user_id"].allSatisfy({ value in
                   instructions.contains { line in
                       (line.hasPrefix("const-string ") || line.hasPrefix("const-string/jumbo ")) &&
@@ -42,7 +42,7 @@ enum VKVideo57043Profile {
               }) else { return nil }
         // The original method calls a() to cancel/clear the previous banner.
         // a() emits the existing no-banner state when a request is active.
-        return ["    invoke-virtual {p0}, \(banner)->a()V", "    return-void"]
+        return ["    invoke-virtual {p0}, \(owner)->a()V", "    return-void"]
     }
 
     static let rules: [PrivacyProfile.Rule] = {

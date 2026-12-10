@@ -323,6 +323,10 @@ public enum CoreAPI {
                 let (info, value) = try APKPresentation.preparePackageSet(url, tools: tools, runtime: runtime)
                 identity = info
                 preview = value.map(Preview.init)
+            } else if APKZipInput.matches(url) {
+                let (info, value) = try APKPresentation.prepareWrappedAPK(url, tools: tools, runtime: runtime)
+                identity = info
+                preview = value.map(Preview.init)
             } else {
                 let info = try APKInspector.identify(url)
                 identity = info
@@ -335,15 +339,19 @@ public enum CoreAPI {
             guard let input = request.input, !input.isEmpty, !input.contains("\0"),
                   runtime.isToolAvailable(runtime.unzip) else { throw PatchError("ZIP verification tool unavailable") }
             let url = URL(fileURLWithPath: input)
-            _ = try APKArchive.read(url, requireCaseInsensitivePaths: false,
-                content: url.pathExtension.lowercased() == "apks" ? .packageSet : .resourceSplit)
             let workspace = try runtime.workspaces.create(base: runtime.workspaceBase)
             defer { _ = workspace.cleanup() }
-            _ = try runtime.runner.execute(runtime.unzip, ["-tq", url.path],
-                log: workspace.root.appendingPathComponent("archive-check.log"), temporaryDirectory: workspace.root,
-                captureOutput: false) { text in
-                    progress(Progress(Event(step: 0, total: 1, message: text, kind: .output)))
-                }
+            func check(_ archive: URL) throws {
+                _ = try APKArchive.read(archive, requireCaseInsensitivePaths: false,
+                    content: archive.pathExtension.lowercased() == "apks" ? .packageSet : .resourceSplit)
+                _ = try runtime.runner.execute(runtime.unzip, ["-tq", archive.path],
+                    log: workspace.root.appendingPathComponent("archive-check.log"), temporaryDirectory: workspace.root,
+                    captureOutput: false) { text in
+                        progress(Progress(Event(step: 0, total: 1, message: text, kind: .output)))
+                    }
+            }
+            if APKZipInput.matches(url) { try APKZipInput.withExtracted(url, runtime: runtime, use: check) }
+            else { try check(url) }
             try runtime.checkCancellation()
             progress(Progress(Event(step: 1, total: 1, message: "Проверка CRC завершена.")))
         case "gpuCheck":
@@ -357,9 +365,7 @@ public enum CoreAPI {
         case "identify":
             guard let input = request.input, !input.isEmpty, !input.contains("\0") else { throw PatchError("Missing or invalid input path") }
             let url = URL(fileURLWithPath: input)
-            if url.pathExtension.lowercased() == "apks" {
-                identity = try APKPackageSet.withExtracted(url, workspaceBase: runtime.workspaceBase, workspaces: runtime.workspaces) { $0.presentationIdentity }
-            } else { identity = try APKInspector.identify(url) }
+            identity = try APKInspector.identify(url, runtime: runtime)
         case "profiles":
             profiles = ApplicationProfile.allCases.map { p in
                 Profile(package: p.rawValue, title: p.title,

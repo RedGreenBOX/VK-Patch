@@ -403,7 +403,9 @@ public enum Engine {
             self.newsPostAccessor = selected.contains(.vkRecommendations) ? newsPostAccessor : nil
             self.tabbarAccessor = selected.contains(.vkClips) ? tabbarAccessor : nil
             var identities = Set(PrivacyProfile.rules.filter { selected.contains($0.patch) }.map(\.id))
-            identities.formUnion(VK62293Aliases.identities(selected: selected))
+            identities.formUnion(PrivacyProfile.aliases.compactMap { identity, target in
+                PrivacyProfile.byID[target].map { selected.contains($0.patch) } == true ? identity : nil
+            })
             if VKDesignProfile.mode(selected) != nil { identities.formUnion(VKDesignProfile.scanSites) }
             if selected.contains(.localMusicLimit) {
                 identities.formUnion(MusicLimitProfile.owners.map { $0 + "->" + MusicLimitProfile.signature })
@@ -467,10 +469,10 @@ public enum Engine {
             declaration = source.components(separatedBy: "\n").first { $0.trimmingCharacters(in: .whitespaces).hasPrefix(".class ") }
         }
         let scanChannelClips = selected.contains(.vkClips) && source.contains(VKFeatureRules.channelClipsField)
-        guard let declaration, let cls = declaration.split(whereSeparator: \.isWhitespace).last.map(String.init),
-              plan.includesClass(cls) || plan.scanPopups || scanChannelClips else { return (source, []) }
+        guard let declaration, let cls = declaration.split(whereSeparator: \.isWhitespace).last.map(String.init) else { return (source, []) }
+        let discoverChronology = plan.scanSmartFeed && VKChronology62293.canDiscover(in: source, owner: cls)
         let popupRules = plan.scanPopups ? VKFeatureRules.rules.filter { source.contains($0.preference) } : []
-        guard !popupRules.isEmpty || plan.includesClass(cls) || scanChannelClips else { return (source, []) }
+        guard !popupRules.isEmpty || plan.includesClass(cls) || scanChannelClips || discoverChronology else { return (source, []) }
         let lines = source.components(separatedBy: "\n")
         var out: [String] = [], hits: [Hit] = [], i = 0
         out.reserveCapacity(lines.count)
@@ -479,7 +481,7 @@ public enum Engine {
             guard header.hasPrefix(".method "), let end = lines[(i+1)...].firstIndex(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == ".end method" }) else { out.append(lines[i]); i += 1; continue }
             let words = header.split(whereSeparator: { $0.isWhitespace }).map(String.init)
             let sig = words.last ?? ""
-            let includesMethod = plan.includesMethod(cls: cls, signature: sig)
+            let includesMethod = plan.includesMethod(cls: cls, signature: sig) || discoverChronology
             guard includesMethod || !popupRules.isEmpty || scanChannelClips else {
                 out += lines[i...end]
                 i = end + 1
@@ -505,9 +507,9 @@ public enum Engine {
                 continue
             }
             if selected.contains(.vkSmartFeed),
-               let replacement = VKChronology62293.transform(cls: cls, signature: sig, modifiers: words, body: Array(body)) {
-                out += [lines[i]] + replacement + [lines[end]]
-                hits.append(Hit(patch: .vkSmartFeed, file: file, target: cls + "->" + sig, ruleID: VKChronology62293.id(cls + "->" + sig)))
+               let match = VKChronology62293.match(cls: cls, signature: sig, modifiers: words, body: Array(body)) {
+                out += [lines[i]] + match.replacement + [lines[end]]
+                hits.append(Hit(patch: .vkSmartFeed, file: file, target: cls + "->" + sig, ruleID: match.ruleID))
                 i = end + 1
                 continue
             }

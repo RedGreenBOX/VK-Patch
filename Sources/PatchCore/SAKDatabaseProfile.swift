@@ -54,17 +54,18 @@ enum SAKDatabaseProfile {
         let reg = registers.trimmingCharacters(in: .whitespacesAndNewlines)
         let references = refs(code)
         let actual = actualOwner ?? rule.owner
-        guard actual == database || actual == "Lxsna/stp;" || actual == "Lxsna/lrp;" else { return nil }
         let actualBatch: String
+        let mapMethod: String
         switch actual {
-        case "Lxsna/stp;": actualBatch = "Lxsna/szz0;"
-        case "Lxsna/lrp;": actualBatch = "Lxsna/pqz0;"
-        default: actualBatch = batch
+        case "Lxsna/osp;": (actualBatch, mapMethod) = ("Lxsna/gzz0;", "n")
+        case "Lxsna/stp;": (actualBatch, mapMethod) = ("Lxsna/szz0;", "n")
+        case "Lxsna/lrp;": (actualBatch, mapMethod) = ("Lxsna/pqz0;", "m")
+        case database: (actualBatch, mapMethod) = (batch, "m")
+        default: return nil
         }
         let actualEmpty = actualBatch + "-><init>(ILjava/util/ArrayList;Ljava/util/ArrayList;)V"
         let actualReaderCalls = readerCalls.map { reference in
-            if actual == database { return reference }
-            return reference.replacingOccurrences(of: database + "->m(", with: actual + (actual == "Lxsna/stp;" ? "->n(" : "->m("))
+            reference.replacingOccurrences(of: database + "->m(", with: actual + "->" + mapMethod + "(")
                 .replacingOccurrences(of: batch, with: actualBatch)
         }
         let blocked: [String]

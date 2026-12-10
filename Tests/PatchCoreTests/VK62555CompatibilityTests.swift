@@ -50,6 +50,25 @@ final class VK62555CompatibilityTests: XCTestCase {
 
 
 extension VK62555CompatibilityTests {
+    func testRenamedFeedRequestUsesStableEndpointAndWriterContract() throws {
+        let request = "Lxsna/testRequest;"
+        let writer = "invoke-static/range {p1 .. p6}, \(request)->put(\(request)Ljava/lang/String;Ljava/lang/String;III)V"
+        let signature = "lookup" + VKChronology62293.newestGeneratedSignature("Feed").replacingOccurrences(of: "Lxsna/gy40;", with: request)
+        let body = [".locals 6", "new-instance v0, " + request, "const-string v3, \"newsfeed.getFeed\"",
+                    "invoke-direct {v0, v3, v1, v2}, \(request)-><init>(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V",
+                    "move-object p1, v0", "const-string p2, \"forced_feed_type\"", "const/4 p4, 0x0",
+                    "move-object/from16 p3, p14", writer, "const-string p2, \"feed_type\"", "const/4 p4, 0x0",
+                    "move-object/from16 p3, p15", writer, "return-object p1"]
+        let match = try XCTUnwrap(VKChronology62293.match(cls: "Lxsna/testOwner;", signature: signature, modifiers: ["public"], body: body))
+        XCTAssertTrue(VKChronology62293.sites.map(VKChronology62293.id).contains(match.ruleID))
+        XCTAssertEqual(match.replacement.filter { $0 == "    const-string/jumbo p3, \"recent\"" }.count, 2)
+        let changedEndpoint = body.map { $0.replacingOccurrences(of: "newsfeed.getFeed", with: "newsfeed.search") }
+        XCTAssertNil(VKChronology62293.match(cls: "Lxsna/testOwner;", signature: signature, modifiers: ["public"], body: changedEndpoint))
+        let missing = CompatibilityCatalog.assess(selected: [.vkSmartFeed], hits: [], candidates: [], profile: .vk, versionCode: "99999")[0]
+        XCTAssertEqual(missing.expected, 5)
+        XCTAssertFalse(missing.ready)
+    }
+
     func testNewestChronologyCanonicalIDsAndStrictMissing() {
         XCTAssertEqual(VKChronology62293.newestSites.count, 5)
         for (alias, canonical) in VKChronology62293.newestSites {

@@ -11,11 +11,14 @@ enum ZIPEntryLocator {
         let offset: UInt64
     }
 
-    static func locate(_ handle: FileHandle, name: String) throws -> Entry {
-        let invalid = PatchError("Повреждённая или неподдерживаемая запись ZIP: \(name).")
-        let requested = Data(name.utf8)
-        guard !requested.isEmpty, requested.count <= 65_535, !name.hasSuffix("/"),
-              !name.contains("\0") else { throw invalid }
+    /// A nil name selects the sole APK in a .apk.zip wrapper.
+    static func locate(_ handle: FileHandle, name: String?) throws -> Entry {
+        let invalid = PatchError("Повреждённая или неподдерживаемая запись ZIP: \(name ?? "единственный APK в корне архива").")
+        let requested = name.map { Data($0.utf8) }
+        if let name, let requested {
+            guard !requested.isEmpty, requested.count <= 65_535, !name.hasSuffix("/"),
+                  !name.contains("\0") else { throw invalid }
+        }
         func read(_ offset: UInt64, _ count: Int) throws -> Data {
             try handle.seek(toOffset: offset)
             let data = try handle.read(upToCount: count) ?? Data()
@@ -41,6 +44,7 @@ enum ZIPEntryLocator {
               Int(u16(tail,end+8)) == count, count > 0, count < 65_535,
               directorySize <= 64*1024*1024,
               directoryOffset+directorySize <= tailStart+UInt64(end) else { throw invalid }
+        if name == nil, count != 1 { throw PatchError("Архив .apk.zip должен содержать один файл APK.") }
         let directory = try read(directoryOffset,Int(directorySize))
         var result: Entry?, pos = 0
         for _ in 0..<count {
@@ -49,7 +53,15 @@ enum ZIPEntryLocator {
             let next = pos+46+n+extra+comment
             guard n > 0, next <= directory.count else { throw invalid }
             defer { pos = next }
-            guard directory[(pos+46)..<(pos+46+n)].elementsEqual(requested) else { continue }
+            let rawName = directory[(pos+46)..<(pos+46+n)]
+            if let requested {
+                guard rawName.elementsEqual(requested) else { continue }
+            } else {
+                // Older ZIP tools store names in local code pages. The name
+                // is used only for validation; extraction has a fixed path.
+                guard n > 4, String(decoding: rawName.suffix(4), as: UTF8.self).lowercased() == ".apk",
+                      !rawName.contains(where: { $0 < 32 || $0 == 127 || $0 == 47 || $0 == 58 || $0 == 92 }) else { throw invalid }
+            }
             let flags = u16(directory,pos+8), method = u16(directory,pos+10)
             let crc = u32(directory,pos+16), compressed = u32(directory,pos+20), size = u32(directory,pos+24)
             let local = UInt64(u32(directory,pos+42))
@@ -65,7 +77,7 @@ enum ZIPEntryLocator {
             guard u32(header,0) == 0x04034b50, u16(header,6) == flags,
                   u16(header,8) == method, nameLength == n,
                   dataOffset <= directoryOffset, UInt64(compressed) <= directoryOffset-dataOffset,
-                  try read(local+30,nameLength) == requested else { throw invalid }
+                  try read(local+30,nameLength).elementsEqual(rawName) else { throw invalid }
             let localCRC = u32(header,14), localCompressed = u32(header,18), localSize = u32(header,22)
             if flags & 8 == 0 {
                 guard localCRC == crc, localCompressed == compressed, localSize == size else { throw invalid }

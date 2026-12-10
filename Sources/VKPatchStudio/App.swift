@@ -31,7 +31,7 @@ import PatchCore
 
     func choose() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = ["apk", "apks"].map { UTType(filenameExtension: $0) ?? .data }
+        panel.allowedContentTypes = ["apk", "apks"].map { UTType(filenameExtension: $0) ?? .data } + [.zip]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -267,7 +267,7 @@ struct ContentView: View {
             if isWelcome {
                 VStack(spacing: 12) {
                     StudioWordmark()
-                    Text("Выберите или перетащите APK или APKS").font(.title2.weight(.semibold))
+                    Text("Выберите или перетащите APK, APKS или .apk.zip").font(.title2.weight(.semibold))
                     Text("ВКонтакте, VK Видео, 2ГИС и MAX").font(.callout).foregroundStyle(.secondary)
                     Button("Открыть файл…") { model.choose() }
                         .buttonStyle(StudioPrimaryStyle()).disabled(model.busy || model.checkingTools)
@@ -303,7 +303,7 @@ struct ContentView: View {
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(dropTarget ? Color.accentColor : Color.clear, lineWidth: 2))
         .dropDestination(for: URL.self) { urls, _ in
             guard !model.busy, !model.checkingTools, urls.count == 1, let url = urls.first, url.isFileURL,
-                  ["apk", "apks"].contains(url.pathExtension.lowercased()) else { return false }
+                  APKInspector.acceptsInput(url) else { return false }
             model.load(url)
             return true
         } isTargeted: { dropTarget = $0 && !model.busy && !model.checkingTools }

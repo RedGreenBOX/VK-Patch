@@ -76,12 +76,18 @@ do {
         try writeJSON(RuleCatalog.entries)
         exit(0)
     }
-    guard (2...3).contains(args.count), ["decoded", "apk"].contains(args[0]) else {
-        fail("Usage: VKPatchAudit dex <apk> | identify <apk|apks> | catalog | max-rebuild <source.apk> <new.apk> <patch,patch> | max-verify <source.apk> <candidate.apk> <patch,patch> | max-methods <apk> | compare-signatures <source.apk> <candidate.apk> | ads <apk> | decoded <directory> [patch,patch] | apk <file> [patch,patch]")
+    let command = args.first ?? ""
+    let selectionIndex: Int
+    switch command {
+    case "decoded", "apk": selectionIndex = 2
+    case "decoded-apk", "rebuild": selectionIndex = 3
+    default: fail(usage)
     }
+    guard args.count == selectionIndex || args.count == selectionIndex + 1 else { fail(usage) }
+    let autoSelect = args.count == selectionIndex
     let patches: Set<Patch>
-    if args.count == 3 {
-        let names = args[2].split(separator: ",", omittingEmptySubsequences: false)
+    if !autoSelect {
+        let names = args[selectionIndex].split(separator: ",", omittingEmptySubsequences: false)
         let resolved = names.compactMap { Patch(rawValue: String($0)) }
         guard !resolved.isEmpty, resolved.count == names.count else {
             fail("Unknown or empty patch selection.")
@@ -92,15 +98,23 @@ do {
     }
     let source = URL(fileURLWithPath: args[1])
     let report: Report
-    if args[0] == "decoded" {
-        report = try Engine.inspect(root: source, selected: patches, analysisOnly: true, autoSelect: args.count == 2)
+    if command == "decoded" || command == "decoded-apk" {
+        let identity = command == "decoded-apk" ? try APKInspector.identify(URL(fileURLWithPath: args[2])) : nil
+        report = try Engine.inspect(root: source, selected: patches, analysisOnly: true, autoSelect: autoSelect,
+                                    identity: identity, preserveResources: identity != nil)
     } else {
-        report = try Pipeline.run(input: source, output: nil, selected: patches, tools: Tools.discover(), autoSelect: args.count == 2) { event in
+        let output = command == "rebuild" ? URL(fileURLWithPath: args[2]) : nil
+        report = try Pipeline.run(input: source, output: output, selected: patches, tools: Tools.discover(), autoSelect: autoSelect) { event in
             FileHandle.standardError.write(Data(("[\(event.step)/\(event.total)] \(event.message)\n").utf8))
         }
     }
-    try writeJSON(AuditOutput(compatible: report.canApply, report: report))
-    exit(report.canApply ? 0 : 2)
+    let passed = command == "rebuild" ? report.canPublish : report.canApply
+    try writeJSON(AuditOutput(compatible: passed, report: report))
+    exit(passed ? 0 : 2)
 } catch {
     fail(error.localizedDescription)
+}
+
+private var usage: String {
+    "Usage: VKPatchAudit dex <apk> | identify <apk|apks|apk.zip> | catalog | rebuild <input> <output> [patch,patch] | decoded-apk <directory> <source> [patch,patch] | decoded <directory> [patch,patch] | apk <file> [patch,patch] | ads <apk> | max-rebuild <source.apk> <new.apk> <patch,patch> | max-verify <source.apk> <candidate.apk> <patch,patch> | max-methods <apk> | compare-signatures <source.apk> <candidate.apk>"
 }

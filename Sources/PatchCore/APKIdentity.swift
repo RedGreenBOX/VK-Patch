@@ -13,10 +13,19 @@ public struct APKIdentity: Sendable, Equatable, Codable {
 
 public enum APKInspector {
     static let maxManifestBytes = 8 * 1024 * 1024
-    public static func identify(_ input: URL) throws -> APKIdentity {
-        if input.pathExtension.lowercased() == "apks" {
-            return try APKPackageSet.withExtracted(input) { $0.presentationIdentity }
+    public static func acceptsInput(_ input: URL) -> Bool {
+        ["apk", "apks"].contains(input.pathExtension.lowercased()) || APKZipInput.matches(input)
+    }
+
+    public static func identify(_ input: URL, runtime: PatchRuntime = .desktop) throws -> APKIdentity {
+        if APKZipInput.matches(input) {
+            return try APKZipInput.withExtracted(input, runtime: runtime) { try parse(readManifest($0)) }
         }
+        if input.pathExtension.lowercased() == "apks" {
+            return try APKPackageSet.withExtracted(input, workspaceBase: runtime.workspaceBase,
+                                                   workspaces: runtime.workspaces) { $0.presentationIdentity }
+        }
+        guard acceptsInput(input) else { throw PatchError("Выберите APK, APKS или .apk.zip.") }
         return try parse(readManifest(input))
     }
 

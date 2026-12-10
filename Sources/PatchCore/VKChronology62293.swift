@@ -32,12 +32,68 @@ enum VKChronology62293 {
     private static let stringWrite = "Lxsna/aiu0;->S(Ljava/lang/String;Ljava/lang/String;)V"
     private static let generatedWrite = "Lxsna/u350;->n(Lxsna/u350;Ljava/lang/String;Ljava/lang/String;III)V"
 
+    static func canDiscover(in source: String, owner: String) -> Bool {
+        owner.hasPrefix("Lxsna/") && (source.contains("\"newsfeed_is_top\"") || (source.contains("\"forced_feed_type\"") && source.contains("\"newsfeed.getFeed")))
+    }
+
+    /// Resolve a renamed request by its typed method, endpoint and writer.
+    private static func discover(signature: String, body: [String]) -> (site: String, writer: String?)? {
+        if signature.hasSuffix("()Z") { return (preference, nil) }
+        guard let start = signature.firstIndex(of: "("), let end = signature.lastIndex(of: ")") else { return nil }
+        let parameters = signature[start...end]
+        let result = String(signature[signature.index(after: end)...])
+        let oldCode = VK62209Profile.instructions(body)
+        let isConstructor = signature.hasPrefix("<init>(Ljava/lang/String;ILjava/lang/Boolean;Lorg/json/JSONObject;Lxsna/") && signature.hasSuffix(";Z)V")
+        if isConstructor {
+            let prefix = "invoke-direct {p0, v0}, "
+            let suffix = "-><init>(Ljava/lang/String;)V"
+            let endpoints = legacy.compactMap { site, name -> (String, String)? in
+                let pair = oldCode.indices.dropLast().filter {
+                    oldCode[$0].hasSuffix(", \"" + name + "\"") && oldCode[$0+1].hasPrefix(prefix + "Lxsna/") && oldCode[$0+1].hasSuffix(suffix)
+                }
+                guard pair.count == 1, let i = pair.first else { return nil }
+                return (site, String(oldCode[i+1].dropFirst(prefix.count).dropLast(suffix.count)))
+            }
+            guard endpoints.count == 1, let (site, owner) = endpoints.first else { return nil }
+            let writers = Set(oldCode.compactMap { line -> String? in
+                guard line.hasPrefix("invoke-virtual {p0, p1, v1}, " + owner + "->"),
+                      line.hasSuffix("(Ljava/lang/String;Ljava/lang/String;)V") else { return nil }
+                return String(line.dropFirst("invoke-virtual {p0, p1, v1}, ".count))
+            })
+            return writers.count == 1 ? (site, writers.first) : nil
+        }
+        guard result.hasPrefix("Lxsna/"), result.hasSuffix(";"), oldCode.contains("new-instance v0, " + result),
+              oldCode.contains("move-object p1, v0"), oldCode.contains("return-object p1") else { return nil }
+        for variant in ["Feed", "FeedExp"] {
+            let type = generatedSignature(variant)
+            let endpoint = "newsfeed.get" + variant
+            guard parameters == type.prefix(through: type.lastIndex(of: ")")!),
+                  let site = generated.first(where: { $0.value == endpoint })?.key,
+                  oldCode.indices.dropLast().contains(where: {
+                      oldCode[$0].hasSuffix(", \"" + endpoint + "\"") &&
+                          oldCode[$0+1].hasPrefix("invoke-direct {v0, v3, v1, v2}, " + result + "-><init>(Ljava/lang/String;")
+                  }) else { continue }
+            let prefix = "invoke-static/range {p1 .. p6}, "
+            let writers = Set(oldCode.compactMap { line -> String? in
+                guard line.hasPrefix(prefix + result + "->"), line.hasSuffix("(" + result + "Ljava/lang/String;Ljava/lang/String;III)V") else { return nil }
+                return String(line.dropFirst(prefix.count))
+            })
+            if writers.count == 1 { return (site, writers.first) }
+        }
+        return nil
+    }
+
     static func transform(cls: String, signature: String, modifiers: [String], body: [String]) -> [String]? {
+        match(cls: cls, signature: signature, modifiers: modifiers, body: body)?.replacement
+    }
+
+    static func match(cls: String, signature: String, modifiers: [String], body: [String]) -> (ruleID: String, replacement: [String])? {
         let actualSite = cls + "->" + signature
         let newest = newestSites[actualSite] != nil
-        let site = newestSites[actualSite] ?? actualSite
-        let stringWrite = newest ? "Lxsna/n9u0;->V(Ljava/lang/String;Ljava/lang/String;)V" : Self.stringWrite
-        let generatedWrite = newest ? "Lxsna/gy40;->m(Lxsna/gy40;Ljava/lang/String;Ljava/lang/String;III)V" : Self.generatedWrite
+        let alternate = !scanSites.contains(actualSite) && cls.hasPrefix("Lxsna/") ? discover(signature: signature, body: body) : nil
+        let site = newestSites[actualSite] ?? alternate?.site ?? actualSite
+        let stringWrite = alternate?.writer ?? (newest ? "Lxsna/n9u0;->V(Ljava/lang/String;Ljava/lang/String;)V" : Self.stringWrite)
+        let generatedWrite = alternate?.writer ?? (newest ? "Lxsna/gy40;->m(Lxsna/gy40;Ljava/lang/String;Ljava/lang/String;III)V" : Self.generatedWrite)
         guard sites.contains(site), !modifiers.contains("abstract"), !modifiers.contains("native"),
               !modifiers.contains("synchronized"), !modifiers.contains("declared-synchronized") else { return nil }
         if site == preference {
@@ -51,7 +107,7 @@ enum VKChronology62293 {
                 "Landroid/content/SharedPreferences;->getBoolean(Ljava/lang/String;Z)Z",
                 "Ljava/lang/Boolean;->booleanValue()Z"]
             guard required.allSatisfy({ marker in instructions.contains(where: { $0.hasSuffix(marker) }) }) else { return nil }
-            return ["    .locals 1"] + parsed.metadata + ["    const/4 v0, 0x0", "    return v0"]
+            return (id(site), ["    .locals 1"] + parsed.metadata + ["    const/4 v0, 0x0", "    return v0"])
         }
 
         // Retain labels, catch boundaries and parameter registers. Recognize
@@ -99,7 +155,7 @@ enum VKChronology62293 {
             }
             var result = body
             result[ops[pair+1].0] = "    const-string/jumbo v2, \"recent\""
-            return result
+            return (id(site), result)
         }
         if let endpoint = generated[site] {
             guard !modifiers.contains("static"), registerCount(6, 22), hasLiteral(endpoint) else { return nil }
@@ -123,7 +179,7 @@ enum VKChronology62293 {
             for (index, dest) in insertions.sorted(by: { $0.0 > $1.0 }) {
                 result.insert("    const-string/jumbo " + dest + ", \"recent\"", at: index+1)
             }
-            return result
+            return (id(site), result)
         }
         return nil
     }

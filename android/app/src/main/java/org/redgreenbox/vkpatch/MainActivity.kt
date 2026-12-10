@@ -440,7 +440,7 @@ private fun WelcomeScreen(model: StudioModel, choose: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 StudioBrandIcon(64.dp)
                 Wordmark()
-                Text("Выберите APK или APKS", style = MaterialTheme.typography.titleLarge,
+                Text("Выберите APK, APKS или .apk.zip", style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                 Text("ВКонтакте, VK Видео, 2ГИС, MAX и Яндекс Браузер",
                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,

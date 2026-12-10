@@ -1046,6 +1046,22 @@ extension PatchCoreTests {
         let package = ApplicationProfile.video.rawValue
         try binaryManifest(package: package).write(to: manifest)
         let base = try zip("base.apk", [manifest, dex])
+        let wrapped = try zip("local.APK.ZIP", [base])
+        // Simulate older ZIP programs using a non-UTF-8 filename in both headers.
+        var archiveBytes = try Data(contentsOf: wrapped)
+        let name = Data("base.apk".utf8)
+        let localName = try XCTUnwrap(archiveBytes.range(of: name))
+        let directoryName = try XCTUnwrap(archiveBytes.range(of: name, in: localName.upperBound..<archiveBytes.count))
+        archiveBytes[localName.lowerBound] = 0xff
+        archiveBytes[directoryName.lowerBound] = 0xff
+        try archiveBytes.write(to: wrapped)
+        XCTAssertEqual(try APKInspector.identify(wrapped), try APKInspector.identify(base))
+        XCTAssertEqual(OutputNaming.next(to: wrapped)?.lastPathComponent, "local-patched.apk")
+        let wrappedWithExtraFile = try zip("multiple.apk.zip", [base, manifest])
+        XCTAssertThrowsError(try APKInspector.identify(wrappedWithExtraFile))
+        archiveBytes[localName.lowerBound] = 0xfe
+        try archiveBytes.write(to: wrapped)
+        XCTAssertThrowsError(try APKInspector.identify(wrapped))
         try binaryManifest(package: package, split: true).write(to: manifest)
         let configuration = try zip("config.arm64_v8a.apk", [manifest])
         let archive = try zip("bundle.apks", [base, configuration])

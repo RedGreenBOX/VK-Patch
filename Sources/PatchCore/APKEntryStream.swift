@@ -41,12 +41,22 @@ enum APKEntryStream {
     /// No subprocess or temporary compressed copy is needed.
     static func extract(_ archive:URL,name:String,limit:UInt64,exactSize:UInt64? = nil,
                         write:(Data)throws->Void) throws {
-        let invalid = PatchError("Не удалось прочитать запись архива: \(name).")
+        try extractEntry(archive, name: name, limit: limit, exactSize: exactSize, write: write)
+    }
+
+    static func extractSingleAPK(_ archive: URL, prepare: (UInt64) throws -> Void, write: (Data) throws -> Void) throws {
+        try extractEntry(archive, name: nil, limit: 4 * 1024 * 1024 * 1024, prepare: prepare, write: write)
+    }
+
+    private static func extractEntry(_ archive: URL, name: String?, limit: UInt64, exactSize: UInt64? = nil,
+                                     prepare: (UInt64) throws -> Void = { _ in }, write: (Data) throws -> Void) throws {
+        let invalid = PatchError("Не удалось прочитать запись архива: \(name ?? "вложенный APK").")
         guard exactSize.map({ $0 <= limit }) ?? true else { throw invalid }
         let reader = try FileHandle(forReadingFrom: archive)
         defer { try? reader.close() }
         let entry = try ZIPEntryLocator.locate(reader, name: name)
         guard entry.size <= limit, exactSize.map({ $0 == entry.size }) ?? true else { throw invalid }
+        try prepare(entry.size)
         try reader.seek(toOffset: entry.offset)
         var remaining = entry.compressed, total: UInt64 = 0
         var crc: UInt32 = 0

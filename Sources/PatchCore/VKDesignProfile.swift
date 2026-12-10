@@ -9,6 +9,8 @@ enum VKDesignProfile {
     static let state = "Lcom/vk/core/ui/themes/a;"
     static let newestConfig = "Lxsna/sn70;"
     static let newestSelector = "Lxsna/tn70;"
+    static let currentConfig = "Lxsna/os70;"
+    static let currentSelector = "Lxsna/ps70;"
     static let selector = "Lxsna/au70;"
     static let preset = "Lcom/vk/toggle/data/LegoScreenPreset;"
     static let configSignature = "<init>(Ljava/util/List;ZZZZZ" + preset + "ZLjava/lang/Integer;ZZLjava/lang/Integer;)V"
@@ -25,7 +27,12 @@ enum VKDesignProfile {
         newestSelector + "->" + globalSignature: selector + "->" + globalSignature,
         newestSelector + "->" + selectionSignature: selector + "->" + selectionSignature
     ]
-    static let scanSites = sites.union(newestSites.keys)
+    private static let currentSites = [
+        currentConfig + "->" + configSignature: config + "->" + configSignature,
+        currentSelector + "->" + globalSignature: selector + "->" + globalSignature,
+        currentSelector + "->" + selectionSignature: selector + "->" + selectionSignature
+    ]
+    static let scanSites = sites.union(newestSites.keys).union(currentSites.keys)
 
     static func conflicts(_ selected: Set<Patch>) -> Bool {
         selected.contains(.vkOldDesign) && selected.contains(.vkNewDesign)
@@ -34,7 +41,9 @@ enum VKDesignProfile {
         guard !conflicts(selected) else { return nil }
         return selected.contains(.vkOldDesign) ? .vkOldDesign : selected.contains(.vkNewDesign) ? .vkNewDesign : nil
     }
-    static func id(_ patch: Patch, _ site: String) -> String { (newestSites[site] ?? site) + ":design:" + patch.rawValue }
+    static func id(_ patch: Patch, _ site: String) -> String {
+        (newestSites[site] ?? currentSites[site] ?? site) + ":design:" + patch.rawValue
+    }
 
     /// The complete trivial constructors are deliberately matched, including
     /// parameter order and field types. No arbitrary obfuscated field search.
@@ -62,7 +71,7 @@ enum VKDesignProfile {
         let value = enable ? "0x1" : "0x0"
         let reg = parsed.registers.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let isConfig = cls == config || cls == newestConfig
+        let isConfig = [config, newestConfig, currentConfig].contains(cls)
         if isConfig || cls == state {
             guard !modifiers.contains("static"), modifiers.contains("constructor") else { return nil }
             let types = isConfig ? configTypes : stateTypes
@@ -100,23 +109,23 @@ enum VKDesignProfile {
                 injected.map { "    " + $0 } + expected.dropFirst().map { "    " + $0 }
         }
 
-        guard (cls == selector || cls == newestSelector), modifiers.contains("static") else { return nil }
-        let activeConfig = cls == newestSelector ? newestConfig : config
+        guard [selector, newestSelector, currentSelector].contains(cls), modifiers.contains("static") else { return nil }
+        let activeConfig = cls == currentSelector ? currentConfig : (cls == newestSelector ? newestConfig : config)
         let requirements: [String]
         if signature == globalSignature {
             guard [".locals 3", ".registers 3"].contains(reg) else { return nil }
             requirements = [cls + "->h()Z", cls + "->a:" + cls,
                             cls + "->d(Z)Lcom/vk/toggle/b$d;", "Lcom/vk/core/apps/BuildInfo;->g:I",
                             cls + "->" + selectionSignature]
-        } else if cls == newestSelector {
-            // 62555 uses three parameter registers and new availability gates.
-            // Require every observed gate, both config flags, and control flow.
+        } else if cls != selector {
             guard signature == selectionSignature, [".locals 0", ".registers 3"].contains(reg) else { return nil }
+            let configGetter = cls == currentSelector ? "n" : "m"
+            let gates = cls == currentSelector ? ["Lxsna/jqx0;->A()Z", "Lxsna/gy70;->b()Z", "Lxsna/jqx0;->z()Z"] :
+                ["Lxsna/osf1;->v()Z", "Lxsna/lt70;->b()Z", "Lxsna/osf1;->u()Z"]
             requirements = [cls + "->f(Lcom/vk/toggle/b$d;IZ)Z",
-                            cls + "->m(Lcom/vk/toggle/b$d;I)" + activeConfig,
+                            cls + "->" + configGetter + "(Lcom/vk/toggle/b$d;I)" + activeConfig,
                             activeConfig + "->j:Z", activeConfig + "->k:Z",
-                            "Lcom/vk/core/apps/BuildInfo;->s()Z", "Lxsna/osf1;->v()Z",
-                            "Lxsna/lt70;->b()Z", "Lxsna/osf1;->u()Z"]
+                            "Lcom/vk/core/apps/BuildInfo;->s()Z"] + gates
         } else {
             guard signature == selectionSignature, [".locals 1", ".registers 4"].contains(reg) else { return nil }
             requirements = [selector + "->f(Lcom/vk/toggle/b$d;IZ)Z",
