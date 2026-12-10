@@ -99,6 +99,58 @@ class AndroidDexToolsTest {
         }
     }
 
+    @Test fun copiesUntouchedDexExactlyAndRebuildsOnlyChangedPartition() = temp { root ->
+        val input = File(root, "selective.apk")
+        val primary = makeDex(root, "Primary")
+        val secondary = makeDex(root, "Secondary")
+        ZipOutputStream(input.outputStream()).use { zip ->
+            entry(zip, "classes.dex", primary, true)
+            entry(zip, "classes2.dex", secondary)
+            entry(zip, "AndroidManifest.xml", byteArrayOf(3,0,8,0,8,0,0,0), true)
+        }
+        val framework = File(root, "framework").apply { mkdir() }
+        val decoded = File(root, "decoded")
+        val tools = AndroidDexTools()
+        tools.decode(input, decoded, framework, 1)
+        // The shared core stages an unchanged DEX and removes its Smali directory.
+        File(decoded, "classes.dex").writeBytes(primary)
+        assertTrue(File(decoded, "smali").deleteRecursively())
+        val changed = File(decoded, "smali_classes2/Secondary.smali")
+        val before = changed.readText()
+        assertTrue(before.contains("const/4 v0, 0x1"))
+        changed.writeText(before.replace("const/4 v0, 0x1", "const/4 v0, 0x2"))
+        val output = File(root, "rebuilt.apk")
+        tools.rebuild(decoded, output, framework, 1)
+        ZipFile(output).use { zip ->
+            fun read(name: String) = zip.getInputStream(zip.getEntry(name)).use { it.readBytes() }
+            assertArrayEquals(primary, read("classes.dex"))
+            assertEquals(ZipEntry.STORED, zip.getEntry("classes.dex").method)
+            val split = DexBackedDexFile(null, read("classes2.dex"))
+            val instruction = split.classes.single().methods.single().implementation!!.instructions.first()
+            assertEquals(2, (instruction as com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction).narrowLiteral)
+        }
+        assertArrayEquals(primary, File(decoded, "classes.dex").readBytes())
+    }
+
+    @Test fun rejectsAmbiguousRawAndSmaliPartition() = temp { root ->
+        val input = File(root, "ambiguous.apk")
+        val primary = makeDex(root, "Primary")
+        ZipOutputStream(input.outputStream()).use { zip ->
+            entry(zip, "classes.dex", primary)
+            entry(zip, "AndroidManifest.xml", byteArrayOf(3,0,8,0,8,0,0,0))
+        }
+        val framework = File(root, "framework").apply { mkdir() }
+        val decoded = File(root, "decoded")
+        val tools = AndroidDexTools()
+        tools.decode(input, decoded, framework, 1)
+        File(decoded, "classes.dex").writeBytes(primary)
+        val output = File(root, "rebuilt.apk")
+        assertThrows(IllegalArgumentException::class.java) {
+            tools.rebuild(decoded, output, framework, 1)
+        }
+        assertFalse(output.exists())
+    }
+
     @Test fun rejectsRawSmaliPathCollision() = temp { root ->
         val input = File(root, "bad.apk")
         val dex = makeDex(root, "Primary")

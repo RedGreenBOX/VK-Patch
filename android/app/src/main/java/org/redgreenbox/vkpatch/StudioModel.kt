@@ -173,6 +173,8 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     private var sourceUri: Uri? = null
     private var output by mutableStateOf<File?>(null)
     val hasOutput get() = output != null
+    private var outputSaved by mutableStateOf(false)
+    val hasUnsavedOutput get() = hasOutput && !outputSaved
     val outputName: String get() {
         val suffix = imported?.extension ?: "apk"
         val stem = source?.name?.substringBeforeLast('.')?.take(100)?.replace(Regex("[^\\p{L}\\p{N}._-]"), "_")?.ifBlank { "VK-Patch" } ?: "VK-Patch"
@@ -180,6 +182,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     }
     private fun discardOutput() {
         savePrompt = false
+        outputSaved = false
         output?.delete()
         output = null
     }
@@ -497,6 +500,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         "Ядро не опубликовало проверенный APK/APKS. Изучите отчёт."
                     }
                     output = completed
+                    outputSaved = false
                     savePrompt = promptSave
                     target = null
                     status = "Готово: проверенный файл можно сохранить."
@@ -550,6 +554,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         }
                     } ?: error("Не удалось открыть выбранный документ")
                 }
+                outputSaved = true
                 log("Проверенный APK/APKS сохранён.")
             } catch (e: Exception) {
                 if (e is CancellationException) throw e

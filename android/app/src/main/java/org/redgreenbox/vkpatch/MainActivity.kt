@@ -99,6 +99,7 @@ private fun Studio(model: StudioModel, window: Window) {
         var actionsMenu by remember { mutableStateOf(false) }
         var confirmCompatible by remember { mutableStateOf(false) }
         var reportDetails by rememberSaveable { mutableStateOf(false) }
+        var pendingSourceAction by rememberSaveable { mutableStateOf<String?>(null) }
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(model::open) }
         val saveLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri -> uri?.let(model::exportJournal) }
         val saveReport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> uri?.let(model::exportReport) }
@@ -160,10 +161,16 @@ private fun Studio(model: StudioModel, window: Window) {
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, enabled = model.ready && !model.locked, modifier = Modifier.weight(1f)) { Text("Заменить файл…") }
+                            OutlinedButton(onClick = {
+                                if (model.hasUnsavedOutput) pendingSourceAction = "replace"
+                                else pick.launch(arrayOf("*/*"))
+                            }, enabled = model.ready && !model.locked, modifier = Modifier.weight(1f)) { Text("Заменить файл…") }
                             OutlinedButton(onClick = model::verifyArchive, enabled = model.ready && !model.locked, modifier = Modifier.weight(1f)) { Text("Проверить CRC") }
                         }
-                        TextButton(onClick = model::closeSource, enabled = !model.locked) { Text("Закрыть исходный файл") }
+                        TextButton(onClick = {
+                            if (model.hasUnsavedOutput) pendingSourceAction = "close"
+                            else model.closeSource()
+                        }, enabled = !model.locked) { Text("Закрыть исходный файл") }
                     }
                     HorizontalDivider(color = colors.outlineVariant)
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -256,6 +263,21 @@ private fun Studio(model: StudioModel, window: Window) {
                     }
                 }
             }
+        }
+        pendingSourceAction?.let { action ->
+            AlertDialog(onDismissRequest = { pendingSourceAction = null },
+                title = { Text("Результат не сохранён") },
+                text = { Text("Сохраните готовый APK/APKS перед закрытием или заменой исходного файла. Продолжение без сохранения удалит временный результат.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingSourceAction = null
+                        if (action == "replace") pick.launch(arrayOf("*/*")) else model.closeSource()
+                    }, enabled = !model.locked) { Text("Без сохранения") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingSourceAction = null; saveOutput.launch(model.outputName) },
+                        enabled = model.hasOutput && !model.locked) { Text("Сохранить") }
+                })
         }
         if (reportDetails && model.report != null) StudioReport(model,
             export = { saveReport.launch("VK-Patch-report.json") },close = { reportDetails = false })
