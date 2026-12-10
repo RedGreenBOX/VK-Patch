@@ -39,7 +39,7 @@ public struct BinaryDEXAudit: Codable, Sendable {
     }
 
     /// Retain one CRC-checked DEX at a time; bound work across all partitions.
-    public static func inspect(_ apk: URL, cancellation: () throws -> Void = {},
+    public static func inspect(_ apk: URL, cancellation: @escaping () throws -> Void = {},
                                progress: (Int,Int,String) -> Void = { _,_,_ in }) throws -> BinaryDEXAudit {
         guard apk.pathExtension.lowercased() == "apk" else {
             throw PatchError("Бинарный анализ поддерживает самостоятельный APK.")
