@@ -24,6 +24,7 @@ final class ToolchainAdapterTests: XCTestCase {
         XCTAssertEqual(derived.toolchain.aapt2(for:tools),"aapt2-id")
         XCTAssertNil(derived.toolchain.javaCheck(for:tools))
         XCTAssertEqual(derived.toolchain.rebuildCommand(for:tools),"b")
+        XCTAssertNil(derived.toolchain.selectiveAnalysisTool(for:tools))
         XCTAssertEqual(try CoreAPI.execute(.init(operation:"tools"),runtime:derived).tools,tools)
     }
 

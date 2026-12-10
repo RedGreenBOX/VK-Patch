@@ -337,7 +337,32 @@ public enum Pipeline {
         }
         #endif
         decodeArgs.append(input.path)
-        _ = try run(tools.apktool, decodeArgs, 1)
+        var usedSelectiveDesktop = false
+        #if os(macOS)
+        if let helper = runtime.toolchain.selectiveAnalysisTool(for: tools),
+           runtime.isToolAvailable(helper),
+           let owners = selectiveAnalysisOwners(profile: profile, selected: selected,
+               analysis: analysis, universal: universalAds, split: allowSplitBase || identity.isSplit) {
+            let plan = temp.appendingPathComponent("analysis-owners.txt")
+            try owners.sorted().joined(separator: "\n").appending("\n").write(to: plan, atomically: true, encoding: .utf8)
+            do {
+                activity("macOS: выборочная декомпиляция по таблицам class_def DEX.")
+                _ = try run(helper, [input.path, decoded.path, plan.path, String(jobs)], 1)
+                try runtime.checkCancellation()
+                guard fm.fileExists(atPath: decoded.appendingPathComponent("AndroidManifest.xml").path) else {
+                    throw PatchError("Выборочный анализ не вернул манифест.")
+                }
+                usedSelectiveDesktop = true
+            } catch {
+                try runtime.checkCancellation()
+                activity("Выборочный анализ недоступен для этого APK; полный путь Apktool.")
+                if fm.fileExists(atPath: decoded.path) { try fm.removeItem(at: decoded) }
+            }
+        }
+        #endif
+        if !usedSelectiveDesktop {
+            _ = try run(tools.apktool, decodeArgs, 1)
+        }
         if !identity.knownBuild && !removedARM32.isEmpty && dynamicNativeSHA == nil {
             activity("2ГИС: неизвестная версия APK; проверка SHA-256 исходной библиотеки…")
             _ = try GISNativePlan.verifiedSource(root: decoded)

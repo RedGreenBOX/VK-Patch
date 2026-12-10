@@ -7,12 +7,14 @@ public protocol PatchToolchain: Sendable {
     func javaCheck(for tools: Tools) -> String?
     func aapt2(for tools: Tools) -> String?
     func rebuildCommand(for tools: Tools) -> String
+    func selectiveAnalysisTool(for tools: Tools) -> String?
 }
 
 public extension PatchToolchain {
     func javaCheck(for tools: Tools) -> String? { nil }
     func aapt2(for tools: Tools) -> String? { nil }
     func rebuildCommand(for tools: Tools) -> String { "b" }
+    func selectiveAnalysisTool(for tools: Tools) -> String? { nil }
 }
 
 /// An explicit toolset for embedded hosts; never searches PATH or trusts a
@@ -139,5 +141,16 @@ public struct DesktopToolchain: PatchToolchain {
 
     public func rebuildCommand(for tools: Tools) -> String {
         javaCheck(for: tools) == nil ? "b" : "--raw-build"
+    }
+
+    public func selectiveAnalysisTool(for tools: Tools) -> String? {
+        #if os(macOS)
+        guard javaCheck(for: tools) != nil,
+              let bin = resourceURL?.appendingPathComponent("Toolchain/bin", isDirectory: true) else { return nil }
+        let path = bin.appendingPathComponent("selective-analysis").path
+        return Self.isExecutable(path) ? path : nil
+        #else
+        return nil
+        #endif
     }
 }

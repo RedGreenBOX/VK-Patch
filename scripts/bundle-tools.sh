@@ -69,6 +69,20 @@ Only these open-source Build-Tools components are copied, not the SDK.
 EOF
 bash "$(dirname "$0")/jvm-heap.sh" --self-test
 cp "$(dirname "$0")/jvm-heap.sh" "$ROOT/lib/jvm-heap.sh"
+mkdir -p "$ROOT/lib/selective-analysis"
+"$ROOT/jdk/bin/javac" -cp "$ROOT/lib/apktool.jar" -d "$ROOT/lib/selective-analysis" "$(dirname "$0")/SelectiveAnalysis.java"
+cat > "$ROOT/bin/selective-analysis" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd -P)"
+unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
+source "$here/../lib/jvm-heap.sh"
+memory="$(/usr/sbin/sysctl -n hw.memsize 2>/dev/null || echo 8589934592)"
+if [[ ! "$memory" =~ ^[0-9]+$ ]]; then memory=8589934592; fi
+available="$(LC_ALL=C /usr/bin/vm_stat 2>/dev/null | vkpatch_vm_available_mib)" || available=0
+heap="$(vkpatch_heap_mib "$((memory / 1048576))" "$available")m"
+exec "$here/../jdk/bin/java" -Djava.awt.headless=true "-Xmx$heap" -cp "$here/../lib/selective-analysis:$here/../lib/apktool.jar" SelectiveAnalysis "$@"
+EOF
 cat > "$ROOT/bin/apktool" <<'EOF'
 #!/bin/bash
 set -euo pipefail
