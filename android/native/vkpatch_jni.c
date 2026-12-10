@@ -71,6 +71,13 @@ static jbyteArray message_bytes(JNIEnv *env, const char *json) {
     return bytes;
 }
 
+/* Return bounded structured failures instead of silently dropping a response.
+ * Do not suppress a pending VM exception (e.g. OutOfMemoryError). */
+static jbyteArray failure_bytes(JNIEnv *env, const char *json) {
+    if ((*env)->ExceptionCheck(env)) return NULL;
+    return message_bytes(env, json);
+}
+
 static int32_t execute_tool(const char *json, void *context) {
     host_context *host = context;
     int attached;
@@ -102,11 +109,12 @@ static void progress_event(const char *json, void *context) {
 JNIEXPORT jbyteArray JNICALL Java_org_redgreenbox_vkpatch_NativeCore_executeHosted(
     JNIEnv *env, jobject self, jbyteArray request, jbyteArray configuration, jobject handler) {
     (void)self;
-    if (!handler) return NULL;
+    if (!handler) return failure_bytes(env, "{\"version\":1,\"ok\":false,\"code\":\"JNI_HANDLER\",\"error\":\"Android host handler missing\"}");
     char *json = copy_bytes(env, request);
     char *config = copy_bytes(env, configuration);
     if (!json || !config || (*env)->ExceptionCheck(env)) {
-        free(json); free(config); return NULL;
+        free(json); free(config);
+        return failure_bytes(env, "{\"version\":1,\"ok\":false,\"code\":\"JNI_REQUEST\",\"error\":\"Invalid JNI request or configuration\"}");
     }
     host_context host = {0};
     jclass cls = (*env)->GetObjectClass(env, handler);
@@ -125,7 +133,11 @@ JNIEXPORT jbyteArray JNICALL Java_org_redgreenbox_vkpatch_NativeCore_executeHost
         if (host.host) (*env)->DeleteGlobalRef(env, host.host);
     }
     free(json); free(config);
-    if (!response) return NULL;
+    if (!response) return failure_bytes(env, "{\"version\":1,\"ok\":false,\"code\":\"JNI_EMPTY\",\"error\":\"Android core returned no result after host dispatch\"}");
+    if (strlen(response) > 32 * 1024 * 1024) {
+        vkpatch_core_free(response);
+        return failure_bytes(env, "{\"version\":1,\"ok\":false,\"code\":\"JNI_RESPONSE_LIMIT\",\"error\":\"Core report exceeds 32 MiB transfer limit\"}");
+    }
     jbyteArray result = message_bytes(env, response);
     vkpatch_core_free(response);
     return result;

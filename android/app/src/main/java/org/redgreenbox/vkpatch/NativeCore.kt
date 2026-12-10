@@ -28,22 +28,58 @@ object NativeCore {
         return decode(bytes).getJSONObject("release")
     }
 
+    private fun hosted(request: JSONObject, host: AndroidToolHost): JSONObject {
+        val bytes = executeHosted(request.toString().encodeToByteArray(),
+            host.configuration().toString().encodeToByteArray(), host)
+            ?: error("JNI: отсутствует ответ для операции " + request.optString("operation"))
+        return decode(bytes)
+    }
+
+    // Exercise the same native request validation and tool callback as real processing.
+    // No original APK or persistent signing key is touched.
+    internal fun checkHostedBridge(cache: File, files: File): String {
+        val folder = java.nio.file.Files.createTempDirectory(cache.toPath(), "host-probe-").toFile()
+        try {
+            val input = File(folder, "probe.apk")
+            java.util.zip.ZipOutputStream(input.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("AndroidManifest.xml"))
+                zip.write(byteArrayOf(3, 0, 8, 0, 8, 0, 0, 0))
+                zip.closeEntry()
+            }
+            val host = AndroidToolHost(cache, files) {}
+            val tools = JSONObject().put("apktool","apktool").put("zipalign","zipalign")
+                .put("apksigner","apksigner").put("keytool","keytool")
+            val run = JSONObject().put("input",input.canonicalPath)
+                .put("output",File(folder,"result.apk").canonicalPath)
+                .put("selected",org.json.JSONArray()).put("tools",tools).put("scanWorkers",1)
+            val validation = JSONObject().put("version",1).put("operation","validateRun").put("run",run)
+            check(hosted(validation, host).optBoolean("validated")) { "Не подтверждён запрос модификации" }
+            run.put("output", File(files,"outside.apk").canonicalPath)
+            val rejected = runCatching { hosted(validation,host) }.exceptionOrNull()
+            check(rejected?.message?.contains("HOST_OUTPUT_PATH") == true) { "Не подтверждён отказ внешнего пути" }
+            // An invalid test APK must produce a structured error, not an empty JNI response.
+            val invalid = JSONObject().put("version",1).put("operation","run").put("run",
+                run.put("output",File(folder,"result.apk").canonicalPath))
+            val error = runCatching { hosted(invalid,host) }.exceptionOrNull()
+            check(error != null && !error.message.orEmpty().contains("JNI_EMPTY") &&
+                !error.message.orEmpty().contains("HOST_REQUEST_JSON")) { "Некорректный APK не обработан ядром" }
+            check(!File(folder,"result.apk").exists())
+            return "JNI: запрос модификации, приватный выходной путь и структурированный отказ подтверждены."
+        } finally { folder.deleteRecursively() }
+    }
+
     fun verifyArchive(cache: File, files: File, input: File, onProgress: (JSONObject) -> Unit): JSONObject {
         check(apiVersion() == 1) { "Несовместимая версия ядра" }
         val host = AndroidToolHost(cache, files, onProgress)
         val request = JSONObject().put("version", 1).put("operation", "archiveCheck").put("input", input.absolutePath)
-        val bytes = executeHosted(request.toString().encodeToByteArray(), host.configuration().toString().encodeToByteArray(), host)
-            ?: error("Ядро не вернуло ответ")
-        return decode(bytes)
+        return hosted(request, host)
     }
 
     fun diagnose(cache: File, files: File): JSONObject {
         check(apiVersion() == 1) { "Несовместимая версия ядра" }
         val host = AndroidToolHost(cache, files) {}
         val request = JSONObject().put("version", 1).put("operation", "diagnose")
-        val bytes = executeHosted(request.toString().encodeToByteArray(), host.configuration().toString().encodeToByteArray(), host)
-            ?: error("Ядро не вернуло ответ")
-        return decode(bytes)
+        return hosted(request, host)
     }
 
     fun run(cache: File, files: File, input: File, selected: Set<String>, output: File? = null,
@@ -54,9 +90,9 @@ object NativeCore {
         val host = AndroidToolHost(cache, files, onProgress)
         val tools = JSONObject().put("apktool", "apktool").put("zipalign", "zipalign")
             .put("apksigner", "apksigner").put("keytool", "keytool")
-        val run = JSONObject().put("input", input.absolutePath).put("selected", org.json.JSONArray(if (universal) emptyList<String>() else selected.sorted()))
+        val run = JSONObject().put("input", input.canonicalPath).put("selected", org.json.JSONArray(if (universal) emptyList<String>() else selected.sorted()))
             .put("tools", tools).put("scanWorkers", workers.coerceIn(1,AndroidWorkerPolicy.MAX_WORKERS)).put("compatibleOnly", compatibleOnly)
-        output?.let { run.put("output", it.absolutePath) }
+        output?.let { run.put("output", it.canonicalPath) }
         if (universal) {
             run.put("universalAds", true).put("universalCategories", org.json.JSONArray(categories.sorted()))
             if (output != null) run.put("approvedAdSHA", requireNotNull(approvedSHA))
@@ -68,15 +104,16 @@ object NativeCore {
             }
         }
         val request = JSONObject().put("version", 1).put("operation", "run").put("run", run)
-        val bytes = executeHosted(request.toString().encodeToByteArray(), host.configuration().toString().encodeToByteArray(), host)
-            ?: error("Ядро не вернуло ответ")
-        return decode(bytes)
+        return hosted(request, host)
     }
 
     private fun decode(bytes: ByteArray): JSONObject {
         val response = JSONObject(bytes.decodeToString())
         check(response.getInt("version") == 1) { "Несовместимый ответ ядра" }
-        check(response.getBoolean("ok")) { response.optString("error", "Ошибка ядра") }
+        check(response.getBoolean("ok")) {
+            listOf(response.optString("code").takeIf { it.isNotBlank() },
+                response.optString("error", "Ошибка ядра")).filterNotNull().joinToString(": ")
+        }
         return response
     }
 }

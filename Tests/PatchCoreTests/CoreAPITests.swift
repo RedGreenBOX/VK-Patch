@@ -4,6 +4,31 @@ import XCTest
 import VKPatchCoreABI
 
 final class CoreAPITests: XCTestCase {
+    func testAndroidHostPathAndRequestValidation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let cache = root.appendingPathComponent("cache")
+        let folder = cache.appendingPathComponent("results")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let canonical = try XCTUnwrap(AndroidHostPaths.canonical(cache.path))
+        let output = folder.appendingPathComponent("new.apk")
+        XCTAssertNotNil(AndroidHostPaths.privatePath(output.path, cache: canonical, output: true))
+        XCTAssertNil(AndroidHostPaths.privatePath(root.appendingPathComponent("outside.apk").path, cache: canonical, output: true))
+        XCTAssertNil(AndroidHostPaths.privatePath(cache.path, cache: canonical))
+        #if !os(Windows)
+        let alias = root.appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: cache)
+        XCTAssertEqual(AndroidHostPaths.privatePath(alias.appendingPathComponent("results/new.apk").path, cache: canonical, output: true)?.path,
+                       AndroidHostPaths.privatePath(output.path, cache: canonical, output: true)?.path)
+        #endif
+        let request = CoreAPI.Request(operation: "run", run: .init(input: output.path, selected: [.video],
+            tools: Tools(apktool: "apktool", zipalign: "zipalign", apksigner: "apksigner", keytool: "keytool")))
+        XCTAssertEqual(try AndroidHostRequest.decode(JSONEncoder().encode(request)).run?.selected, [.video])
+        XCTAssertThrowsError(try AndroidHostRequest.decode(Data("{\"version\":1,\"operation\":\"run\",\"run\":{\"input\":1}}".utf8))) {
+            XCTAssertTrue($0.localizedDescription.contains("run"))
+        }
+    }
+
     func testProfilesAndVersion() throws {
         let response = try CoreAPI.execute(.init(operation: "profiles"))
         XCTAssertTrue(response.ok)

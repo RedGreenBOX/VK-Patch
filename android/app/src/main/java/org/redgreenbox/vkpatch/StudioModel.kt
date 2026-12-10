@@ -256,7 +256,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                             check(NativeCore.apiVersion() == 1)
                             val count = NativeCore.request(cache, "profiles").getJSONArray("profiles").length()
                             check(count > 0)
-                            "C ABI v1, JNI и каталог профилей: $count."
+                            "C ABI v1, каталог профилей: $count. " + NativeCore.checkHostedBridge(cache, getApplication<Application>().filesDir)
                         },
                         probe("art", "Android ART / JCA") { AndroidComponentChecks.checkJavaRuntime() },
                         probe("dex", "Smali / Baksmali / dexlib2") { AndroidComponentChecks.checkDex(cache) },
@@ -485,6 +485,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         status = if (modify) "Подготовка модификации…" else "Подготовка анализа…"
         log(status, JournalLevel.STAGE)
         log("CPU: $cpuCount · предел потоков: $workerLimit · Java heap: ${heapBytes / 1048576} МиБ. Smali адаптирует число потоков к памяти.")
+        log("Android JNI: подготовка приватного запроса ядра…")
         viewModelScope.launch {
             var target: File? = null
             val events = Channel<JSONObject>(64)
@@ -549,8 +550,10 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                 if (e is CancellationException) throw e
                 events.close()
                 consumer.join()
+                val lastStage = status
                 error = e.localizedMessage ?: if (modify) "Ошибка модификации" else "Ошибка анализа"
                 status = error.orEmpty()
+                log("Последний этап: " + lastStage, JournalLevel.INFO)
                 log(status, JournalLevel.ERROR)
             } finally { target?.delete(); events.cancel(); consumer.cancel(); endedAt = SystemClock.elapsedRealtime(); activity = ""; busy = false }
         }
