@@ -30,7 +30,6 @@ data class Profile(val id: String, val title: String, val rules: List<Rule>,
 data class Source(val name: String, val identity: JSONObject, val icon: Bitmap? = null,
                   val knownBuild: Boolean = false, val canRemoveARM32: Boolean = false,
                   val supportedNative: Boolean = false)
-data class JournalEntry(val timestamp: String, val text: String)
 data class ToolStatus(val id: String, val title: String, val state: String, val detail: String)
 
 class StudioModel(app: Application) : AndroidViewModel(app) {
@@ -49,6 +48,8 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
     var ready by mutableStateOf(false)
         private set
     private val journalEntries = mutableStateListOf<JournalEntry>()
+    private var nextJournalId = 0L
+    private val journalClock = DateTimeFormatter.ofPattern("HH:mm:ss")
     val journal: List<JournalEntry> get() = journalEntries
     var error by mutableStateOf<String?>(null)
         private set
@@ -168,6 +169,13 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     var journalTimestamps by mutableStateOf(prefs.getBoolean("journalTimestamps", true))
         private set
+    var journalFontSize by mutableIntStateOf(prefs.getInt("journalFontSize", 12).takeIf { it in JournalPolicy.fontSizes } ?: 12)
+        private set
+    fun updateJournalFontSize(value: Int) {
+        if (value !in JournalPolicy.fontSizes) return
+        journalFontSize = value
+        prefs.edit().putInt("journalFontSize", value).apply()
+    }
     var selectionBusy by mutableStateOf(false)
         private set
     val locked get() = busy || selectionBusy
@@ -197,9 +205,11 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         appearance = value
         prefs.edit().putString("appearance", value).apply()
     }
-    private fun log(message: String) {
-        val time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
-        journalEntries.add(JournalEntry(time, message))
+    private fun log(message: String, level: JournalLevel = JournalLevel.INFO) {
+        val time = LocalTime.now().format(journalClock)
+        journalEntries.addAll(JournalPolicy.lines(message).map {
+            JournalEntry(nextJournalId++, time, it, JournalPolicy.classify(it, level))
+        })
     }
     fun setJournalOption(key: String, value: Boolean) {
         when (key) {
@@ -222,6 +232,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         setProcessingPreference("compatibleByDefault",false)
         updateAppearance("system")
         for (key in listOf("followJournal", "animateJournal", "journalTimestamps")) setJournalOption(key, true)
+        updateJournalFontSize(12)
     }
     fun diagnoseTools() {
         if (locked || !ready) return
@@ -472,7 +483,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         journalEntries.clear()
         startedAt = SystemClock.elapsedRealtime()
         status = if (modify) "Подготовка модификации…" else "Подготовка анализа…"
-        log(status)
+        log(status, JournalLevel.STAGE)
         log("CPU: $cpuCount · предел потоков: $workerLimit · Java heap: ${heapBytes / 1048576} МиБ. Smali адаптирует число потоков к памяти.")
         viewModelScope.launch {
             var target: File? = null
@@ -494,7 +505,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         }
                         "output" -> activity = message.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty()
                     }
-                    if (message.isNotBlank()) log(message)
+                    if (message.isNotBlank()) log(message, if (event.optString("kind") == "stage") JournalLevel.STAGE else JournalLevel.INFO)
                 }
             }
             consumer.invokeOnCompletion { events.cancel() }
@@ -533,14 +544,14 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                     status = "Анализ завершён."
                 }
                 step = total
-                log(status)
+                log(status, JournalLevel.SUCCESS)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 events.close()
                 consumer.join()
                 error = e.localizedMessage ?: if (modify) "Ошибка модификации" else "Ошибка анализа"
                 status = error.orEmpty()
-                log(status)
+                log(status, JournalLevel.ERROR)
             } finally { target?.delete(); events.cancel(); consumer.cancel(); endedAt = SystemClock.elapsedRealtime(); activity = ""; busy = false }
         }
     }

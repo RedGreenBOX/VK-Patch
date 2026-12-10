@@ -14,7 +14,8 @@ kotlin {
                 "**/AndroidApkSigner.kt",
                 "**/AndroidSigningKeys.kt",
                 "**/AndroidWorkerPolicy.kt",
-                "**/AndroidComponentChecks.kt"
+                "**/AndroidComponentChecks.kt",
+                "**/JournalPolicy.kt"
             )
         }
         test {
@@ -25,7 +26,8 @@ kotlin {
                 "**/AndroidDexToolsTest.kt",
                 "**/AndroidApkSignerTest.kt",
                 "**/AndroidSigningKeysTest.kt",
-                "**/AndroidMobilePolicyTest.kt"
+                "**/AndroidMobilePolicyTest.kt",
+                "**/JournalPolicyTest.kt"
             )
         }
     }

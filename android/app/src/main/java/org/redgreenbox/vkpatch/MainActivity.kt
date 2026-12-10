@@ -29,9 +29,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
@@ -90,6 +87,7 @@ private fun Studio(model: StudioModel, window: Window) {
         // Set the foreground explicitly for every custom surface and its children.
         CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
         var settings by rememberSaveable { mutableStateOf(false) }
+        var journalOpen by rememberSaveable { mutableStateOf(false) }
         var diagnostics by rememberSaveable { mutableStateOf(false) }
         var updates by rememberSaveable { mutableStateOf(false) }
         var rules by rememberSaveable { mutableStateOf(false) }
@@ -221,30 +219,16 @@ private fun Studio(model: StudioModel, window: Window) {
                         if (model.hasOutput) Primary("Сохранить готовый APK/APKS…", !model.locked) { saveOutput.launch(model.outputName) }
                     }
                     HorizontalDivider(color = colors.outlineVariant)
-                    Text("Журнал выполнения", fontWeight = FontWeight.SemiBold)
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { saveLog.launch("VK-Patch.log") }, enabled = model.journal.isNotEmpty()) { Text("Сохранить") }
-                        TextButton(onClick = model::copyJournal, enabled = model.journal.isNotEmpty()) { Text("Копировать") }
-                        TextButton(onClick = model::clearJournal, enabled = !model.locked) { Text("Очистить") }
-                    }
-                    JournalMetrics(model)
-                    if (model.journal.isEmpty()) Text("Журнал пуст", style = MaterialTheme.typography.bodySmall)
-                    val logState = rememberLazyListState()
-                    LaunchedEffect(model.journal.size, model.followJournal) {
-                        if (model.followJournal && model.journal.isNotEmpty()) {
-                            if (model.animateJournal) logState.animateScrollToItem(model.journal.lastIndex)
-                            else logState.scrollToItem(model.journal.lastIndex)
-                        }
-                    }
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(min = 70.dp, max = 240.dp), state = logState) {
-                        itemsIndexed(model.journal) { _, entry ->
-                            Text((if (model.journalTimestamps) entry.timestamp + "  " else "") + entry.text,
-                                fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+                    JournalPreview(model, open = { journalOpen = true })
+
                 }
                 Column(Modifier.fillMaxWidth().padding(top = 8.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     StageTrack(model)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (model.busy) "Выполняется обработка" else "Журнал выполнения",
+                            Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { journalOpen = true }) { Text("Журнал · ${model.journal.size}") }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = model::analyze, enabled = model.canAnalyze, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
@@ -312,6 +296,7 @@ private fun Studio(model: StudioModel, window: Window) {
                 }
             }
         }
+        if (journalOpen) StudioJournal(model, save = { saveLog.launch("VK-Patch.log") }, close = { journalOpen = false })
         if (updates) StudioUpdates { updates = false }
         if (diagnostics) AndroidDiagnostics(model.profiles) { diagnostics = false }
         if (settings) StudioSettings(model) { settings = false }
@@ -375,7 +360,7 @@ private fun Preset(title: String, detail: String, enabled: Boolean, active: Bool
 }
 
 @Composable
-private fun JournalMetrics(model: StudioModel) {
+internal fun JournalMetrics(model: StudioModel) {
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(model.startedAt,model.endedAt) {
         while (model.startedAt != null && model.endedAt == null) {
@@ -399,7 +384,7 @@ private fun JournalMetrics(model: StudioModel) {
     }
 }
 @Composable
-private fun StageTrack(model: StudioModel) {
+internal fun StageTrack(model: StudioModel) {
     val total = model.total
     val done = model.step.coerceIn(0,total)
     val color = when {
