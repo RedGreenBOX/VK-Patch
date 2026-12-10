@@ -5,6 +5,10 @@ import android.os.SystemClock
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
+import android.view.Window
+import androidx.compose.ui.res.painterResource
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,13 +46,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val model = ViewModelProvider(this)[StudioModel::class.java]
-        setContent { Studio(model) }
+        enableEdgeToEdge()
+        setContent { Studio(model, window) }
     }
 }
 
 @Composable
-private fun Studio(model: StudioModel) {
+private fun Studio(model: StudioModel, window: Window) {
     val dark = when (model.appearance) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+    SideEffect {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
     val colors = if (dark) darkColorScheme(
         primary = Color(0xFFACC8FF), onPrimary = Color(0xFF122C62),
         secondary = Color(0xFFC9BAFF), onSecondary = Color(0xFF32206A),
@@ -107,7 +118,10 @@ private fun Studio(model: StudioModel) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Wordmark()
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Image(painterResource(R.drawable.studio_brand_icon), contentDescription = null, modifier = Modifier.size(30.dp))
+                            Wordmark(compact = true)
+                        }
                         TextButton(onClick = { updates = true },enabled = !model.locked,contentPadding = PaddingValues(0.dp)) {
                             Text("Версия и обновления", color = colors.primary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                         }
@@ -126,19 +140,19 @@ private fun Studio(model: StudioModel) {
                     val source = model.source
                     if (source == null) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Wordmark()
-                            Spacer(Modifier.height(12.dp))
+                            Image(painterResource(R.drawable.studio_brand_icon), contentDescription = null, modifier = Modifier.size(56.dp))
+                            Spacer(Modifier.height(8.dp))
                             Text("Выберите APK или APKS", style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                             Text("ВКонтакте, VK Видео, 2ГИС, MAX и Яндекс Браузер",
                                 color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                                 textAlign = TextAlign.Center)
                             Spacer(Modifier.height(12.dp))
-                            Primary("Открыть файл…", model.ready && !model.locked) { pick.launch(arrayOf("*/*")) }
+                            Primary("Открыть файл…", model.ready && !model.locked, icon = R.drawable.ic_open_file) { pick.launch(arrayOf("*/*")) }
                         }
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (source.icon != null) Image(source.icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(9.dp))) else Glyph("APK")
+                            if (source.icon != null) Image(source.icon.asImageBitmap(), contentDescription = "Иконка исходного приложения", modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))) else Glyph("APK")
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(model.profile?.title ?: source.identity.optString("package"), fontWeight = FontWeight.SemiBold)
@@ -149,6 +163,7 @@ private fun Studio(model: StudioModel) {
                             OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, enabled = model.ready && !model.locked, modifier = Modifier.weight(1f)) { Text("Заменить файл…") }
                             OutlinedButton(onClick = model::verifyArchive, enabled = model.ready && !model.locked, modifier = Modifier.weight(1f)) { Text("Проверить CRC") }
                         }
+                        TextButton(onClick = model::closeSource, enabled = !model.locked) { Text("Закрыть исходный файл") }
                     }
                     HorizontalDivider(color = colors.outlineVariant)
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -170,6 +185,7 @@ private fun Studio(model: StudioModel) {
                         Spacer(Modifier.weight(1f))
                         Text("${model.selected.size} из ${model.profile?.rules?.size ?: 0} выбрано", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
+                    if (model.source == null) Text("Откройте APK или APKS, чтобы выбрать доступные модификации.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     val enabled = model.profile != null && !model.locked
                     Preset("Рекомендуемые", "Подбор для этого приложения", enabled, enabled && model.selected == model.profile?.recommended, model::recommended)
                     Preset("Все патчи", "Расширенная обработка", enabled, enabled && model.selected == model.profile?.compatible, model::allCompatible)
@@ -286,12 +302,12 @@ private fun Studio(model: StudioModel) {
 }
 
 @Composable
-private fun Wordmark() {
+private fun Wordmark(compact: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         val colors = MaterialTheme.colorScheme
-        Text("VK", style = TextStyle(brush = Brush.linearGradient(listOf(colors.primary, colors.secondary)), fontWeight = FontWeight.Black, fontSize = 25.sp, letterSpacing = (-1.6).sp))
-        Text("Patch", color = colors.onSurface, fontWeight = FontWeight.Bold, fontSize = 25.sp, letterSpacing = (-1.2).sp)
-        Text("STUDIO", color = colors.onSurfaceVariant, fontFamily = FontFamily.Monospace, fontSize = 11.sp, letterSpacing = 2.1.sp)
+        Text("VK", style = TextStyle(brush = Brush.linearGradient(listOf(colors.primary, colors.secondary)), fontWeight = FontWeight.Black, fontSize = if (compact) 21.sp else 25.sp, letterSpacing = (-1.6).sp))
+        Text("Patch", color = colors.onSurface, fontWeight = FontWeight.Bold, fontSize = if (compact) 21.sp else 25.sp, letterSpacing = (-1.2).sp)
+        if (!compact) Text("STUDIO", color = colors.onSurfaceVariant, fontFamily = FontFamily.Monospace, fontSize = 11.sp, letterSpacing = 2.1.sp)
     }
 }
 @Composable
@@ -301,7 +317,7 @@ private fun Glyph(text: String) {
     }
 }
 @Composable
-private fun Primary(title: String, enabled: Boolean, action: () -> Unit) {
+private fun Primary(title: String, enabled: Boolean, icon: Int? = null, action: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
     val fill = if (enabled) Brush.horizontalGradient(listOf(Color(0xFF215BCB), Color(0xFF6433CA)))
@@ -310,8 +326,11 @@ private fun Primary(title: String, enabled: Boolean, action: () -> Unit) {
         .border(1.dp, if (enabled) Color.Transparent else colors.outlineVariant, shape)
         .clickable(enabled = enabled, role = Role.Button, onClick = action).heightIn(min = 48.dp)
         .padding(horizontal = 8.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-        Text(title, color = if (enabled) Color.White else colors.onSurfaceVariant,
-            fontWeight = FontWeight.SemiBold, fontSize = 15.sp, textAlign = TextAlign.Center)
+        val foreground = if (enabled) Color.White else colors.onSurfaceVariant
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (icon != null) Icon(painterResource(icon), contentDescription = null, tint = foreground, modifier = Modifier.size(22.dp))
+            Text(title, color = foreground, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, textAlign = TextAlign.Center)
+        }
     }
 }
 @Composable

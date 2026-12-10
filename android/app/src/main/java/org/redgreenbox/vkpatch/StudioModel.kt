@@ -9,6 +9,7 @@ import android.content.Context
 import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.core.graphics.drawable.toBitmap
 import android.util.Base64
 import org.json.JSONArray
 import java.time.LocalTime
@@ -319,6 +320,40 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // Resource rendering on Android can handle adaptive/vector icons that the
+    // portable preview renderer does not support. A missing icon is not fatal.
+    @Suppress("DEPRECATION")
+    private fun archiveIcon(file: File): Bitmap? {
+        if (file.extension != "apk") return null
+        return try {
+            val manager = getApplication<Application>().packageManager
+            val info = manager.getPackageArchiveInfo(file.absolutePath, 0)?.applicationInfo ?: return null
+            if (info.icon == 0) return null
+            info.sourceDir = file.absolutePath
+            info.publicSourceDir = file.absolutePath
+            manager.getApplicationIcon(info).toBitmap(width = 192, height = 192)
+        } catch (_: Exception) { null }
+    }
+
+    fun closeSource() {
+        if (locked) return
+        discardOutput()
+        imported?.delete()
+        imported = null
+        sourceUri = null
+        source = null
+        selected = emptySet()
+        universalMode = false
+        universalCategories = emptySet()
+        gisOptions = GisOptions()
+        report = null
+        reportSummary = null
+        error = null
+        status = ""
+        resetProgress()
+        log("Исходный файл закрыт.")
+    }
+
     fun open(uri: Uri) {
         if (locked || !ready) return
         busy = true
@@ -352,7 +387,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                         }
                     } ?: error("Не удалось открыть файл")
                     val result = NativeCore.request(cache, "preview", file)
-                    val icon = result.optJSONObject("preview")?.optString("icon", "")?.takeIf { it.isNotBlank() }?.let {
+                    val coreIcon = runCatching { result.optJSONObject("preview")?.optString("icon", "")?.takeIf { it.isNotBlank() }?.let {
                         val bytes = Base64.decode(it, Base64.DEFAULT)
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -361,7 +396,8 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                             while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 256) sample *= 2
                             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
                         } else null
-                    }
+                    } }.getOrNull()
+                    val icon = coreIcon ?: archiveIcon(file)
                     val preview = result.optJSONObject("preview")
                     Source(name, result.getJSONObject("identity"), icon, result.optBoolean("knownBuild"),
                         preview?.optBoolean("canRemoveARM32") == true, preview?.optBoolean("hasSupportedNativeLibrary") == true)

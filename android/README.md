@@ -210,3 +210,14 @@ Strict processing remains the default; the footer offers an explicit strict
 run even when compatible-only is selected. Android SAF cannot safely emulate
 macOS saving beside an arbitrary source URI; verified results use a separate
 system document picker. Dismissing that picker retains the verified cache file.
+
+## Android UI and app icon
+
+The installed app includes the same shield/check visual identity as macOS, with an
+adaptive launcher icon and Android 13 monochrome layer. The UI follows the chosen
+system/light/dark appearance including system bar icon contrast. APK previews use
+the shared core icon first, then Android archive resources for standalone APKs;
+a missing icon does not prevent import. The source can be closed without deleting
+the original document. CI checks compiled launcher resources, manifest activity,
+APK signature, ZIP alignment and CRC before publishing. Device UI and full APK
+processing still require an ARM64 Android phone test.

@@ -124,6 +124,24 @@ jobs:
                   assert "lib/arm64-v8a/" + lib in names, lib
               assert not any(n.startswith(("lib/x86/", "lib/x86_64/", "lib/armeabi-v7a/")) for n in names)
           PY
+      - name: Verify installable APK, launcher and resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          asset=artifacts/VK-Patch-dev-android-arm64.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose "$asset"
+          "$tools/zipalign" -c -P 16 4 "$asset"
+          "$tools/aapt2" dump xmltree "$asset" --file AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
+          "$tools/aapt2" dump badging "$asset" > "$RUNNER_TEMP/badging.txt"
+          "$tools/aapt2" dump resources "$asset" > "$RUNNER_TEMP/resources.txt"
+          grep -q 'android:icon' "$RUNNER_TEMP/manifest.txt"
+          grep -q 'android:roundIcon' "$RUNNER_TEMP/manifest.txt"
+          grep -q 'mipmap/ic_launcher' "$RUNNER_TEMP/resources.txt"
+          grep -q 'drawable/studio_brand_icon' "$RUNNER_TEMP/resources.txt"
+          grep -q "launchable-activity: name='org.redgreenbox.vkpatch.MainActivity'" "$RUNNER_TEMP/badging.txt"
+          grep -q "package: name='org.redgreenbox.vkpatch'" "$RUNNER_TEMP/badging.txt"
+          unzip -tq "$asset"
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: VK-Patch-dev-android-arm64

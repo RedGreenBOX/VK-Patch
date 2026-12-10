@@ -86,7 +86,12 @@ internal object AndroidReleaseTransport {
         var accepted = false
         try {
             val digest = MessageDigest.getInstance("SHA-256")
-            val c = connect(URL(API+"/assets/"+release.assetID),"application/octet-stream",token,true)
+            // Public downloads use the browser asset route, which also works without
+            // an API token. Private repositories retain the authenticated API route.
+            val address = if (token.isEmpty())
+                URL("https://github.com/RedGreenBOX/VK-Patch/releases/download/android-dev/VK-Patch-dev-android-arm64.apk")
+                else URL(API+"/assets/"+release.assetID)
+            val c = connect(address,"application/octet-stream",token,true)
             try {
                 val expected = release.size
                 var size = 0L
