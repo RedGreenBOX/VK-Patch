@@ -94,28 +94,30 @@ private fun Studio(model: StudioModel, window: Window) {
         var settings by rememberSaveable { mutableStateOf(false) }
         var journalOpen by rememberSaveable { mutableStateOf(false) }
         var journalExpanded by rememberSaveable { mutableStateOf(false) }
-        var journalPreview by remember { mutableStateOf(false) }
         var compactJournalLayout by remember { mutableStateOf(false) }
-        var previewConsumedAt by rememberSaveable { mutableStateOf<Long?>(null) }
+        var autoClosedAt by rememberSaveable { mutableStateOf<Long?>(null) }
+        var displayedSource by remember { mutableStateOf(model.source) }
         val workspaceScroll = rememberScrollState()
         val journalViewport = rememberJournalViewport(model)
+        val journalPreview = model.source != null && JournalPolicy.shouldAutoShow(
+            model.startedAt, model.endedAt, autoClosedAt, SystemClock.elapsedRealtime())
         LaunchedEffect(model.source) {
-            workspaceScroll.scrollTo(0)
-            journalExpanded = false
-            journalOpen = false
-            journalPreview = false
-        }
-        LaunchedEffect(model.startedAt, model.busy) {
-            val started = model.startedAt
-            if (started == null || !model.busy) {
-                journalPreview = false
-            } else if (previewConsumedAt != started) {
-                previewConsumedAt = started
-                journalPreview = true
-                delay(JournalPolicy.AUTO_PREVIEW_MS)
-                // A manual opening is persistent; only the automatic preview expires.
-                journalPreview = false
+            if (displayedSource != model.source) {
+                displayedSource = model.source
+                workspaceScroll.scrollTo(0)
+                journalExpanded = false
+                journalOpen = false
             }
+        }
+        LaunchedEffect(model.startedAt, model.endedAt, autoClosedAt) {
+            val started = model.startedAt ?: return@LaunchedEffect
+            if (autoClosedAt == started) return@LaunchedEffect
+            val remaining = JournalPolicy.autoCloseRemaining(model.endedAt, SystemClock.elapsedRealtime())
+                ?: return@LaunchedEffect
+            // StartedAt/endedAt key changes cancel the old countdown.
+            // A manual opening is persistent; only the automatic preview expires.
+            delay(remaining)
+            autoClosedAt = started
         }
         LaunchedEffect(model.busy) {
             if (model.busy) workspaceScroll.scrollTo(0)
@@ -123,7 +125,7 @@ private fun Studio(model: StudioModel, window: Window) {
         LaunchedEffect(journalViewport.paused, journalViewport.searching) {
             if (journalPreview && (journalViewport.paused || journalViewport.searching)) {
                 if (compactJournalLayout) journalOpen = true else journalExpanded = true
-                journalPreview = false
+                autoClosedAt = model.startedAt
             }
         }
         var diagnostics by rememberSaveable { mutableStateOf(false) }
@@ -314,9 +316,9 @@ private fun Studio(model: StudioModel, window: Window) {
                                         toggle = {
                                             if (compactJournal) journalOpen = true
                                             else journalExpanded = !(journalExpanded || journalPreview)
-                                            journalPreview = false
+                                            autoClosedAt = model.startedAt
                                         },
-                                        open = { journalPreview = false; journalOpen = true },
+                                        open = { autoClosedAt = model.startedAt; journalOpen = true },
                                         save = { saveLog.launch("VK-Patch.log") })
                                 }
                             }
@@ -421,7 +423,7 @@ private fun Studio(model: StudioModel, window: Window) {
             }
         }
         if ((journalOpen || (journalPreview && compactJournalLayout)) && model.source != null) StudioJournal(model, viewport = journalViewport,
-            save = { saveLog.launch("VK-Patch.log") }, close = { journalOpen = false; journalPreview = false })
+            save = { saveLog.launch("VK-Patch.log") }, close = { journalOpen = false; autoClosedAt = model.startedAt })
         if (updates) StudioUpdates { updates = false }
         if (diagnostics) AndroidDiagnostics(model.profiles) { diagnostics = false }
         if (settings) StudioSettings(model) { settings = false }

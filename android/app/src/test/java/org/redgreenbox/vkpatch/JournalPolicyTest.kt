@@ -3,6 +3,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class JournalPolicyTest {
+    @Test fun journalStaysOpenForEntireOperationThenWaitsTenSeconds() {
+        val start = 1_000L
+        val end = 301_000L
+        assertTrue(JournalPolicy.shouldAutoShow(start,null,null,start))
+        assertTrue(JournalPolicy.shouldAutoShow(start,null,null,end))
+        assertNull(JournalPolicy.autoCloseRemaining(null,end))
+        assertTrue(JournalPolicy.shouldAutoShow(start,end,null,end))
+        assertEquals(10_000L,JournalPolicy.autoCloseRemaining(end,end))
+        assertTrue(JournalPolicy.shouldAutoShow(start,end,null,end+9_999))
+        assertEquals(1L,JournalPolicy.autoCloseRemaining(end,end+9_999))
+        assertFalse(JournalPolicy.shouldAutoShow(start,end,null,end+10_000))
+        assertEquals(0L,JournalPolicy.autoCloseRemaining(end,end+20_000))
+    }
+    @Test fun manualCloseAppliesOnlyToCurrentOperation() {
+        val start = 1_000L
+        assertFalse(JournalPolicy.shouldAutoShow(start,null,start,5_000))
+        assertFalse(JournalPolicy.shouldAutoShow(start,6_000,start,6_100))
+        assertTrue(JournalPolicy.shouldAutoShow(20_000,null,start,20_001))
+        assertFalse(JournalPolicy.shouldAutoShow(null,null,start,20_001))
+        assertEquals(10_000L,JournalPolicy.autoCloseRemaining(20_000,19_999))
+    }
     @Test fun linesAndLevelsMatchDesktopSemantics() {
         assertEquals(listOf("one", "two", "", "three"), JournalPolicy.lines("one\r\ntwo\n\nthree\r"))
         assertTrue(JournalPolicy.lines("").isEmpty())
