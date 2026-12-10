@@ -391,7 +391,10 @@ public enum Engine {
         let scanSmartFeed: Bool
         let tabbarAccessor: String?
         let newsPostAccessor: String?
-        init(selected: Set<Patch>, structuralOnly: Bool, tabbarAccessor: String? = nil, newsPostAccessor: String? = nil) {
+        let referenceNeutralListDirectories: Set<String>
+        init(selected: Set<Patch>, structuralOnly: Bool, tabbarAccessor: String? = nil, newsPostAccessor: String? = nil,
+             referenceNeutralListDirectories: Set<String> = []) {
+            self.referenceNeutralListDirectories = referenceNeutralListDirectories
             self.newsPostAccessor = selected.contains(.vkRecommendations) ? newsPostAccessor : nil
             self.tabbarAccessor = selected.contains(.vkClips) ? tabbarAccessor : nil
             var identities = Set(PrivacyProfile.rules.filter { selected.contains($0.patch) }.map(\.id))
@@ -616,7 +619,9 @@ public enum Engine {
                 if let listFilter {
                     replacement = ListFilterProfile.replacement(listFilter)
                 } else if listGetter {
-                    if patch == .vkStories || patch == .vkClips {
+                    let reuseExistingArrayList = (patch == .music || patch == .video) &&
+                        file.split(separator: "/").first.map { plan.referenceNeutralListDirectories.contains(String($0)) } == true
+                    if patch == .vkStories || patch == .vkClips || reuseExistingArrayList {
                         replacement = ["    .locals 1",
                                        "    new-instance v0, Ljava/util/ArrayList;",
                                        "    invoke-direct {v0}, Ljava/util/ArrayList;-><init>()V",
@@ -679,7 +684,7 @@ public enum Engine {
         return path
     }
 
-    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, compatibleOnly: Bool = false, scanWorkers: Int? = nil, preserveResources: Bool = false, allowSplitBase: Bool = false, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
+    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, compatibleOnly: Bool = false, scanWorkers: Int? = nil, preserveResources: Bool = false, allowSplitBase: Bool = false, referenceNeutralListDirectories: Set<String> = [], progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
         progress?(0, 0, "Проверка каталога правил и манифеста…")
         try RuleCatalog.validate()
         let root = root.resolvingSymlinksInPath().standardizedFileURL
@@ -773,8 +778,8 @@ public enum Engine {
         progress?(0, hits.count, "Сканирование \(content) · \(workers) потоков…")
         let scanStart = ProcessInfo.processInfo.systemUptime
         var lastUpdate = scanStart
-        let scanPlan = ScanPlan(selected: selected, structuralOnly: false, tabbarAccessor: tabbarAccessor, newsPostAccessor: newsPostAccessor)
-        let strictPlan = ScanPlan(selected: selected, structuralOnly: true, tabbarAccessor: tabbarAccessor, newsPostAccessor: newsPostAccessor)
+        let scanPlan = ScanPlan(selected: selected, structuralOnly: false, tabbarAccessor: tabbarAccessor, newsPostAccessor: newsPostAccessor, referenceNeutralListDirectories: referenceNeutralListDirectories)
+        let strictPlan = ScanPlan(selected: selected, structuralOnly: true, tabbarAccessor: tabbarAccessor, newsPostAccessor: newsPostAccessor, referenceNeutralListDirectories: referenceNeutralListDirectories)
         let normalizedRoot = scanPath(root.path)
         let prefix = normalizedRoot.hasSuffix("/") ? normalizedRoot : normalizedRoot + "/"
         let publicClasses = availableClasses
@@ -871,7 +876,7 @@ public enum Engine {
                 // source with the approved selection. Never reuse edits for an
                 // excluded category, and verify the resulting exact hit list
                 // before writing any file. No second directory-wide scan.
-                let partialPlan = ScanPlan(selected: approved, structuralOnly: true, tabbarAccessor: tabbarAccessor, newsPostAccessor: newsPostAccessor)
+                let partialPlan = ScanPlan(selected: approved, structuralOnly: true, tabbarAccessor: tabbarAccessor, newsPostAccessor: newsPostAccessor, referenceNeutralListDirectories: referenceNeutralListDirectories)
                 var writes: [(URL, String)] = []
                 for item in pending {
                     let allowedHits = item.hits.filter { approved.contains($0.patch) }

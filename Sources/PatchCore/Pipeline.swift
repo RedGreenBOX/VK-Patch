@@ -271,7 +271,17 @@ public enum Pipeline {
                             versionCode: identity.versionCode, candidates: [], compatibility: [], strict: true)
             report.universalAds = ads
         } else {
-            report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources, allowSplitBase: allowSplitBase) { scanned, matches, message in
+            var neutralDirectories = Set<String>()
+            if !analysis, profile == .vk, !selected.isDisjoint(with: [.music, .video]) {
+                activity("Проверка лимитов ссылок методов DEX…")
+                neutralDirectories = try DEXListReferenceBudget.directories(apk: input, inventory: inventory) {
+                    try runtime.checkCancellation()
+                }
+                if !neutralDirectories.isEmpty {
+                    activity("DEX: существующий конструктор пустого списка будет использован в " + neutralDirectories.sorted().joined(separator: ", ") + ".")
+                }
+            }
+            report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, preserveResources: preserveResources, allowSplitBase: allowSplitBase, referenceNeutralListDirectories: neutralDirectories) { scanned, matches, message in
                 activity(message, scanned: scanned, matches: matches)
             }
         }
