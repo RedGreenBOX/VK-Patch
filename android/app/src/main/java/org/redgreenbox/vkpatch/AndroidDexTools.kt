@@ -123,6 +123,7 @@ internal class AndroidDexTools {
     fun decode(input: File, output: File, framework: File, jobs: Int, analysisOnly: Boolean = false,
                analysisOwners: Set<String>? = null, modifyOwners: Set<String>? = null,
                modifyPlan: AndroidDexSelection? = null, binaryPlan: Map<String,BinaryPartition>? = null,
+               analysisPlan: AndroidDexSelection? = null,
                log: (String) -> Unit = {}) {
         check(project == null && !output.exists() && framework.isDirectory)
         require(analysisOwners == null || (analysisOnly && analysisOwners.size in 1..4096 &&
@@ -140,10 +141,12 @@ internal class AndroidDexTools {
                 part.sha256.matches(Regex("[0-9a-f]{64}")) &&
                 part.methods.all { it.length in 5..4096 && it.startsWith("L") && it.contains(";->") && it.endsWith(")V") }
             }))
-        val selection = modifyPlan ?: modifyOwners?.let { AndroidDexSelection(it) }
+        require(analysisPlan == null || (analysisOnly && analysisOwners == null && modifyOwners == null &&
+            modifyPlan == null && binaryPlan == null))
+        val selection = analysisPlan ?: modifyPlan ?: modifyOwners?.let { AndroidDexSelection(it) }
         // Only the reviewed standalone VK/VK Video plans may omit raw assets.
         // Their shared engine reads Smali and AndroidManifest.xml exclusively.
-        val streamResources = selection != null || binaryPlan != null
+        val streamResources = !analysisOnly && (selection != null || binaryPlan != null)
         require(input.isFile)
         val root = output.canonicalFile
         check(root.mkdir())
@@ -254,7 +257,16 @@ internal class AndroidDexTools {
                             selectionNanos += selectionElapsed
                             log("DEX: " + name + " · бинарный отбор " + targets.size + "/" + file.classes.size +
                                 " классов · " + (selectionElapsed / 1_000_000) + " мс")
-                            if (targets.isEmpty()) {
+                            if (analysisOnly) {
+                                allClasses += file.classes.size.toLong()
+                                decodedClasses += targets.size.toLong()
+                                if (targets.isNotEmpty()) {
+                                    check(Baksmali.disassembleDexFile(file, destinationDir, workerCount, options, targets.sorted())) {
+                                        "Не удалось декомпилировать выбранные классы " + name
+                                    }
+                                    require(destinationDir.walkTopDown().count { it.isFile && it.extension == "smali" } == targets.size)
+                                }
+                            } else if (targets.isEmpty()) {
                                 Files.write(destination.toPath(), bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
                                 preservedDex++
                                 preservedClasses += file.classes.size.toLong()
@@ -309,9 +321,9 @@ internal class AndroidDexTools {
                         raw += Raw(name, entry.method, entry.size, entry.crc)
                     }
                 }
-                if (analysisOwners != null) log("Выборочный анализ: декомпилировано " + decodedClasses + "/" + allClasses +
+                if (analysisOwners != null || analysisPlan != null) log("Выборочный анализ: декомпилировано " + decodedClasses + "/" + allClasses +
                     " классов. Все записи архива проверены по CRC; остальные тела не исследовались.")
-                if (selection != null) {
+                if (selection != null && !analysisOnly) {
                     log("Выборочная модификация: сохранено " + preservedDex + "/" + dexEntries.size + " DEX без декомпиляции.")
                     log("DEX: не создано Smali для " + preservedClasses + " классов. Бинарный отбор: " +
                         (selectionNanos / 1_000_000) + " мс.")

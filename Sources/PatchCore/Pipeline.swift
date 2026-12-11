@@ -435,7 +435,13 @@ public enum Pipeline {
         if analysis && profile != .gis && !universalAds {
             decodeArgs.append("--analysis-only")
             activity("Android: анализ DEX и манифеста без распаковки неизменяемых ресурсов.")
-            if let owners = selectiveAnalysisOwners(profile: profile, selected: selected,
+            if let selection = mobileVideoSelection(profile:profile,selected:selected,
+                    universal:universalAds,split:allowSplitBase || identity.isSplit) {
+                let plan = temp.appendingPathComponent("analysis-video-selection.json")
+                try JSONEncoder().encode(selection).write(to:plan,options:.atomic)
+                decodeArgs += ["--analysis-plan",plan.path]
+                activity("Android: анализ VK Видео с бинарным отбором классов; декомпилируются только цели и кандидаты выбранных правил.")
+            } else if let owners = selectiveAnalysisOwners(profile: profile, selected: selected,
                 analysis: analysis, universal: universalAds, split: allowSplitBase || identity.isSplit) {
                 let plan = temp.appendingPathComponent("analysis-owners.json")
                 try JSONEncoder().encode(owners.sorted()).write(to: plan, options: .atomic)

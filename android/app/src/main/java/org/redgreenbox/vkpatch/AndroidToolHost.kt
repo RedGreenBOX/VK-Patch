@@ -51,8 +51,8 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                             args[3] == "-p" && args[5] == "-o" && args[7] == "--no-res" &&
                             (args.size == 9 || (args.size == 11 && args[8] in setOf("--modify-owners","--modify-plan","--binary-plan")) ||
                                 (args.size in setOf(10,12) && args[8] == "--analysis-only")) &&
-                            (args.size != 12 || args[9] == "--analysis-owners") -> {
-                            val owners = if (args.size == 12 || (args.size == 11 && args[8] == "--modify-owners")) {
+                            (args.size != 12 || args[9] in setOf("--analysis-owners","--analysis-plan")) -> {
+                            val owners = if ((args.size == 12 && args[9] == "--analysis-owners") || (args.size == 11 && args[8] == "--modify-owners")) {
                                 val plan = privateFile(args[args.size-2])
                                 require(plan.isFile && plan.length() in 1..524288L)
                                 val list = JSONArray(plan.readText(Charsets.UTF_8))
@@ -61,8 +61,9 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                                     require(it.size == list.length())
                                 }
                             } else null
-                            val selection = if (args.size == 11 && args[8] == "--modify-plan") {
-                                val plan = privateFile(args[9])
+                            val selection = if ((args.size == 11 && args[8] == "--modify-plan") ||
+                                (args.size == 12 && args[9] == "--analysis-plan")) {
+                                val plan = privateFile(args[args.size-2])
                                 require(plan.isFile && plan.length() in 1..524288L)
                                 val json = JSONObject(plan.readText(Charsets.UTF_8))
                                 fun strings(key: String, limit: Int): Set<String> {
@@ -91,7 +92,8 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                             dexTools.decode(privateFile(args.last()), privateFile(args[6]), privateFile(args[4]),
                                 args[2].toInt(), analysisOnly = args.size in setOf(10,12),
                                 analysisOwners = owners.takeIf { args.size == 12 },
-                                modifyOwners = owners.takeIf { args.size == 11 }, modifyPlan = selection, binaryPlan = binaryPlan) {
+                                modifyOwners = owners.takeIf { args.size == 11 }, modifyPlan = selection.takeIf { args.size == 11 },
+                                binaryPlan = binaryPlan, analysisPlan = selection.takeIf { args.size == 12 }) {
                                 // DEX progress is already stored by the UI's
                                 // journal. Avoid reopening the log and replaying
                                 // every line after the synchronous host returns.

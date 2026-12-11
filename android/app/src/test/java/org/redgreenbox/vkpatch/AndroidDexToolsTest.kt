@@ -342,6 +342,34 @@ class AndroidDexToolsTest {
         }
     }
 
+    @Test fun analysisPlanDoesNotStageDexOrResources() = temp { root ->
+        val primary = makeDex(root,"Primary")
+        val secondary = makeDex(root,"Secondary")
+        val input = File(root,"input.apk")
+        ZipOutputStream(input.outputStream()).use { zip ->
+            entry(zip,"classes.dex",primary)
+            entry(zip,"classes2.dex",secondary)
+            entry(zip,"AndroidManifest.xml",byteArrayOf(3,0,8,0,8,0,0,0))
+            entry(zip,"assets/large.bin",ByteArray(8192))
+        }
+        val framework = File(root,"framework").apply { mkdir() }
+        val decoded = File(root,"decoded")
+        val tools = AndroidDexTools()
+        tools.decode(input,decoded,framework,1,analysisOnly = true,
+            analysisPlan = AndroidDexSelection(setOf("LSecondary;")))
+        assertFalse(File(decoded,"classes.dex").exists())
+        assertFalse(File(decoded,"classes2.dex").exists())
+        assertFalse(File(decoded,"smali").exists())
+        assertFalse(File(decoded,"assets").exists())
+        assertTrue(File(decoded,"smali_classes2/Secondary.smali").isFile)
+        assertTrue(File(decoded,"AndroidManifest.xml").isFile)
+        try {
+            tools.rebuild(decoded,File(root,"output.apk"),framework,1)
+            fail("Analysis project must not be rebuildable")
+        } catch (_: IllegalStateException) {}
+        catch (_: IllegalArgumentException) {}
+    }
+
     @Test fun directBinaryPlanNeedsNoSmaliAndRejectsChangedSource() = temp { root ->
         val stub = File(root,"Stub.smali")
         stub.writeText("""
