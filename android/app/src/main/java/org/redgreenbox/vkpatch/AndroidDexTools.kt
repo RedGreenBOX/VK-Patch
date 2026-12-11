@@ -16,6 +16,9 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.Deflater
@@ -522,7 +525,8 @@ internal class AndroidDexTools {
         val generated = mutableListOf<Pair<Dex, File>>()
         var created = false
         try {
-            var directOrAssembleNanos = 0L
+            val rebuildStarted = System.nanoTime()
+            val pending = ArrayList<Dex>()
             for (dex in p.dex) {
                 val source = entryFile(p.root, dex.directory)
                 val raw = entryFile(p.root, dex.name)
@@ -540,8 +544,16 @@ internal class AndroidDexTools {
                     continue
                 }
                 require(source.isDirectory)
-                val workerCount = AndroidWorkerPolicy.dexLimit(jobs, dex.size)
-                log("DEX: " + dex.name + " · сборка: " + workerCount + "/" + jobs + " потоков")
+                pending += dex
+            }
+            val logLock = Any()
+            val safeLog: (String) -> Unit = { message -> synchronized(logLock) { log(message) } }
+            fun build(dex: Dex, workerBudget: Int): Pair<Dex,File> {
+                val source = entryFile(p.root,dex.directory)
+                val target = File(p.scratch,dex.name)
+                require(!target.exists() && source.isDirectory)
+                val workerCount = AndroidWorkerPolicy.dexLimit(workerBudget,dex.size)
+                safeLog("DEX: " + dex.name + " · сборка: " + workerCount + "/" + jobs + " потоков")
                 val options = SmaliOptions().apply {
                     apiLevel = dex.api
                     this.jobs = workerCount
@@ -549,7 +561,7 @@ internal class AndroidDexTools {
                 }
                 val rebuildStart = System.nanoTime()
                 if (dex.selectedClasses != null) {
-                    assembleSelected(p,dex,source,target,options,workerCount,log)
+                    assembleSelected(p,dex,source,target,options,workerCount,safeLog)
                 } else {
                     check(Smali.assemble(options, source.path) && target.isFile && target.length() in 1..maxDex) {
                         "Не удалось собрать " + dex.name
@@ -558,12 +570,44 @@ internal class AndroidDexTools {
                 require(magic(target).contentEquals(dex.magic)) {
                     "Изменилась версия DEX: " + dex.name
                 }
-                generated += dex to target
                 val elapsed = System.nanoTime() - rebuildStart
-                directOrAssembleNanos += elapsed
-                log("DEX: " + dex.directory + " → " + dex.name + " · " + (elapsed / 1_000_000) + " мс")
+                safeLog("DEX: " + dex.directory + " → " + dex.name + " · " + (elapsed / 1_000_000) + " мс")
+                return dex to target
             }
-            log("DEX: запись/пересборка изменённых разделов · " + (directOrAssembleNanos / 1_000_000) + " мс.")
+            val runtime = Runtime.getRuntime()
+            val cpuBudget = minOf(jobs.coerceAtLeast(1),runtime.availableProcessors().coerceAtLeast(1),
+                AndroidWorkerPolicy.MAX_WORKERS)
+            var cursor = 0
+            while (cursor < pending.size) {
+                val a = pending[cursor]
+                val b = pending.getOrNull(cursor+1)
+                val parallel = b != null && AndroidWorkerPolicy.canParallelRebuild(cpuBudget,runtime.maxMemory(),
+                    runtime.totalMemory()-runtime.freeMemory(),a.size,b.size)
+                if (parallel) {
+                    val second = requireNotNull(b)
+                    val firstBudget = cpuBudget/2
+                    safeLog("DEX: параллельная сборка " + a.name + " + " + second.name +
+                        " · общий лимит " + cpuBudget + " потоков")
+                    val executor = Executors.newFixedThreadPool(2)
+                    try {
+                        val tasks = executor.invokeAll(listOf(
+                            Callable { build(a,firstBudget) },
+                            Callable { build(second,cpuBudget-firstBudget) }))
+                        for (task in tasks) {
+                            try { generated += task.get() }
+                            catch (e: ExecutionException) { throw e.cause ?: e }
+                        }
+                    } finally { executor.shutdownNow() }
+                    cursor += 2
+                } else {
+                    generated += build(a,cpuBudget)
+                    cursor++
+                }
+            }
+            // Preserve original partition ordering independent of execution order.
+            val order = p.dex.mapIndexed { i,dex -> dex.name to i }.toMap()
+            generated.sortBy { order.getValue(it.first.name) }
+            log("DEX: запись/пересборка изменённых разделов · " + ((System.nanoTime()-rebuildStarted) / 1_000_000) + " мс.")
             var predicted = 22L
             for (raw in p.raw) {
                 val file = entryFile(p.root, raw.name)
@@ -630,9 +674,8 @@ internal class AndroidDexTools {
             if (created) output.delete()
             throw e
         } finally {
-            generated.forEach { (_, file) ->
-                if (file.parentFile == p.scratch) file.delete()
-            }
+            // Clean even a partition whose worker failed before registration.
+            for (dex in p.dex) File(p.scratch,dex.name).delete()
         }
     }
 }

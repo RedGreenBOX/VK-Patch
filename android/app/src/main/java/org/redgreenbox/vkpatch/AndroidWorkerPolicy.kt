@@ -58,7 +58,19 @@ internal object AndroidWorkerPolicy {
             4L,entries.toLong(),budget/perWorker).coerceAtLeast(1).toInt()
     }
 
-    // One partition at a time; bound concurrent class workers by heap headroom.
+    /** Two independent partitions only when both estimates fit.
+     * Reserve for pool/writer objects, parser state, and buffer growth.
+     * These estimates are conservative, not a guarantee of peak heap use.
+     */
+    fun canParallelRebuild(cpuBudget: Int, heapMax: Long, heapUsed: Long, first: Long, second: Long): Boolean {
+        if (cpuBudget < 4 || heapMax < 512*MIB || first !in 1..16*MIB || second !in 1..16*MIB) return false
+        val headroom = (heapMax - heapUsed.coerceIn(0,heapMax.coerceAtLeast(0))).coerceAtLeast(0)
+        val reserve = maxOf(128*MIB,heapMax/4)
+        val required = maxOf(128*MIB,first*24) + maxOf(128*MIB,second*24)
+        return headroom-reserve >= required
+    }
+
+    // Bound concurrent class workers by heap headroom.
     // These are estimates, not an assurance against allocation failure.
     fun dexLimit(requested: Int, processors: Int, heapMax: Long, heapUsed: Long, dexBytes: Long): Int {
         val cpu = minOf(requested.coerceIn(1, MAX_WORKERS), processors.coerceAtLeast(1))

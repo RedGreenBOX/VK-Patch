@@ -33,6 +33,14 @@ class AndroidMobilePolicyTest {
         assertEquals(1, AndroidWorkerPolicy.operationLimit(8,2048*mib,true))
         assertEquals(1, AndroidWorkerPolicy.operationLimit(8,0,false))
     }
+    @Test fun parallelRebuildNeedsRoomForBothDexPartitions() {
+        assertTrue(AndroidWorkerPolicy.canParallelRebuild(8,768*mib,128*mib,5*mib,5*mib))
+        assertFalse(AndroidWorkerPolicy.canParallelRebuild(8,768*mib,128*mib,12*mib,12*mib))
+        assertFalse(AndroidWorkerPolicy.canParallelRebuild(2,2048*mib,128*mib,5*mib,5*mib))
+        assertFalse(AndroidWorkerPolicy.canParallelRebuild(8,768*mib,600*mib,5*mib,5*mib))
+        assertFalse(AndroidWorkerPolicy.canParallelRebuild(8,2048*mib,128*mib,32*mib,5*mib))
+        assertTrue(AndroidWorkerPolicy.canParallelRebuild(8,2048*mib,128*mib,12*mib,12*mib))
+    }
     @Test fun memoryDexWriterRespectsLiveHeapAndGrowthReserve() {
         assertEquals(64*mib,AndroidWorkerPolicy.dexMemoryWriteLimit(768*mib,200*mib,12*mib,128*mib))
         assertEquals(0L,AndroidWorkerPolicy.dexMemoryWriteLimit(768*mib,660*mib,12*mib,128*mib))
