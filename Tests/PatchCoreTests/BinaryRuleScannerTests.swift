@@ -205,6 +205,31 @@ final class BinaryRuleScannerTests: XCTestCase {
         XCTAssertNil(audit.writePlan(applied:[rule.patch]))
     }
 
+    func testRegisterFlowArithmeticAndSwitch() {
+        let h = BinaryRuleBody.Header(flags:9,registers:4,incoming:0,outgoing:0,tries:0,debugInfo:0,annotations:0)
+        // v0=1; v1=2; add-int v2,v0,v1; return v2
+        let add = BinaryDEXRegisterFlow.inspect([0x1012,0x2112,0x0290,0x0100,0x020f],header:h)
+        XCTAssertEqual(add?.constantReads,3)
+        XCTAssertEqual(add?.maybeUndefinedReads,0)
+        // rsub-int/lit8 v1,v0,3; result = 3-1
+        let reverse = BinaryDEXRegisterFlow.inspect([0x1012,0x01d9,0x0300,0x010f],header:h)
+        XCTAssertEqual(reverse?.constantReads,2)
+        // divide by zero: unknown value, not a crash or a known constant.
+        let zero = BinaryDEXRegisterFlow.inspect([0x1012,0x01db,0,0x010f],header:h)
+        XCTAssertEqual(zero?.constantReads,1)
+        let undef = BinaryDEXRegisterFlow.inspect([0x0190,0,0x010f],header:h)
+        XCTAssertEqual(undef?.maybeUndefinedReads,3)
+        // const-wide; add-long v2,v0,v0; return-wide v2
+        let wide = BinaryDEXRegisterFlow.inspect([0x0016,7,0x029b,0,0x0210],header:h)
+        XCTAssertEqual(wide?.constantReads,4)
+        XCTAssertEqual(wide?.maybeUndefinedReads,0)
+        XCTAssertNil(BinaryDEXRegisterFlow.inspect([0x039b,0,0x0310],header:h))
+        let switchCode:[UInt16] = [0x0012,0x002b,5,0,0x000f,0x000f,0x0100,1,0,0,4,0]
+        let flow = BinaryDEXRegisterFlow.inspect(switchCode,header:h)
+        XCTAssertEqual(flow?.constantReads,3)
+        XCTAssertEqual(flow?.reachableInstructions,4)
+    }
+
     func testIncompleteAuditNeverReportsAbsence() {
         var audit = BinaryRuleAudit(expected: ["rule"], expectedPartitions: 2)
         audit.partitions = 1
