@@ -44,6 +44,29 @@ class AndroidArchiveToolsTest {
         assertThrows(IllegalArgumentException::class.java) { AndroidArchiveTools.verify(apk) }
     }
 
+    @Test fun parallelCRCMatchesSerialAndRejectsDamage() = temp { root ->
+        val apk = File(root,"parallel.apk")
+        val data = ByteArray(5*1024*1024) { (it % 239).toByte() }
+        ZipOutputStream(apk.outputStream()).use { zip ->
+            repeat(4) { index ->
+                zip.putNextEntry(ZipEntry("entry"+index).apply {
+                    method = ZipEntry.STORED
+                    size = data.size.toLong()
+                    compressedSize = size
+                    crc = CRC32().apply { update(data) }.value
+                })
+                zip.write(data); zip.closeEntry()
+            }
+        }
+        assertEquals(4,AndroidArchiveTools.verify(apk,1))
+        assertEquals(4,AndroidArchiveTools.verify(apk,4))
+        java.io.RandomAccessFile(apk,"rw").use { f ->
+            f.seek(30+6L+1024); val before = f.readUnsignedByte()
+            f.seek(30+6L+1024); f.write(before xor 1)
+        }
+        assertThrows(IllegalArgumentException::class.java) { AndroidArchiveTools.verify(apk,4) }
+    }
+
     @Test fun rejectsUnsafeArchiveName() = temp { root ->
         val apk = File(root, "bad.apk")
         stored(apk, "../escape", byteArrayOf(1))

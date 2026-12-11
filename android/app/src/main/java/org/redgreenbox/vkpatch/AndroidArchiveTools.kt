@@ -3,6 +3,9 @@ package org.redgreenbox.vkpatch
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -19,10 +22,12 @@ internal object AndroidArchiveTools {
         require(path.split('/').all { it.isNotEmpty() && it != "." && it != ".." })
         require(!path.substringBefore('/').endsWith(':'))
     }
-    fun verify(file: File): Int {
+    private data class VerifiedEntry(val name: String, val size: Long, val crc: Long, val method: Int)
+
+    fun verify(file: File, maxWorkers: Int = Runtime.getRuntime().availableProcessors()): Int {
         require(file.isFile)
         val seen = HashSet<String>()
-        val buffer = ByteArray(65536)
+        val inventory = ArrayList<VerifiedEntry>()
         var total = 0L
         ZipFile(file).use { zip ->
             val entries = zip.entries()
@@ -33,23 +38,60 @@ internal object AndroidArchiveTools {
                 require(entry.size in 0 until MAX_ZIP32 && entry.crc in 0..MAX_ZIP32)
                 require(entry.method == ZipEntry.STORED || entry.method == ZipEntry.DEFLATED)
                 require(!entry.isDirectory || entry.size == 0L)
-                val crc = CRC32()
-                var size = 0L
-                zip.getInputStream(entry).use { stream ->
-                    while (true) {
-                        val count = stream.read(buffer)
-                        if (count < 0) break
-                        size += count
-                        total += count
-                        require(size <= entry.size && total <= MAX_EXPANDED) { "Превышен допустимый размер ZIP" }
-                        crc.update(buffer, 0, count)
-                    }
-                }
-                require(size == entry.size && crc.value == entry.crc) { "Ошибка CRC: " + entry.name }
+                total += entry.size
+                require(total <= MAX_EXPANDED) { "Превышен допустимый размер ZIP" }
+                inventory += VerifiedEntry(entry.name,entry.size,entry.crc,entry.method)
             }
         }
-        require(seen.isNotEmpty())
-        return seen.size
+        require(inventory.isNotEmpty())
+        fun verifyGroup(group: List<VerifiedEntry>) {
+            // Each worker owns its ZipFile and buffer. CRC32/Inflater use
+            // the platform runtime, including supported CPU intrinsics.
+            val buffer = ByteArray(256*1024)
+            ZipFile(file).use { zip ->
+                for (expected in group) {
+                    check(!Thread.currentThread().isInterrupted) { "Проверка ZIP отменена" }
+                    val entry = requireNotNull(zip.getEntry(expected.name))
+                    require(entry.size == expected.size && entry.crc == expected.crc && entry.method == expected.method)
+                    val crc = CRC32()
+                    var size = 0L
+                    zip.getInputStream(entry).use { stream ->
+                        while (true) {
+                            check(!Thread.currentThread().isInterrupted) { "Проверка ZIP отменена" }
+                            val count = stream.read(buffer)
+                            if (count < 0) break
+                            size += count
+                            require(size <= expected.size) { "Превышен допустимый размер ZIP" }
+                            crc.update(buffer,0,count)
+                        }
+                    }
+                    require(size == expected.size && crc.value == expected.crc) { "Ошибка CRC: " + entry.name }
+                }
+            }
+        }
+        val runtime = Runtime.getRuntime()
+        val workers = AndroidWorkerPolicy.archiveWorkers(maxWorkers,runtime.availableProcessors(),
+            runtime.maxMemory(),runtime.totalMemory()-runtime.freeMemory(),total,inventory.size)
+        if (workers == 1) verifyGroup(inventory)
+        else {
+            // Distribute large entries across cores; a small fixed overhead
+            // weight also balances archives with thousands of tiny entries.
+            val groups = List(workers) { mutableListOf<VerifiedEntry>() }
+            val weights = LongArray(workers)
+            for (entry in inventory.sortedByDescending { it.size }) {
+                val worker = weights.indices.minBy { weights[it] }
+                groups[worker] += entry
+                weights[worker] += entry.size + 4096
+            }
+            val executor = Executors.newFixedThreadPool(workers)
+            try {
+                for (result in executor.invokeAll(groups.map { group -> Callable { verifyGroup(group) } })) {
+                    try { result.get() }
+                    catch (e: ExecutionException) { throw e.cause ?: e }
+                }
+            } finally { executor.shutdownNow() }
+        }
+        return inventory.size
     }
 
     /** Implements the pipeline's zip -0 -q -j output member.apk... contract. */

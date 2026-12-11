@@ -598,7 +598,8 @@ internal class AndroidDexTools {
             val verifyStart = System.nanoTime()
             // compose() already independently verified the complete archive.
             if (!rawCopied) AndroidArchiveTools.verify(output)
-            log("APK: запись ZIP · " + (zipElapsed / 1_000_000) +
+            if (rawCopied) log("APK: перенос ZIP и полный контроль CRC · " + (zipElapsed / 1_000_000) + " мс.")
+            else log("APK: запись ZIP · " + (zipElapsed / 1_000_000) +
                 " мс; контроль CRC · " + ((System.nanoTime() - verifyStart) / 1_000_000) + " мс.")
         } catch (e: Throwable) {
             if (created) output.delete()

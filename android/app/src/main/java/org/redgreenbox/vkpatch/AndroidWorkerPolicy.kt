@@ -34,6 +34,18 @@ internal object AndroidWorkerPolicy {
         return minOf(cap.toLong(), (budget / (128 * MIB)).coerceAtLeast(1)).toInt()
     }
 
+    // Inflate and CRC are native, mostly independent entry by entry. Bound
+    // extra central-directory copies, buffers and CPU/thermal contention.
+    fun archiveWorkers(requested: Int, processors: Int, heapMax: Long, heapUsed: Long,
+                       expanded: Long, entries: Int): Int {
+        if (expanded < 16*MIB || entries < 2) return 1
+        val headroom = (heapMax - heapUsed.coerceIn(0,heapMax.coerceAtLeast(0))).coerceAtLeast(0)
+        val budget = (headroom - maxOf(64*MIB,heapMax/4)).coerceAtLeast(0)
+        val perWorker = 8*MIB + entries.coerceAtLeast(0).toLong()*512
+        return minOf(requested.coerceAtLeast(1).toLong(),processors.coerceAtLeast(1).toLong(),
+            4L,entries.toLong(),budget/perWorker).coerceAtLeast(1).toInt()
+    }
+
     // One partition at a time; bound concurrent class workers by heap headroom.
     // These are estimates, not an assurance against allocation failure.
     fun dexLimit(requested: Int, processors: Int, heapMax: Long, heapUsed: Long, dexBytes: Long): Int {
