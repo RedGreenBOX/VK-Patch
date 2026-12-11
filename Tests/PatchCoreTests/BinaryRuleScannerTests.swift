@@ -195,6 +195,9 @@ final class BinaryRuleScannerTests: XCTestCase {
         let plan = audit.writePlan(applied:[rule.patch])
         XCTAssertEqual(plan?["classes.dex"]?.methods,[id])
         XCTAssertEqual(plan?["classes2.dex"]?.methods,[])
+        let mixed = audit.writePlan(applied:[rule.patch,.manifestPrivacy])
+        XCTAssertEqual(mixed?["classes.dex"]?.methods,[id])
+        XCTAssertNil(audit.writePlan(applied:[.manifestPrivacy]))
         audit.sites[0].inPlaceEligible = false
         XCTAssertNil(audit.writePlan(applied:[rule.patch]))
         audit.sites[0].inPlaceEligible = true

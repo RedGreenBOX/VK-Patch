@@ -50,6 +50,8 @@ public struct BinaryRuleAudit: Codable, Sendable {
     /// The plan contains all partitions, even those with no edits. A host
     /// must validate every source digest before accepting the staged project.
     func writePlan(applied: Set<Patch>) -> [String:WritePartition]? {
+        // Manifest edits are planned independently from DEX methods.
+        let applied = applied.subtracting([.manifestPrivacy])
         guard !applied.isEmpty, let hits = directHits,
               let sourceHashes, sourceHashes.count == expectedPartitions else { return nil }
         let targets = hits.filter { applied.contains($0.patch) }

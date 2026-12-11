@@ -251,7 +251,7 @@ public enum Pipeline {
             analysis: analysis, universal: universalAds, split: allowSplitBase || identity.isSplit)
         #if os(Android)
         let prepareBinaryWrite = !analysis && (profile == .vk || profile == .video) &&
-            !selected.contains(.manifestPrivacy) && !universalAds && !allowSplitBase && !identity.isSplit
+            !universalAds && !allowSplitBase && !identity.isSplit
         #else
         let prepareBinaryWrite = false
         #endif
@@ -272,12 +272,18 @@ public enum Pipeline {
         let directAnalysis = analysis && (manifestOnly || binaryHits != nil)
         var directWriteReport: Report?
         var directWritePlan: [String:BinaryRuleAudit.WritePartition]?
+        var directManifestSource: Data?
+        var directManifestUpdated: Data?
         if prepareBinaryWrite, let binaryRules, let binaryHits, let profile {
             let ordered = profile.patches.filter { selected.contains($0) }
+            let originalManifest = try APKInspector.readManifest(input)
+            let manifestHits = selected.contains(.manifestPrivacy) ?
+                try BinaryManifestPrivacy.plan(originalManifest,selected:[.manifestPrivacy]).hits : []
+            let hits = (binaryHits + manifestHits).sorted { ($0.file,$0.target) < ($1.file,$1.target) }
             var candidate = Report(package:identity.package,analysisOnly:false,selected:ordered,
-                hits:binaryHits,scannedFiles:0,skippedFiles:0,versionName:identity.versionName,
+                hits:hits,scannedFiles:0,skippedFiles:0,versionName:identity.versionName,
                 versionCode:identity.versionCode,candidates:[],compatibility:CompatibilityCatalog.assess(
-                    selected:ordered,hits:binaryHits,candidates:[],profile:profile,versionCode:identity.versionCode),strict:true)
+                    selected:ordered,hits:hits,candidates:[],profile:profile,versionCode:identity.versionCode),strict:true)
             if partialRules { candidate.partialRuleMode = true }
             let approved = candidate.partialRuleMode == true ? Set(candidate.applicablePatches) :
                 (candidate.canApply ? selected : compatibleOnly ? Set(candidate.compatiblePatches) : [])
@@ -285,6 +291,10 @@ public enum Pipeline {
             if candidate.canPublish, let plan = binaryRules.writePlan(applied:approved) {
                 directWriteReport = candidate
                 directWritePlan = plan
+                directManifestSource = originalManifest
+                if approved.contains(.manifestPrivacy) {
+                    directManifestUpdated = try BinaryManifestPrivacy.plan(originalManifest,selected:[.manifestPrivacy]).updated
+                }
             }
         }
         let required: UInt64 = directAnalysis ? 64 * 1_048_576 :
@@ -432,6 +442,12 @@ public enum Pipeline {
                 decodeArgs += ["--analysis-owners", plan.path]
                 activity("Android: точный анализ выбранных классов (до \(owners.count) имён); остальные тела не декомпилируются. Это не полный аудит всех классов.")
             }
+        } else if prepareBinaryWrite && selected == [.manifestPrivacy] &&
+                    canAnalyzeManifestOnly(profile:profile,selected:selected,analysis:true,universal:false,split:false) {
+            let plan = temp.appendingPathComponent("manifest-only-selection.json")
+            try JSONEncoder().encode(MobileVideoSelection(owners:[],flags:[],references:[])).write(to:plan,options:.atomic)
+            decodeArgs += ["--modify-plan",plan.path]
+            activity("Android: только манифест; все DEX сохраняются без Smali.")
         } else if !analysis, let selection = mobileVideoSelection(profile:profile,selected:selected,
                     universal:universalAds,split:allowSplitBase || identity.isSplit) {
             let plan = temp.appendingPathComponent("modify-video-selection.json")
@@ -513,6 +529,15 @@ public enum Pipeline {
         let dexGPU = analysis ? GPUDEXInventory(expected: inventory.dex.count, log: { activity($0) }) : nil
         var report: Report
         if usedBinaryWrite, let directWriteReport {
+            let manifestURL = decoded.appendingPathComponent("AndroidManifest.xml")
+            guard let directManifestSource,
+                  try Data(contentsOf:manifestURL) == directManifestSource else {
+                throw PatchError("Исходный манифест изменился после бинарного планирования.")
+            }
+            if let directManifestUpdated {
+                try directManifestUpdated.write(to:manifestURL,options:.atomic)
+                activity("Манифест: бинарные изменения записаны без AAPT2.")
+            }
             report = directWriteReport
         } else if let adSHA {
             guard try GISNativePlan.digestFile(input) == adSHA else { throw PatchError("Исходный APK изменился во время декомпиляции.") }
