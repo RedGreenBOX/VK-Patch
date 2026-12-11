@@ -183,6 +183,25 @@ final class BinaryRuleScannerTests: XCTestCase {
         XCTAssertNil(BinaryDEXRegisterFlow.inspect([0x0338,5,0x0071,0,0,0x000a,0x000f],header:h,resolve:{ _ in "LExample;->read()I" }))
     }
 
+    func testDirectWritePlanRequiresFullDigestsAndEligibleBodies() {
+        let id = PrivacyProfile.metrica + "->reportAnr(Ljava/util/Map;)V"
+        let rule = PrivacyProfile.resolve(id)!
+        var audit = BinaryRuleAudit(expected:[rule.id],expectedPartitions:2)
+        audit.partitions = 2
+        audit.sites = [.init(ruleID:rule.id,actualID:id,dex:"classes.dex",flags:9,codeWords:2,
+            state:"confirmed",inPlaceEligible:true)]
+        XCTAssertNil(audit.writePlan(applied:[rule.patch]))
+        audit.sourceHashes = ["classes.dex":String(repeating:"a",count:64),"classes2.dex":String(repeating:"b",count:64)]
+        let plan = audit.writePlan(applied:[rule.patch])
+        XCTAssertEqual(plan?["classes.dex"]?.methods,[id])
+        XCTAssertEqual(plan?["classes2.dex"]?.methods,[])
+        audit.sites[0].inPlaceEligible = false
+        XCTAssertNil(audit.writePlan(applied:[rule.patch]))
+        audit.sites[0].inPlaceEligible = true
+        audit.partitions = 1
+        XCTAssertNil(audit.writePlan(applied:[rule.patch]))
+    }
+
     func testIncompleteAuditNeverReportsAbsence() {
         var audit = BinaryRuleAudit(expected: ["rule"], expectedPartitions: 2)
         audit.partitions = 1

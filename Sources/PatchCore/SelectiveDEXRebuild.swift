@@ -86,6 +86,35 @@ enum SelectiveDEXRebuild {
         }
     }
 
+    /// For direct edits the staged bytes, not the original CRC, are the
+    /// expected result. The host already verified every original source hash.
+    static func verifyStaged(_ names: Set<String>, apk: URL, rebuilt: APKArchive,
+                             decoded: URL, cancellation: () throws -> Void = {}) throws {
+        for name in names.sorted() {
+            try cancellation()
+            guard APKArchive.isDex(name), let entry = rebuilt.entries[name], entry.size > 0 else {
+                throw PatchError("Отсутствует изменённый DEX: " + name)
+            }
+            let raw = decoded.appendingPathComponent(name)
+            let info = try raw.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+            guard info.isRegularFile == true, info.isSymbolicLink != true,
+                  let size = info.fileSize, size > 0, UInt64(size) == entry.size else {
+                throw PatchError("Неверный размер изменённого DEX: " + name)
+            }
+            let reader = try FileHandle(forReadingFrom:raw)
+            defer { try? reader.close() }
+            try APKEntryStream.extract(apk,name:name,limit:entry.size,exactSize:entry.size) { data in
+                try cancellation()
+                guard try reader.read(upToCount:data.count) == data else {
+                    throw PatchError("Изменённый DEX не соответствует записанному: " + name)
+                }
+            }
+            guard (try reader.read(upToCount:1) ?? Data()).isEmpty else {
+                throw PatchError("Неверный конец изменённого DEX: " + name)
+            }
+        }
+    }
+
     /// Compare decompressed output with the staged source, byte for byte,
     /// not just ZIP CRC. The original staging is kept until final signing.
     static func verify(_ names: Set<String>, apk: URL, original: APKArchive,

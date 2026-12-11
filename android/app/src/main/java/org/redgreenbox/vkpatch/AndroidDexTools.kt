@@ -15,6 +15,7 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.util.Locale
+import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -27,9 +28,10 @@ import java.util.zip.ZipOutputStream
  * Each host instance is single-operation; no decoded state crosses requests.
  */
 internal class AndroidDexTools {
+    data class BinaryPartition(val sha256: String, val methods: Set<String>)
     private data class Raw(val name: String, val method: Int, val size: Long, val crc: Long)
     private data class Dex(val name: String, val directory: String, val api: Int, val magic: ByteArray, val method: Int, val size: Long,
-                           val selectedClasses: Set<String>? = null)
+                           val selectedClasses: Set<String>? = null, val binaryWritten: Boolean = false)
     private data class Project(val root: File, val scratch: File, val raw: List<Raw>, val dex: List<Dex>, val analysisOnly: Boolean)
     private var project: Project? = null
 
@@ -118,7 +120,8 @@ internal class AndroidDexTools {
 
     fun decode(input: File, output: File, framework: File, jobs: Int, analysisOnly: Boolean = false,
                analysisOwners: Set<String>? = null, modifyOwners: Set<String>? = null,
-               modifyPlan: AndroidDexSelection? = null, log: (String) -> Unit = {}) {
+               modifyPlan: AndroidDexSelection? = null, binaryPlan: Map<String,BinaryPartition>? = null,
+               log: (String) -> Unit = {}) {
         check(project == null && !output.exists() && framework.isDirectory)
         require(analysisOwners == null || (analysisOnly && analysisOwners.size in 1..4096 &&
             analysisOwners.all { it.length in 3..1024 && it.matches(Regex("L[A-Za-z0-9_/$-]+;")) })) {
@@ -129,6 +132,12 @@ internal class AndroidDexTools {
                 it.length in 3..1024 && it.matches(Regex("L[A-Za-z0-9_/$-]+;"))
             })) { "Некорректный план выборочной модификации DEX" }
         require(modifyPlan == null || (!analysisOnly && analysisOwners == null && modifyOwners == null))
+        require(binaryPlan == null || (!analysisOnly && analysisOwners == null && modifyOwners == null && modifyPlan == null &&
+            binaryPlan.size in 1..64 && binaryPlan.values.sumOf { it.methods.size } in 1..4096 &&
+            binaryPlan.all { (name,part) -> dexDirectory(name) != null &&
+                part.sha256.matches(Regex("[0-9a-f]{64}")) &&
+                part.methods.all { it.length in 5..4096 && it.startsWith("L") && it.contains(";->") && it.endsWith(")V") }
+            }))
         val selection = modifyPlan ?: modifyOwners?.let { AndroidDexSelection(it) }
         require(input.isFile)
         val root = output.canonicalFile
@@ -146,6 +155,9 @@ internal class AndroidDexTools {
                 require(entries.all { names.add(it.name) })
                 val dexEntries = entries.filter { !it.isDirectory && dexDirectory(it.name) != null }
                 require(dexEntries.any { it.name == "classes.dex" })
+                require(binaryPlan == null || binaryPlan.keys == dexEntries.map { it.name }.toSet()) {
+                    "План не покрывает все исходные DEX"
+                }
                 val reserved = dexEntries.map { dexDirectory(it.name)!! }.toSet()
                 var expanded = 0L
                 var finishedDex = 0
@@ -192,7 +204,19 @@ internal class AndroidDexTools {
                         log("DEX: " + name + " · декомпиляция: " + workerCount + "/" + jobs + " потоков")
                         val destinationDir = entryFile(root, directory)
                         var selectedClasses: Set<String>? = null
-                        if (analysisOwners != null) {
+                        if (binaryPlan != null) {
+                            val part = binaryPlan.getValue(name)
+                            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                                .joinToString("") { "%02x".format(Locale.ROOT,it.toInt() and 255) }
+                            require(digest == part.sha256) { "Исходный DEX изменился: " + name }
+                            if (part.methods.isNotEmpty()) {
+                                require(AndroidDEXInPlace.rewrite(bytes,part.methods.associateWith { AndroidDEXInPlace.Stub.VOID })) {
+                                    "Бинарная запись не поддерживается: " + name
+                                }
+                            }
+                            Files.write(destination.toPath(),bytes,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE)
+                            log("DEX: " + name + " · без Smali, изменено методов " + part.methods.size)
+                        } else if (analysisOwners != null) {
                             // Inspect the actual class_def entries, not a raw
                             // string search. Include duplicate owners from
                             // separate DEX so the shared engine can reject ambiguity.
@@ -257,7 +281,8 @@ internal class AndroidDexTools {
                                 "Не удалось декомпилировать " + name
                             }
                         }
-                        dex += Dex(name, directory, api, magic, entry.method, entry.size, selectedClasses)
+                        dex += Dex(name, directory, api, magic, entry.method, entry.size, selectedClasses,
+                            binaryPlan?.get(name)?.methods?.isNotEmpty() == true)
                         finishedDex++
                         log("DEX " + finishedDex + "/" + dexEntries.size + ": " + name + " готов за " + ((System.nanoTime() - started) / 1000000000) + " с")
                     } else if (signature(name)) {
@@ -436,7 +461,7 @@ internal class AndroidDexTools {
                     // Reuse Swift's staged original directly. It must remain
                     // in decoded for the signed/unsigned byte comparisons.
                     generated += dex to raw
-                    log("DEX: оригинал " + dex.name)
+                    log("DEX: " + (if (dex.binaryWritten) "бинарно изменён " else "оригинал ") + dex.name)
                     continue
                 }
                 require(source.isDirectory)

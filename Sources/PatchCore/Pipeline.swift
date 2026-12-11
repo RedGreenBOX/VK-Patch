@@ -249,21 +249,44 @@ public enum Pipeline {
         }
         let manifestOnly = canAnalyzeManifestOnly(profile: profile, selected: selected,
             analysis: analysis, universal: universalAds, split: allowSplitBase || identity.isSplit)
+        #if os(Android)
+        let prepareBinaryWrite = !analysis && (profile == .vk || profile == .video) &&
+            !selected.contains(.manifestPrivacy) && !universalAds && !allowSplitBase && !identity.isSplit
+        #else
+        let prepareBinaryWrite = false
+        #endif
         let reviewedOwners = selectiveAnalysisOwners(profile: profile, selected: selected,
-            analysis: analysis, universal: universalAds, split: allowSplitBase || identity.isSplit)
+            analysis: analysis || prepareBinaryWrite, universal: universalAds, split: allowSplitBase || identity.isSplit)
         var binaryRules: BinaryRuleAudit?
         if let owners = reviewedOwners,
            let ids = BinaryRuleScanner.identities(selected: selected, owners: owners) {
             activity("DEX: предварительная проверка точных объявлений без Smali…")
             binaryRules = try BinaryRuleScanner.scan(apk: input, archive: inventory, identities: ids,
-                cancellation: { try runtime.checkCancellation() }) { done,total in
+                prepareWrite: prepareBinaryWrite, cancellation: { try runtime.checkCancellation() }) { done,total in
                 activity("DEX: разделы \(done)/\(total)")
             }
         }
         // Only complete declaration scans with independently classified
         // target bodies may replace Smali. Unsupported/ambiguous sites fall back.
         let binaryHits = binaryRules?.directHits
-        let directAnalysis = manifestOnly || binaryHits != nil
+        let directAnalysis = analysis && (manifestOnly || binaryHits != nil)
+        var directWriteReport: Report?
+        var directWritePlan: [String:BinaryRuleAudit.WritePartition]?
+        if prepareBinaryWrite, let binaryRules, let binaryHits, let profile {
+            let ordered = profile.patches.filter { selected.contains($0) }
+            var candidate = Report(package:identity.package,analysisOnly:false,selected:ordered,
+                hits:binaryHits,scannedFiles:0,skippedFiles:0,versionName:identity.versionName,
+                versionCode:identity.versionCode,candidates:[],compatibility:CompatibilityCatalog.assess(
+                    selected:ordered,hits:binaryHits,candidates:[],profile:profile,versionCode:identity.versionCode),strict:true)
+            if partialRules { candidate.partialRuleMode = true }
+            let approved = candidate.partialRuleMode == true ? Set(candidate.applicablePatches) :
+                (candidate.canApply ? selected : compatibleOnly ? Set(candidate.compatiblePatches) : [])
+            candidate.appliedPatches = ordered.filter { approved.contains($0) }
+            if candidate.canPublish, let plan = binaryRules.writePlan(applied:approved) {
+                directWriteReport = candidate
+                directWritePlan = plan
+            }
+        }
         let required: UInt64 = directAnalysis ? 64 * 1_048_576 :
             (analysis ? inventory.estimatedWorkspaceBytes - inventory.archiveSize * 3 : inventory.estimatedWorkspaceBytes)
         try APKArchive.checkSpace(runtime.workspaceBase.deletingLastPathComponent(), required: required)
@@ -451,7 +474,26 @@ public enum Pipeline {
             }
         }
         #endif
-        if !usedSelectiveDesktop {
+        var usedBinaryWrite = false
+        #if os(Android)
+        if let plan = directWritePlan {
+            let file = temp.appendingPathComponent("direct-dex-write.json")
+            try JSONEncoder().encode(plan).write(to:file,options:.atomic)
+            do {
+                activity("Android: прямая модификация DEX без Smali; проверяется SHA-256 каждого раздела.")
+                _ = try run(tools.apktool, ["d","--jobs",String(jobs),"-p",framework.path,"-o",decoded.path,
+                    "--no-res","--binary-plan",file.path,input.path], 1)
+                usedBinaryWrite = true
+            } catch {
+                try runtime.checkCancellation()
+                // The host removes the incomplete project before returning.
+                // Never reuse a partially written binary workspace.
+                guard !fm.fileExists(atPath:decoded.path) else { throw error }
+                activity("Прямой бинарный путь недоступен; выборочная декомпиляция.")
+            }
+        }
+        #endif
+        if !usedSelectiveDesktop && !usedBinaryWrite {
             _ = try run(tools.apktool, decodeArgs, 1)
         }
         if !identity.knownBuild && !removedARM32.isEmpty && dynamicNativeSHA == nil {
@@ -464,12 +506,15 @@ public enum Pipeline {
                 approvedSHA: dynamicNativeSHA, temporary: root.appendingPathComponent("native-expected.so"))
             activity("2ГИС: рассчитан экспериментальный план. Совпадение сигнатур не подтверждает работу Android.")
         }
-        event(1, "Поиск в Smali: \(selected.count) категорий · \(RuleCatalog.entries.filter { selected.contains($0.patch) }.count) правил каталога; динамические точки подсчитываются при сканировании…")
+        event(1, usedBinaryWrite ? "Бинарные изменения записаны; Smali не создавались." :
+            "Поиск в Smali: \(selected.count) категорий · \(RuleCatalog.entries.filter { selected.contains($0.patch) }.count) правил каталога; динамические точки подсчитываются при сканировании…")
         // The extra binary inventory is profile-independent, bounded, and
         // read-only. The ordinary structural analysis always runs in full.
         let dexGPU = analysis ? GPUDEXInventory(expected: inventory.dex.count, log: { activity($0) }) : nil
         var report: Report
-        if let adSHA {
+        if usedBinaryWrite, let directWriteReport {
+            report = directWriteReport
+        } else if let adSHA {
             guard try GISNativePlan.digestFile(input) == adSHA else { throw PatchError("Исходный APK изменился во время декомпиляции.") }
             let expected = try UniversalAds.expected(apk: input, archive: inventory,
                 retainDEX: { size in dexGPU?.eligible(size) ?? false },
@@ -624,11 +669,16 @@ public enum Pipeline {
         var markerOriginal = markerRemoved.isEmpty ? nil : try UniversalSDKUtilityClass.snapshot(apk:input,archive:inventory)
         let expectedManifest = try Data(contentsOf: decoded.appendingPathComponent("AndroidManifest.xml"))
         var unchangedDEX = Set<String>()
+        let writtenBinaryDEX = usedBinaryWrite ? Set((directWritePlan ?? [:]).filter { !$0.value.methods.isEmpty }.keys) : []
         if (profile == .vk || profile == .video) && !universalAds {
             // VK/VK Video catalog edits have an exact applied hit inventory. GIS and universal modes
             // can have additional edits outside the ordinary hit inventory.
-            unchangedDEX = try SelectiveDEXRebuild.unchanged(dex: inventory.dex, hits: report.hits,
-                applied: Set(report.appliedPatches ?? []))
+            if usedBinaryWrite {
+                unchangedDEX = inventory.dex.subtracting(writtenBinaryDEX)
+            } else {
+                unchangedDEX = try SelectiveDEXRebuild.unchanged(dex: inventory.dex, hits: report.hits,
+                    applied: Set(report.appliedPatches ?? []))
+            }
             activity("DEX: пересборка \(inventory.dex.count - unchangedDEX.count)/\(inventory.dex.count); оригиналы без изменений: \(unchangedDEX.count).")
             try SelectiveDEXRebuild.stage(unchangedDEX, original: input, inventory: inventory, decoded: decoded) {
                 try runtime.checkCancellation()
@@ -644,6 +694,10 @@ public enum Pipeline {
         try SelectiveDEXRebuild.verify(unchangedDEX, apk: unsigned, original: inventory, rebuilt: unsignedInventory, decoded: decoded) {
             try runtime.checkCancellation()
         }
+        try SelectiveDEXRebuild.verifyStaged(writtenBinaryDEX,apk:unsigned,rebuilt:unsignedInventory,decoded:decoded) {
+            try runtime.checkCancellation()
+        }
+        if !writtenBinaryDEX.isEmpty { activity("DEX: \(writtenBinaryDEX.count) бинарно изменённых разделов побайтово подтверждены (unsigned).") }
         if !unchangedDEX.isEmpty { activity("DEX: \(unchangedDEX.count) оригиналов побайтово подтверждены (unsigned).") }
         try inventory.verifyRebuilt(unsignedInventory, preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true || report.universalAds?.manifestChanged == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let original = markerOriginal {
@@ -709,6 +763,10 @@ public enum Pipeline {
         try SelectiveDEXRebuild.verify(unchangedDEX, apk: signed, original: inventory, rebuilt: signedInventory, decoded: decoded) {
             try runtime.checkCancellation()
         }
+        try SelectiveDEXRebuild.verifyStaged(writtenBinaryDEX,apk:signed,rebuilt:signedInventory,decoded:decoded) {
+            try runtime.checkCancellation()
+        }
+        if !writtenBinaryDEX.isEmpty { activity("DEX: \(writtenBinaryDEX.count) бинарно изменённых разделов побайтово подтверждены (signed).") }
         if !unchangedDEX.isEmpty { activity("DEX: \(unchangedDEX.count) оригиналов побайтово подтверждены (signed).") }
         try inventory.verifyRebuilt(signedInventory, preserveResources: preserveResources, allowManifestChange: FeatureManifest.canChangeManifest(report.appliedPatches) || report.gisMusicCleanup?.initializerRemoved == true || report.universalAds?.manifestChanged == true, removedARM32: removedARM32, nativePlan: nativePlan)
         if let original = markerOriginal {

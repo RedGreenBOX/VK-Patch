@@ -18,12 +18,14 @@ public struct BinaryRuleAudit: Codable, Sendable {
         public var invokes: Int? = nil
         public var state: String = "declaration"
         public var registerFlow: BinaryDEXRegisterFlowSummary? = nil
+        public var inPlaceEligible: Bool? = nil
     }
     public let expected: [String]
     public var sites: [Site] = []
     public var partitions = 0
     public var expectedPartitions: Int
     public var error: String? = nil
+    public var sourceHashes: [String:String]? = nil
     public var complete: Bool { error == nil && expectedPartitions > 0 && partitions == expectedPartitions }
     public var missing: [String] {
         complete ? Array(Set(expected).subtracting(sites.map(\.ruleID))).sorted() : []
@@ -40,6 +42,29 @@ public struct BinaryRuleAudit: Codable, Sendable {
         }
         return hits
     }
+    struct WritePartition: Codable {
+        let sha256: String
+        let methods: [String]
+    }
+
+    /// The plan contains all partitions, even those with no edits. A host
+    /// must validate every source digest before accepting the staged project.
+    func writePlan(applied: Set<Patch>) -> [String:WritePartition]? {
+        guard !applied.isEmpty, let hits = directHits,
+              let sourceHashes, sourceHashes.count == expectedPartitions else { return nil }
+        let targets = hits.filter { applied.contains($0.patch) }
+        guard !targets.isEmpty, Set(targets.map(\.patch)) == applied, targets.count <= 4096 else { return nil }
+        let byID = Dictionary(uniqueKeysWithValues:sites.map { ($0.actualID,$0) })
+        guard targets.allSatisfy({ hit in
+            byID[hit.target]?.inPlaceEligible == true && sourceHashes[hit.file] != nil
+        }) else { return nil }
+        let grouped = Dictionary(grouping:targets,by:\.file)
+        return sourceHashes.mapValues { WritePartition(sha256:$0,methods:[]) }.merging(
+            Dictionary(uniqueKeysWithValues:grouped.map { (name,hits) in
+                (name,WritePartition(sha256:sourceHashes[name]!,methods:hits.map(\.target).sorted()))
+            }), uniquingKeysWith: { _,updated in updated })
+    }
+
     public var lines: [String] {
         var result = ["DEX · точные правила: \(expected.count), объявлений \(sites.count), разделов \(partitions)/\(expectedPartitions)."]
         if complete { result.append("  Отсутствуют объявления: \(missing.count).") }
@@ -75,6 +100,7 @@ enum BinaryRuleScanner {
     }
 
     static func scan(apk: URL, archive: APKArchive, identities: [String:String],
+                     prepareWrite: Bool = false,
                      cancellation: @escaping () throws -> Void,
                      progress: (Int,Int) -> Void) throws -> BinaryRuleAudit {
         let names = archive.dex.sorted()
@@ -86,6 +112,7 @@ enum BinaryRuleScanner {
         let owners = Set(identities.keys.compactMap { key in
             key.range(of: "->").map { String(key[..<$0.lowerBound]) }
         })
+        if prepareWrite { audit.sourceHashes = [:] }
         var seenClasses = Set<String>(), seenSites = Set<String>()
         var classCount = 0
         var bytes: UInt64 = 512 * 1024 * 1024
@@ -126,7 +153,12 @@ enum BinaryRuleScanner {
                     try cancellation()
                     guard let i = indices[key], code.count <= classificationWords else { return }
                     classificationWords -= code.count
-                    audit.sites[i].state = try BinaryRuleBody.classify(actualID:key,header:header,words:code,field:field,exceptions:exceptions,resolve:resolve).rawValue
+                    let state = try BinaryRuleBody.classify(actualID:key,header:header,words:code,field:field,exceptions:exceptions,resolve:resolve)
+                    audit.sites[i].state = state.rawValue
+                    if prepareWrite {
+                        audit.sites[i].inPlaceEligible = state == .confirmed && header.tries == 0 &&
+                            header.debugInfo == 0 && code.count <= 256
+                    }
                     if code.count <= BinaryDEXRegisterFlow.maxUnits, code.count <= flowWords {
                         flowWords -= code.count
                         if let flow = BinaryDEXRegisterFlow.inspect(code,header:header,resolve:resolve,field:field) {
@@ -137,6 +169,11 @@ enum BinaryRuleScanner {
                 })
                 guard !duplicate else { throw PatchError("Повторное объявление целевого класса") }
                 classCount += info.classCount
+                if prepareWrite {
+                    var hash = FileSHA256()
+                    hash.update(data)
+                    audit.sourceHashes?[name] = hash.finish()
+                }
                 audit.partitions += 1
                 progress(audit.partitions,names.count)
             } catch {

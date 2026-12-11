@@ -312,6 +312,57 @@ class AndroidDexToolsTest {
         }
     }
 
+    @Test fun directBinaryPlanNeedsNoSmaliAndRejectsChangedSource() = temp { root ->
+        val stub = File(root,"Stub.smali")
+        stub.writeText("""
+            .class public LStub;
+            .super Ljava/lang/Object;
+            .method public static report()V
+                .locals 1
+                const/4 v0, 0x1
+                return-void
+            .end method
+        """.trimIndent())
+        val raw = File(root,"stub.dex")
+        val opts = SmaliOptions().apply { apiLevel = 23; jobs = 1; outputDexFile = raw.path }
+        assertTrue(Smali.assemble(opts,stub.path))
+        val first = raw.readBytes()
+        val second = makeDex(root,"Secondary")
+        fun sha(data: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(data)
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        val input = File(root,"input.apk")
+        ZipOutputStream(input.outputStream()).use { zip ->
+            entry(zip,"classes.dex",first)
+            entry(zip,"classes2.dex",second)
+            entry(zip,"AndroidManifest.xml",byteArrayOf(3,0,8,0,8,0,0,0))
+        }
+        val plan = mapOf("classes.dex" to AndroidDexTools.BinaryPartition(sha(first),setOf("LStub;->report()V")),
+            "classes2.dex" to AndroidDexTools.BinaryPartition(sha(second),emptySet()))
+        val framework = File(root,"framework").apply { mkdir() }
+        val decoded = File(root,"decoded")
+        val tools = AndroidDexTools()
+        try {
+            tools.decode(input,decoded,framework,1,binaryPlan = plan +
+                ("classes2.dex" to AndroidDexTools.BinaryPartition("0".repeat(64),emptySet())))
+            fail("Expected digest rejection")
+        } catch (_: IllegalArgumentException) {
+            assertFalse(decoded.exists())
+        }
+        tools.decode(input,decoded,framework,1,binaryPlan = plan)
+        assertFalse(File(decoded,"smali").exists())
+        assertFalse(File(decoded,"smali_classes2").exists())
+        val result = File(root,"output.apk")
+        tools.rebuild(decoded,result,framework,1)
+        ZipFile(result).use { zip ->
+            assertArrayEquals(second,zip.getInputStream(zip.getEntry("classes2.dex")).use { it.readBytes() })
+            val data = zip.getInputStream(zip.getEntry("classes.dex")).use { it.readBytes() }
+            assertEquals(first.size,data.size)
+            val method = DexBackedDexFile(null,data).classes.single().methods.single()
+            assertEquals(listOf(com.android.tools.smali.dexlib2.Opcode.NOP,com.android.tools.smali.dexlib2.Opcode.RETURN_VOID),
+                method.implementation!!.instructions.map { it.opcode })
+        }
+    }
+
     @Test fun rejectsAmbiguousRawAndSmaliPartition() = temp { root ->
         val input = File(root, "ambiguous.apk")
         val primary = makeDex(root, "Primary")

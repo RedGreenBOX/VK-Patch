@@ -49,7 +49,7 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                         args == listOf("v") -> log.appendText("VK-Patch raw Smali adapter 3.0.9 (experimental)\n")
                         args.size in setOf(9,10,11,12) && args[0] == "d" && args[1] == "--jobs" &&
                             args[3] == "-p" && args[5] == "-o" && args[7] == "--no-res" &&
-                            (args.size == 9 || (args.size == 11 && args[8] in setOf("--modify-owners","--modify-plan")) ||
+                            (args.size == 9 || (args.size == 11 && args[8] in setOf("--modify-owners","--modify-plan","--binary-plan")) ||
                                 (args.size in setOf(10,12) && args[8] == "--analysis-only")) &&
                             (args.size != 12 || args[9] == "--analysis-owners") -> {
                             val owners = if (args.size == 12 || (args.size == 11 && args[8] == "--modify-owners")) {
@@ -74,10 +74,24 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                                 }
                                 AndroidDexSelection(strings("owners",4096),strings("flags",4096),strings("references",128))
                             } else null
+                            val binaryPlan = if (args.size == 11 && args[8] == "--binary-plan") {
+                                val plan = privateFile(args[9])
+                                require(plan.isFile && plan.length() in 1..1048576L)
+                                val json = JSONObject(plan.readText(Charsets.UTF_8))
+                                require(json.length() in 1..64)
+                                json.keys().asSequence().associateWith { name ->
+                                    val value = json.getJSONObject(name)
+                                    val methods = value.getJSONArray("methods")
+                                    require(methods.length() in 0..4096)
+                                    val keys = List(methods.length()) { methods.getString(it) }.toSet()
+                                    require(keys.size == methods.length())
+                                    AndroidDexTools.BinaryPartition(value.getString("sha256"),keys)
+                                }
+                            } else null
                             dexTools.decode(privateFile(args.last()), privateFile(args[6]), privateFile(args[4]),
                                 args[2].toInt(), analysisOnly = args.size in setOf(10,12),
                                 analysisOwners = owners.takeIf { args.size == 12 },
-                                modifyOwners = owners.takeIf { args.size == 11 }, modifyPlan = selection) {
+                                modifyOwners = owners.takeIf { args.size == 11 }, modifyPlan = selection, binaryPlan = binaryPlan) {
                                 // DEX progress is already stored by the UI's
                                 // journal. Avoid reopening the log and replaying
                                 // every line after the synchronous host returns.
