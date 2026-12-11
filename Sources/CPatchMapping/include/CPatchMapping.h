@@ -18,13 +18,29 @@ void vkpatch_sha256_final(vkpatch_sha256_context *ctx, uint8_t output[32]);
 #define VKPATCH_CPU_CRC32 2u
 #define VKPATCH_CPU_NEON 4u
 #define VKPATCH_CPU_SSE2 8u
+#define VKPATCH_CPU_AVX2 16u
 uint32_t vkpatch_cpu_features(void);
 int vkpatch_sha256_hardware_available(void);
 int vkpatch_crc32_hardware_available(void);
 uint32_t vkpatch_crc32_arm_update(uint32_t crc, const uint8_t *bytes, size_t count);
 uint32_t vkpatch_cpu_prefix_mask(const uint8_t *bytes, size_t length, const uint32_t *patterns, size_t count);
-/* Android GPU prefix screening. Zero means unavailable/error; output is then invalid. */
-int vkpatch_gles_prefix_mask(const uint8_t *bytes, size_t length, const uint32_t *patterns, size_t pattern_count, uint32_t *mask);
+
+#define VKPATCH_PREFIX_TABLE_SIZE 128
+#define VKPATCH_PREFIX_SHARDS 256
+typedef struct {
+    uint32_t word;
+    uint32_t mask;
+} vkpatch_prefix_entry;
+/* A zero mask denotes an empty slot. Duplicate patterns share one slot. */
+void vkpatch_prefix_table(const uint32_t *patterns, size_t count, vkpatch_prefix_entry *table);
+
+/* Single-owner Android compute session. Each search releases the calling
+ * thread's EGL binding. On failure it returns zero and leaves mask untouched. */
+typedef struct vkpatch_gles_context vkpatch_gles_context;
+vkpatch_gles_context *vkpatch_gles_create(void);
+int vkpatch_gles_prefix_mask(vkpatch_gles_context *context, const uint8_t *bytes, size_t length,
+                            const vkpatch_prefix_entry *table, uint32_t *mask);
+void vkpatch_gles_destroy(vkpatch_gles_context *context);
 #ifdef _WIN32
 /* File is exclusively opened, newly created and deleted on close.
  * The view is read-only and remains valid after closing the file handle. */

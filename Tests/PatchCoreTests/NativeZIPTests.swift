@@ -66,10 +66,14 @@ final class NativeZIPTests: XCTestCase {
     }
 
     func testDeflateAcrossOutputBlocks() throws {
-        let payload = Data(base64Encoded:"7cExAQAAAMKg2otvCy+gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHgY")!
-        let url = try archive(payload:payload,size:150_000,crc:0xd7da4cf1,method:8)
+        let payload = Data(base64Encoded:"7cFBAQAwCACh2ufSa4n9gAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOA8AAAAAAAAAAAAAAAAAAAAAAICvFg==")!
+        let url = try archive(payload:payload,size:150_000,crc:0xe7d4acf5,method:8)
         defer { try? FileManager.default.removeItem(at:url) }
-        XCTAssertEqual(try read(url),Data(repeating:120,count:150_000))
+        var blocks = [Data]()
+        try APKEntryStream.extract(url, name:"res/a[1].png", limit:150_000, exactSize:150_000) { blocks.append($0) }
+        let blockSize = APKEntryStream.blockSize
+        XCTAssertEqual(blocks, [Data(repeating:120,count:blockSize), Data(repeating:121,count:blockSize),
+                                Data(repeating:122,count:150_000 - 2 * blockSize)])
     }
 
     func testCorruptionAndAmbiguityRejected() throws {

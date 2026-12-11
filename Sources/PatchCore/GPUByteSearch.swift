@@ -26,21 +26,7 @@ enum GPUByteSearch {
     }
 
     static func gpu(_ data: Data, patterns: [UInt32]) -> UInt32? {
-        guard data.count >= 4, !patterns.isEmpty, patterns.count <= 32 else { return nil }
-        #if os(macOS) && canImport(Metal)
-        return metal(data, patterns: patterns)
-        #elseif os(Android)
-        var mask: UInt32 = 0
-        let ok = data.withUnsafeBytes { bytes in
-            patterns.withUnsafeBufferPointer { keys in
-                vkpatch_gles_prefix_mask(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count,
-                    keys.baseAddress, keys.count, &mask)
-            }
-        }
-        return ok == 1 ? mask : nil
-        #else
-        return nil
-        #endif
+        Backend()?.mask(data, patterns: patterns)
     }
 
     static func fixture() -> (Data, [UInt32]) {
@@ -61,18 +47,22 @@ enum GPUByteSearch {
         #endif
         let (data, patterns) = fixture()
         let start = ProcessInfo.processInfo.systemUptime
-        let result = gpu(data, patterns: patterns)
-        let gpuTime = ProcessInfo.processInfo.systemUptime-start
-        guard let result else {
+        guard let backend = Backend(), let result = backend.mask(data, patterns: patterns) else {
             return .init(id:"gpu",title:title,state:.notChecked,detail:"GPU недоступен или драйвер отклонил вычисления. Необязательный компонент; CPU работает без него.")
         }
+        let coldTime = ProcessInfo.processInfo.systemUptime - start
+        let warmStart = ProcessInfo.processInfo.systemUptime
+        let repeated = backend.mask(data, patterns: Array(patterns.reversed()))
+        let warmTime = ProcessInfo.processInfo.systemUptime - warmStart
         let cpuStart = ProcessInfo.processInfo.systemUptime
         let reference = cpu(data, patterns: patterns)
         let cpuTime = ProcessInfo.processInfo.systemUptime-cpuStart
-        guard result == 7, result == reference else {
+        guard result == 7, repeated == 14, result == reference else {
             return .init(id:"gpu",title:title,state:.failed,detail:"GPU не прошёл проверку результата. Используется CPU.")
         }
-        return .init(id:"gpu",title:title,state:.passed,detail:String(format:"Контрольное вычисление совпало с CPU; GPU %.1f мс, CPU %.1f мс. Это тест доступности, а не замер всего APK. При аудите выбирается быстрый путь.",gpuTime*1000,cpuTime*1000))
+        return .init(id:"gpu", title:title, state:.passed, detail:String(format:
+            "Результат совпал с CPU. GPU с подготовкой %.1f мс, повтор %.1f мс, CPU %.1f мс. Тест поиска префиксов.",
+            coldTime * 1000, warmTime * 1000, cpuTime * 1000))
     }
 
     // One session per audit. Verify a known boundary/unaligned fixture and
@@ -80,6 +70,7 @@ enum GPUByteSearch {
     final class Session {
         private(set) var usable: Bool?
         private var checked = false
+        private var backend: Backend?
         private(set) var acceleratedCalls = 0
         private let progress: (String) -> Void
         init(progress: @escaping (String) -> Void) { self.progress = progress }
@@ -89,31 +80,30 @@ enum GPUByteSearch {
         func prepare() -> Bool {
             if checked { return usable != false }
             checked = true
-            #if os(macOS) || os(Android)
-            let (fixture,test) = GPUByteSearch.fixture()
-            guard gpu(fixture, patterns: test) == 7 else {
+            guard let backend = Backend(), backend.verify() else {
                 usable = false
+                #if os(macOS) || os(Android)
                 progress("GPU: недоступен или не прошёл контрольный тест; используется CPU.")
+                #endif
                 return false
             }
+            self.backend = backend
             return true
-            #else
-            usable = false
-            return false
-            #endif
         }
 
         func mask(_ data: Data, patterns: [UInt32]) -> UInt32? {
-            guard data.count >= minimumBytes, !patterns.isEmpty, patterns.count <= 32, prepare() else { return nil }
+            guard data.count >= minimumBytes, !patterns.isEmpty, patterns.count <= 32,
+                  prepare(), let backend else { return nil }
             if usable == nil {
                 let start = ProcessInfo.processInfo.systemUptime
-                let result = gpu(data, patterns: patterns)
+                let result = backend.mask(data, patterns: patterns)
                 let gpuTime = ProcessInfo.processInfo.systemUptime - start
                 let cpuStart = ProcessInfo.processInfo.systemUptime
                 let reference = cpu(data, patterns: patterns)
                 let cpuTime = ProcessInfo.processInfo.systemUptime - cpuStart
                 guard result == reference, gpuTime < cpuTime else {
                     usable = false
+                    self.backend = nil
                     progress("GPU: нет подтверждённого ускорения или расхождение; используется CPU.")
                     return reference
                 }
@@ -122,15 +112,116 @@ enum GPUByteSearch {
                 progress(String(format: "GPU: поиск префиксов %.1f мс, CPU %.1f мс.", gpuTime*1000,cpuTime*1000))
                 return result
             }
-            guard let result = gpu(data, patterns: patterns) else {
-                usable = false; progress("GPU: ошибка вычислений, возврат к CPU.")
+            let valid = UInt32.max >> (32 - patterns.count)
+            guard let result = backend.mask(data, patterns: patterns), result & ~valid == 0 else {
+                usable = false
+                self.backend = nil
+                progress("GPU: ошибка вычислений, возврат к CPU.")
                 return nil
             }
-            let valid = patterns.count == 32 ? UInt32.max : (UInt32(1) << patterns.count) - 1
-            guard result & ~valid == 0 else { usable = false; return nil }
             acceleratedCalls += 1
             return result
         }
+    }
+
+    private final class Backend {
+        #if os(macOS) && canImport(Metal)
+        private let input: MTLBuffer
+        private let output: MTLBuffer
+
+        init?() {
+            guard let (device, _, _) = metalState,
+                  let input = device.makeBuffer(length: chunkBytes + 4, options: .storageModeShared),
+                  let output = device.makeBuffer(length: Self.resultBytes, options: .storageModeShared) else { return nil }
+            self.input = input
+            self.output = output
+        }
+        #elseif os(Android)
+        private let context: OpaquePointer
+
+        init?() {
+            guard let context = vkpatch_gles_create() else { return nil }
+            self.context = context
+        }
+
+        deinit { vkpatch_gles_destroy(context) }
+        #else
+        init?() { return nil }
+        #endif
+
+        func verify() -> Bool {
+            let (data, patterns) = fixture()
+            return mask(data, patterns: patterns) == 7
+        }
+
+        func mask(_ data: Data, patterns: [UInt32]) -> UInt32? {
+            guard data.count >= 4, !patterns.isEmpty, patterns.count <= 32 else { return nil }
+            var table = [vkpatch_prefix_entry](repeating: .init(), count: Int(VKPATCH_PREFIX_TABLE_SIZE))
+            patterns.withUnsafeBufferPointer { keys in
+                table.withUnsafeMutableBufferPointer { slots in
+                    vkpatch_prefix_table(keys.baseAddress, keys.count, slots.baseAddress)
+                }
+            }
+            #if os(macOS) && canImport(Metal)
+            return metal(data, table: table)
+            #elseif os(Android)
+            var result: UInt32 = 0
+            let ok = data.withUnsafeBytes { bytes in
+                table.withUnsafeBufferPointer { slots in
+                    vkpatch_gles_prefix_mask(context, bytes.bindMemory(to: UInt8.self).baseAddress,
+                                             bytes.count, slots.baseAddress, &result)
+                }
+            }
+            return ok == 1 ? result : nil
+            #else
+            return nil
+            #endif
+        }
+
+        #if os(macOS) && canImport(Metal)
+        private static let resultBytes = Int(VKPATCH_PREFIX_SHARDS) * MemoryLayout<UInt32>.stride
+
+        private func metal(_ data: Data, table: [vkpatch_prefix_entry]) -> UInt32? {
+            guard let (_, queue, pipeline) = metalState else { return nil }
+            let width = pipeline.threadExecutionWidth
+            let waves = max(1, min(64 / width, pipeline.maxTotalThreadsPerThreadgroup / width))
+            let threads = MTLSize(width: width * waves, height: 1, depth: 1)
+            memset(output.contents(), 0, Self.resultBytes)
+
+            return data.withUnsafeBytes { bytes -> UInt32? in
+                guard let base = bytes.baseAddress else { return nil }
+                var offset = 0
+                while offset < bytes.count - 3 {
+                    let starts = min(chunkBytes, bytes.count - 3 - offset)
+                    let copied = starts + 3
+                    let padded = (copied + 3) & ~3
+                    memcpy(input.contents(), base.advanced(by: offset), copied)
+                    memset(input.contents().advanced(by: copied), 0, padded - copied)
+                    guard let command = queue.makeCommandBuffer(),
+                          let encoder = command.makeComputeCommandEncoder() else { return nil }
+                    var limits = UInt32(starts)
+                    encoder.setComputePipelineState(pipeline)
+                    encoder.setBuffer(input, offset: 0, index: 0)
+                    table.withUnsafeBufferPointer { slots in
+                        encoder.setBytes(slots.baseAddress!, length: slots.count * MemoryLayout<vkpatch_prefix_entry>.stride, index: 1)
+                    }
+                    encoder.setBuffer(output, offset: 0, index: 2)
+                    encoder.setBytes(&limits, length: MemoryLayout<UInt32>.stride, index: 3)
+                    let startsPerGroup = threads.width * 4
+                    let groups = MTLSize(width: (starts + startsPerGroup - 1) / startsPerGroup, height: 1, depth: 1)
+                    encoder.dispatchThreadgroups(groups, threadsPerThreadgroup: threads)
+                    encoder.endEncoding()
+                    command.commit()
+                    command.waitUntilCompleted()
+                    guard command.status == .completed else { return nil }
+                    offset += starts
+                }
+                let count = Int(VKPATCH_PREFIX_SHARDS)
+                let masks = output.contents().bindMemory(to: UInt32.self, capacity: count)
+                return UnsafeBufferPointer(start: masks, count: count).reduce(0, |)
+            }
+        }
+        #endif
     }
 
     #if os(macOS) && canImport(Metal)
@@ -139,19 +230,32 @@ enum GPUByteSearch {
         let source = """
         #include <metal_stdlib>
         using namespace metal;
-        kernel void prefix_mask(device const uint *words [[buffer(0)]],
-                                device const uint *patterns [[buffer(1)]],
-                                device atomic_uint *result [[buffer(2)]],
-                                constant uint2 &limits [[buffer(3)]],
-                                uint i [[thread_position_in_grid]]) {
-            uint base=i*4u;
-            if (base>=limits.x) return;
-            uint a=words[i], b=words[i+1u], hits=0u;
-            for(uint j=0u;j<4u && base+j<limits.x;++j) {
-                uint v=j==0u?a:((a>>(j*8u))|(b<<(32u-j*8u)));
-                for(uint p=0u;p<limits.y;++p) if(v==patterns[p]) hits|=1u<<p;
+        uint hit(uint word, constant uint2 *patterns) {
+            uint hash = (word ^ (word >> 16u)) * 0x7feb352du;
+            uint slot = (hash ^ (hash >> 15u)) & (\(VKPATCH_PREFIX_TABLE_SIZE)u - 1u);
+            uint2 entry = patterns[slot];
+            while (entry.y != 0u && entry.x != word) {
+                slot = (slot + 1u) & (\(VKPATCH_PREFIX_TABLE_SIZE)u - 1u);
+                entry = patterns[slot];
             }
-            if(hits) atomic_fetch_or_explicit(result,hits,memory_order_relaxed);
+            return entry.y;
+        }
+        kernel void prefix_mask(device const uint *words [[buffer(0)]],
+                                constant uint2 *patterns [[buffer(1)]],
+                                device atomic_uint *result [[buffer(2)]],
+                                constant uint &starts [[buffer(3)]],
+                                uint i [[thread_position_in_grid]],
+                                uint group [[threadgroup_position_in_grid]]) {
+            uint base = i * 4u;
+            if (base >= starts) return;
+            uint a = words[i], hits = hit(a, patterns);
+            if (base + 1u < starts) {
+                uint b = words[i + 1u];
+                for (uint j = 1u; j < 4u && base + j < starts; ++j) {
+                    hits |= hit((a >> (j * 8u)) | (b << (32u - j * 8u)), patterns);
+                }
+            }
+            if (hits) atomic_fetch_or_explicit(&result[group & (\(VKPATCH_PREFIX_SHARDS)u - 1u)], hits, memory_order_relaxed);
         }
         """
         guard let library = try? device.makeLibrary(source: source, options: nil),
@@ -159,41 +263,5 @@ enum GPUByteSearch {
               let pipeline = try? device.makeComputePipelineState(function: function) else { return nil }
         return (device,queue,pipeline)
     }()
-
-    private static func metal(_ data: Data, patterns: [UInt32]) -> UInt32? {
-        guard let (device,queue,pipeline) = metalState,
-              let input = device.makeBuffer(length: chunkBytes+8, options: .storageModeShared),
-              let output = device.makeBuffer(length: 4, options: .storageModeShared),
-              let keys = patterns.withUnsafeBufferPointer({ p in
-                  device.makeBuffer(bytes: p.baseAddress!, length: p.count*4, options: .storageModeShared)
-              }) else { return nil }
-        output.contents().storeBytes(of: UInt32(0), as: UInt32.self)
-        var offset = 0
-        let all = patterns.count == 32 ? UInt32.max : (UInt32(1) << patterns.count) - 1
-        while offset < data.count-3 {
-            let starts = min(chunkBytes,data.count-3-offset)
-            let copied = starts+3
-            let padded = ((copied+3) & ~3)+4
-            _ = data.withUnsafeBytes { bytes in
-                memcpy(input.contents(),bytes.baseAddress!.advanced(by: offset),copied)
-            }
-            memset(input.contents().advanced(by: copied),0,padded-copied)
-            guard let command = queue.makeCommandBuffer(),let encoder = command.makeComputeCommandEncoder() else { return nil }
-            var limits = SIMD2<UInt32>(UInt32(starts),UInt32(patterns.count))
-            encoder.setComputePipelineState(pipeline)
-            encoder.setBuffer(input,offset:0,index:0)
-            encoder.setBuffer(keys,offset:0,index:1)
-            encoder.setBuffer(output,offset:0,index:2)
-            encoder.setBytes(&limits,length:MemoryLayout<SIMD2<UInt32>>.stride,index:3)
-            encoder.dispatchThreads(MTLSize(width:(starts+3)/4,height:1,depth:1),
-                threadsPerThreadgroup: MTLSize(width:min(64,pipeline.maxTotalThreadsPerThreadgroup),height:1,depth:1))
-            encoder.endEncoding()
-            command.commit(); command.waitUntilCompleted()
-            guard command.status == .completed else { return nil }
-            offset += starts
-            if output.contents().load(as: UInt32.self) == all { break }
-        }
-        return output.contents().load(as: UInt32.self)
-    }
     #endif
 }

@@ -86,7 +86,9 @@ enum APKEntryStream {
             var z = z_stream()
             guard inflateInit2_(&z, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw invalid }
             defer { inflateEnd(&z) }
-            var output = [UInt8](repeating: 0, count: blockSize)
+            // Write directly to Data. Callers retaining blocks get normal
+            // copy-on-write semantics, while streaming CRC needs no extra copy.
+            var output = Data(count: blockSize)
             var ended = false
             while !ended {
                 let input = try next()
@@ -96,7 +98,8 @@ enum APKEntryStream {
                     defer { z.next_in = nil; z.avail_in = 0 }
                     repeat {
                         let before = z.avail_in
-                        let result = output.withUnsafeMutableBufferPointer { buffer -> Int32 in
+                        let result = output.withUnsafeMutableBytes { raw -> Int32 in
+                            let buffer = raw.bindMemory(to: Bytef.self)
                             z.next_out = buffer.baseAddress
                             z.avail_out = uInt(buffer.count)
                             let code = inflate(&z, Z_NO_FLUSH)
@@ -104,7 +107,7 @@ enum APKEntryStream {
                             return code
                         }
                         let count = blockSize - Int(z.avail_out)
-                        if count > 0 { try deliver(Data(output.prefix(count))) }
+                        if count > 0 { try deliver(count == blockSize ? output : output.prefix(count)) }
                         if result == Z_STREAM_END {
                             guard z.avail_in == 0, remaining == 0 else { throw invalid }
                             ended = true
