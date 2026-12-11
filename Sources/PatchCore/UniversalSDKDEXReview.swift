@@ -258,8 +258,9 @@ enum UniversalSDKDEXReview {
     static func scan(apk:URL,archive:APKArchive,expected:Set<String>,batches:[[String]],
                      progress:(Int,Int)->Void) -> UniversalSDKDEXAudit {
         let session = ScanSession(archive:archive,expected:expected,batches:batches)
+        let source = APKEntryStream.Reader(apk, names: archive.dex.sorted())
         return session.finish(read:{ name,limit in
-            try APKInspector.readDEX(apk,name:name,maxBytes:limit,expectedSize:archive.entries[name]?.size)
+            try APKInspector.readDEX(source, name: name, maxBytes: limit, expectedSize: archive.entries[name]?.size)
         },progress:progress)
     }
 }

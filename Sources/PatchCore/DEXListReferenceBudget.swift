@@ -74,12 +74,14 @@ enum DEXListReferenceBudget {
     static func directories(apk: URL, inventory: APKArchive,
                             cancellation: () throws -> Void = {}) throws -> Set<String> {
         var result = Set<String>()
-        for name in inventory.dex.sorted() {
+        let names = inventory.dex.sorted()
+        let source = APKEntryStream.Reader(apk, names: names)
+        for name in names {
             try cancellation()
             guard let entry = inventory.entries[name],
                   entry.size <= UInt64(GISMusicDEX.maxDexBytes),
                   let directory = SelectiveDEXRebuild.directory(for: name) else { continue }
-            let data = try APKInspector.readDEX(apk,name:name,maxBytes:GISMusicDEX.maxDexBytes,expectedSize:entry.size)
+            let data = try APKInspector.readDEX(source, name: name, maxBytes: GISMusicDEX.maxDexBytes, expectedSize: entry.size)
             if inspect(data)?.preferExistingArrayList == true { result.insert(directory) }
         }
         return result

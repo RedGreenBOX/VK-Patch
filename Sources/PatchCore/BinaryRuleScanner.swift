@@ -121,13 +121,14 @@ enum BinaryRuleScanner {
         var words = 8_000_000
         var flowWords = 1_000_000
         var classificationWords = 8_000_000
+        let source = APKEntryStream.Reader(apk, names: names)
         for name in names {
             try cancellation()
             do {
                 guard let size = archive.entries[name]?.size, size <= UInt64(GISMusicDEX.maxDexBytes),
                       size <= bytes else { throw PatchError("Превышен бюджет DEX") }
                 bytes -= size
-                let data = try APKInspector.readDEX(apk, name: name, maxBytes: GISMusicDEX.maxDexBytes, expectedSize: size)
+                let data = try APKInspector.readDEX(source, name: name, maxBytes: GISMusicDEX.maxDexBytes, expectedSize: size)
                 var duplicate = false
                 var indices: [String:Int] = [:]
                 var visited = 0

@@ -272,6 +272,7 @@ enum UniversalAds {
         guard !names.isEmpty, names.count <= 64 else { throw invalid }
         var result: [String: Int] = [:]
         result.reserveCapacity(names.count)
+        let source = APKEntryStream.Reader(apk, names: names)
         for name in names {
             guard let size = archive.entries[name]?.size, size >= 112, size <= 128*1024*1024 else { throw invalid }
             // An optional diagnostic retains only partitions eligible for its
@@ -279,7 +280,7 @@ enum UniversalAds {
             let keep = retainDEX(size)
             var retained = Data()
             if keep { retained.reserveCapacity(Int(size)) }
-            let header = try APKEntryStream.prefix(apk, name:name, size:size, count:112) { block in
+            let header = try source.prefix(name: name, size: size, count: 112) { block in
                 if keep { retained.append(block) }
             }
             let count = try classCount(header:header,size:size)
@@ -496,8 +497,9 @@ enum UniversalAds {
         }
         let dexAudit = sourceAPK.flatMap { apk in
             dexSession.map { session in
-                session.finish(read:{ name,limit in
-                    try APKInspector.readDEX(apk,name:name,maxBytes:limit,expectedSize:archive?.entries[name]?.size)
+                let source = APKEntryStream.Reader(apk, names: archive?.dex.sorted() ?? [])
+                return session.finish(read:{ name,limit in
+                    try APKInspector.readDEX(source, name: name, maxBytes: limit, expectedSize: archive?.entries[name]?.size)
                 },progress:nativeProgress)
             }
         }

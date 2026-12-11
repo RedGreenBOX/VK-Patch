@@ -37,7 +37,9 @@ enum SelectiveDEXRebuild {
     static func stage(_ names: Set<String>, original: URL, inventory: APKArchive,
                       decoded: URL, cancellation: () throws -> Void = {}) throws {
         let fm = FileManager.default
-        for name in names.sorted() {
+        let ordered = names.sorted()
+        let source = APKEntryStream.Reader(original, names: ordered)
+        for name in ordered {
             try cancellation()
             guard let directory = directory(for: name), let entry = inventory.entries[name], entry.size > 0 else {
                 throw PatchError("DEX отсутствует в исходном APK: \(name)")
@@ -55,7 +57,7 @@ enum SelectiveDEXRebuild {
                 }
                 let reader = try FileHandle(forReadingFrom:raw)
                 defer { try? reader.close() }
-                try APKEntryStream.extract(original,name:name,limit:entry.size,exactSize:entry.size) { data in
+                try source.extract(name: name, limit: entry.size, exactSize: entry.size) { data in
                     try cancellation()
                     guard try reader.read(upToCount:data.count) == data else {
                         throw PatchError("Исходный DEX не совпадает: " + name)
@@ -75,7 +77,7 @@ enum SelectiveDEXRebuild {
             }
             let out = try FileHandle(forWritingTo: raw)
             defer { try? out.close() }
-            try APKEntryStream.extract(original, name: name, limit: entry.size, exactSize: entry.size) { data in
+            try source.extract(name: name, limit: entry.size, exactSize: entry.size) { data in
                 try cancellation()
                 try out.write(contentsOf: data)
             }
@@ -90,7 +92,9 @@ enum SelectiveDEXRebuild {
     /// expected result. The host already verified every original source hash.
     static func verifyStaged(_ names: Set<String>, apk: URL, rebuilt: APKArchive,
                              decoded: URL, cancellation: () throws -> Void = {}) throws {
-        for name in names.sorted() {
+        let ordered = names.sorted()
+        let source = APKEntryStream.Reader(apk, names: ordered)
+        for name in ordered {
             try cancellation()
             guard APKArchive.isDex(name), let entry = rebuilt.entries[name], entry.size > 0 else {
                 throw PatchError("Отсутствует изменённый DEX: " + name)
@@ -103,7 +107,7 @@ enum SelectiveDEXRebuild {
             }
             let reader = try FileHandle(forReadingFrom:raw)
             defer { try? reader.close() }
-            try APKEntryStream.extract(apk,name:name,limit:entry.size,exactSize:entry.size) { data in
+            try source.extract(name: name, limit: entry.size, exactSize: entry.size) { data in
                 try cancellation()
                 guard try reader.read(upToCount:data.count) == data else {
                     throw PatchError("Изменённый DEX не соответствует записанному: " + name)
@@ -120,7 +124,9 @@ enum SelectiveDEXRebuild {
     static func verify(_ names: Set<String>, apk: URL, original: APKArchive,
                        rebuilt: APKArchive, decoded: URL,
                        cancellation: () throws -> Void = {}) throws {
-        for name in names.sorted() {
+        let ordered = names.sorted()
+        let source = APKEntryStream.Reader(apk, names: ordered)
+        for name in ordered {
             try cancellation()
             guard let expected = original.entries[name], let actual = rebuilt.entries[name],
                   expected.size == actual.size, expected.crc == actual.crc else {
@@ -128,7 +134,7 @@ enum SelectiveDEXRebuild {
             }
             let reader = try FileHandle(forReadingFrom: decoded.appendingPathComponent(name))
             defer { try? reader.close() }
-            try APKEntryStream.extract(apk, name: name, limit: expected.size, exactSize: expected.size) { data in
+            try source.extract(name: name, limit: expected.size, exactSize: expected.size) { data in
                 try cancellation()
                 guard try reader.read(upToCount: data.count) == data else {
                     throw PatchError("Побайтовая проверка исходного DEX не пройдена: \(name)")

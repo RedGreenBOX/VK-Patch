@@ -110,9 +110,10 @@ enum MAXDEXVerification {
             descriptorBytes += key.utf8.count
             guard descriptorBytes <= 128 * 1024 * 1024 else { throw invalid }
         }
+        let source = APKEntryStream.Reader(apk, names: names)
         for name in names {
             guard let entry = archive.entries[name], entry.size <= UInt64(GISMusicDEX.maxDexBytes) else { throw invalid }
-            let data = try APKInspector.readDEX(apk,name:name,maxBytes:GISMusicDEX.maxDexBytes,expectedSize:entry.size)
+            let data = try APKInspector.readDEX(source, name: name, maxBytes: GISMusicDEX.maxDexBytes, expectedSize: entry.size)
             guard UInt64(data.count) == entry.size else { throw invalid }
             var classError = false
             _ = try GISMusicDEX.inspect(data, name: name, visitClass: { owner in

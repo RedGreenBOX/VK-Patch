@@ -110,13 +110,15 @@ final class GPUDEXInventory {
     /// eligible partitions and stop if hardware/calibration is not worthwhile.
     /// No mmap scratch file or full-APK buffer is introduced.
     func scan(apk: URL, archive: APKArchive, cancellation: () throws -> Void) throws {
-        for name in archive.dex.sorted() {
+        let names = archive.dex.sorted()
+        let source = APKEntryStream.Reader(apk, names: names)
+        for name in names {
             try cancellation()
             guard let size = archive.entries[name]?.size, eligible(size) else { continue }
             do {
                 var data = Data()
                 data.reserveCapacity(Int(size))
-                try APKEntryStream.extract(apk, name:name, limit:size, exactSize:size) { data.append($0) }
+                try source.extract(name: name, limit: size, exactSize: size) { data.append($0) }
                 try cancellation()
                 observe(name,data:data)
             } catch {

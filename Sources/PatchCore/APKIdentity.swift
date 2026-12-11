@@ -41,12 +41,17 @@ public enum APKInspector {
     }
 
     static func readEntry(_ input: URL, name: String, maxBytes: Int) throws -> Data {
+        try readEntry(APKEntryStream.Reader(input, names: [name]), name: name, maxBytes: maxBytes)
+    }
+
+    static func readEntry(_ source: APKEntryStream.Reader, name: String, maxBytes: Int) throws -> Data {
+        let input = source.archive
         guard input.isFileURL, input.pathExtension.lowercased() == "apk" else { throw PatchError("Выберите файл APK.") }
         let values = try input.resourceValues(forKeys: [.isRegularFileKey])
         guard values.isRegularFile == true else { throw PatchError("APK должен быть обычным файлом.") }
         guard maxBytes >= 0 else { throw PatchError("Некорректный лимит записи APK.") }
         var data = Data()
-        try APKEntryStream.extract(input,name:name,limit:UInt64(maxBytes)) { block in
+        try source.extract(name: name, limit: UInt64(maxBytes)) { block in
             data.append(block)
         }
         return data
@@ -55,6 +60,11 @@ public enum APKInspector {
     /// Use the validated central-directory size to choose the storage.
     /// Both paths enforce the exact decompressed length before parsing.
     static func readDEX(_ input:URL,name:String,maxBytes:Int,expectedSize:UInt64?) throws -> Data {
+        try readDEX(APKEntryStream.Reader(input, names: [name]), name: name, maxBytes: maxBytes, expectedSize: expectedSize)
+    }
+
+    static func readDEX(_ source: APKEntryStream.Reader, name: String, maxBytes: Int, expectedSize: UInt64?) throws -> Data {
+        let input = source.archive
         guard APKArchive.isDex(name),maxBytes > 0,let size = expectedSize,
               size > 0,size <= UInt64(maxBytes),
               input.isFileURL,input.pathExtension.lowercased() == "apk",
@@ -63,11 +73,12 @@ public enum APKInspector {
         }
         if !APKEntryMapping.usesFileBacking(size:size) {
             var data = Data()
-            try APKEntryStream.extract(input,name:name,limit:size,exactSize:size) { data.append($0) }
+            data.reserveCapacity(Int(size))
+            try source.extract(name: name, limit: size, exactSize: size) { data.append($0) }
             return data
         }
         return try APKEntryMapping.materialize(size:Int(size),limit:maxBytes) { writer in
-            try APKEntryStream.extract(input,name:name,limit:size,exactSize:size) {
+            try source.extract(name: name, limit: size, exactSize: size) {
                 try writer.write(contentsOf:$0)
             }
         }

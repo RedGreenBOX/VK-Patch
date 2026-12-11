@@ -59,6 +59,7 @@ public struct BinaryDEXAudit: Codable, Sendable {
         var remainingWords = 150_000_000
         var remainingCFGWords = 20_000_000
         var remainingBytes: UInt64 = 512 * 1024 * 1024
+        let source = APKEntryStream.Reader(apk, names: names)
         for name in names {
             try cancellation()
             var p = Partition(name: name)
@@ -69,7 +70,7 @@ public struct BinaryDEXAudit: Codable, Sendable {
                     throw PatchError("Превышен бюджет бинарного анализа.")
                 }
                 remainingBytes -= size
-                let data = try APKInspector.readDEX(apk, name: name, maxBytes: GISMusicDEX.maxDexBytes, expectedSize: size)
+                let data = try APKInspector.readDEX(source, name: name, maxBytes: GISMusicDEX.maxDexBytes, expectedSize: size)
                 guard UInt64(data.count) == size else { throw PatchError("Размер DEX не совпадает.") }
                 var histogram: [UInt8:Int] = [:]
                 var visited = 0

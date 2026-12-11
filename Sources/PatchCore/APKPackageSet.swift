@@ -34,10 +34,11 @@ struct APKPackageSet {
         let workspace = try workspaces.create(base: workspaceBase)
         defer { _ = workspace.cleanup() }
         var members: [Member] = []
+        let source = APKEntryStream.Reader(input, names: names)
         for (name, basename) in zip(names, basenames) {
             let url = workspace.root.appendingPathComponent(basename)
             guard let entry = archive.entries[name], entry.size > 0 else { throw invalid }
-            try extract(input, entry: name, size: entry.size, to: url)
+            try extract(source, entry: name, size: entry.size, to: url)
             let details = try APKInspector.details(APKInspector.readManifest(url))
             let inventory = try APKArchive.read(url, requireCaseInsensitivePaths: false, content: details.splitName == nil ? .application : .resourceSplit)
             members.append(Member(url: url, details: details, inventory: inventory))
@@ -59,14 +60,14 @@ struct APKPackageSet {
         return try use(Self(base: base, configurations: configurations, workspace: workspace.root))
     }
 
-    private static func extract(_ archive: URL, entry: String, size: UInt64, to file: URL) throws {
+    private static func extract(_ archive: APKEntryStream.Reader, entry: String, size: UInt64, to file: URL) throws {
         let invalid = PatchError("Не удалось прочитать запись APKS: \(entry).")
         guard FileManager.default.createFile(atPath:file.path,contents:nil,attributes:[.posixPermissions:0o600]) else {
             throw invalid
         }
         let writer = try FileHandle(forWritingTo:file)
         defer { try? writer.close() }
-        try APKEntryStream.extract(archive,name:entry,limit:size,exactSize:size) { block in
+        try archive.extract(name: entry, limit: size, exactSize: size) { block in
             try writer.write(contentsOf:block)
         }
     }

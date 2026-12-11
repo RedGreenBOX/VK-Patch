@@ -99,13 +99,15 @@ enum UniversalSDKResources {
             $0 != "AndroidManifest.xml" && $0 != "resources.arsc" &&
             !APKArchive.isDex($0) && !APKArchive.isSignature($0)
         }.sorted()
-        report.dexExpected = archive.dex.count
+        let dexNames = archive.dex.sorted()
+        let source = APKEntryStream.Reader(apk, names: dexNames + ["resources.arsc"])
+        report.dexExpected = dexNames.count
         report.payloadExpected = paths.count+1
         var tokenBudget = maxTokens
         var dexRoots = Set<UInt32>(), payloadRoots = Set<UInt32>()
         var table: GISResourceAudit?
         do {
-            let data = try APKInspector.readEntry(apk,name:"resources.arsc",maxBytes:32*1024*1024)
+            let data = try APKInspector.readEntry(source, name: "resources.arsc", maxBytes: 32*1024*1024)
             guard UInt64(data.count) == archive.entries["resources.arsc"]?.size else { throw invalid }
             let parsed = try GISResourceTable.inspect(data,files:archive.entries.filter{$0.key.hasPrefix("res/")}.mapValues(\.size),
                                                       matches:{ family($0) != nil })
@@ -127,10 +129,10 @@ enum UniversalSDKResources {
                 guard let named = names(bytes,index:nameIndex,budget:&tokenBudget) else { throw invalid }
                 return named.union(GISResourceReferences.numericMatches(bytes,candidates:candidates))
             }
-            for path in archive.dex.sorted() {
+            for path in dexNames {
                 guard let size = archive.entries[path]?.size,size <= maxFile,
                       size <= maxTotal-report.bytesScanned else { throw invalid }
-                let dex = try APKInspector.readDEX(apk,name:path,maxBytes:Int(maxFile),expectedSize:size)
+                let dex = try APKInspector.readDEX(source, name: path, maxBytes: Int(maxFile), expectedSize: size)
                 guard UInt64(dex.count) == size,dex.count >= 112,
                       dex.prefix(4).elementsEqual([0x64,0x65,0x78,0x0a]) else { throw invalid }
                 observeDEX?(path,dex)

@@ -6,6 +6,56 @@ import CPatchMapping
 enum APKEntryStream {
     static let blockSize = 65_536
 
+    /// One open file and one index for a sequential group of reads. Open on
+    /// demand, since some optional scans may never need to read a partition.
+    final class Reader {
+        let archive: URL
+        private let names: [String]?
+        private var opened: Result<(FileHandle, ZIPEntryLocator), Error>?
+
+        init(_ archive: URL, names: [String]?) {
+            self.archive = archive
+            self.names = names
+        }
+
+        deinit {
+            if case let .success((handle, _))? = opened { try? handle.close() }
+        }
+
+        fileprivate func locate(_ name: String?) throws -> (FileHandle, ZIPEntryLocator.Entry) {
+            let source = opened ?? Result {
+                let handle = try FileHandle(forReadingFrom: archive)
+                do { return (handle, try ZIPEntryLocator(handle, names: names)) }
+                catch {
+                    try? handle.close()
+                    throw error
+                }
+            }
+            opened = source
+            let (handle, index) = try source.get()
+            return (handle, try index.locate(handle, name: name))
+        }
+
+        func extract(name: String, limit: UInt64, exactSize: UInt64? = nil, write: (Data) throws -> Void) throws {
+            try extractEntry(self, name: name, limit: limit, exactSize: exactSize, write: write)
+        }
+
+        /// Retain the requested prefix while checking the entire entry.
+        func prefix(name: String, size: UInt64, count: Int, observe: (Data) throws -> Void = { _ in }) throws -> Data {
+            guard count >= 0, count <= blockSize, UInt64(count) <= size else {
+                throw PatchError("Недопустимый размер заголовка ZIP.")
+            }
+            var prefix = Data()
+            prefix.reserveCapacity(count)
+            try extract(name: name, limit: size, exactSize: size) { block in
+                if prefix.count < count { prefix.append(block.prefix(count - prefix.count)) }
+                try observe(block)
+            }
+            guard prefix.count == count else { throw PatchError("Неполный заголовок ZIP.") }
+            return prefix
+        }
+    }
+
     static func consume(limit:UInt64,exactSize:UInt64? = nil,
                         read:()throws->Data?,write:(Data)throws->Void) throws {
         let invalid = PatchError("Размер распакованной записи не соответствует допустимому.")
@@ -24,37 +74,25 @@ enum APKEntryStream {
     /// No partial result is returned on a size, deflate or CRC failure.
     static func prefix(_ archive:URL,name:String,size:UInt64,count:Int,
                        observe:(Data)throws->Void = { _ in }) throws -> Data {
-        guard count >= 0, count <= blockSize, UInt64(count) <= size else {
-            throw PatchError("Недопустимый размер заголовка ZIP.")
-        }
-        var prefix = Data()
-        prefix.reserveCapacity(count)
-        try extract(archive,name:name,limit:size,exactSize:size) { block in
-            if prefix.count < count { prefix.append(block.prefix(count-prefix.count)) }
-            try observe(block)
-        }
-        guard prefix.count == count else { throw PatchError("Неполный заголовок ZIP.") }
-        return prefix
+        try Reader(archive, names: [name]).prefix(name: name, size: size, count: count, observe: observe)
     }
 
     /// Extract exactly one literal ZIP entry, never interpreting names as globs.
     /// No subprocess or temporary compressed copy is needed.
     static func extract(_ archive:URL,name:String,limit:UInt64,exactSize:UInt64? = nil,
                         write:(Data)throws->Void) throws {
-        try extractEntry(archive, name: name, limit: limit, exactSize: exactSize, write: write)
+        try Reader(archive, names: [name]).extract(name: name, limit: limit, exactSize: exactSize, write: write)
     }
 
     static func extractSingleAPK(_ archive: URL, prepare: (UInt64) throws -> Void, write: (Data) throws -> Void) throws {
-        try extractEntry(archive, name: nil, limit: 4 * 1024 * 1024 * 1024, prepare: prepare, write: write)
+        try extractEntry(Reader(archive, names: nil), name: nil, limit: 4 * 1024 * 1024 * 1024, prepare: prepare, write: write)
     }
 
-    private static func extractEntry(_ archive: URL, name: String?, limit: UInt64, exactSize: UInt64? = nil,
+    private static func extractEntry(_ source: Reader, name: String?, limit: UInt64, exactSize: UInt64? = nil,
                                      prepare: (UInt64) throws -> Void = { _ in }, write: (Data) throws -> Void) throws {
         let invalid = PatchError("Не удалось прочитать запись архива: \(name ?? "вложенный APK").")
         guard exactSize.map({ $0 <= limit }) ?? true else { throw invalid }
-        let reader = try FileHandle(forReadingFrom: archive)
-        defer { try? reader.close() }
-        let entry = try ZIPEntryLocator.locate(reader, name: name)
+        let (reader, entry) = try source.locate(name)
         guard entry.size <= limit, exactSize.map({ $0 == entry.size }) ?? true else { throw invalid }
         try prepare(entry.size)
         try reader.seek(toOffset: entry.offset)
