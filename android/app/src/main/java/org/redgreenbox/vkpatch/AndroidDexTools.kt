@@ -29,10 +29,12 @@ import java.util.zip.ZipOutputStream
  */
 internal class AndroidDexTools {
     data class BinaryPartition(val sha256: String, val methods: Set<String>)
-    private data class Raw(val name: String, val method: Int, val size: Long, val crc: Long)
+    private data class Raw(val name: String, val method: Int, val size: Long, val crc: Long,
+                           val sourceOnly: Boolean = false)
     private data class Dex(val name: String, val directory: String, val api: Int, val magic: ByteArray, val method: Int, val size: Long,
                            val selectedClasses: Set<String>? = null, val binaryWritten: Boolean = false)
-    private data class Project(val root: File, val scratch: File, val raw: List<Raw>, val dex: List<Dex>, val analysisOnly: Boolean)
+    private data class Project(val root: File, val scratch: File, val raw: List<Raw>, val dex: List<Dex>,
+                               val analysisOnly: Boolean, val original: File)
     private var project: Project? = null
 
     private val maxDex: Long get() = minOf(128L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 4)
@@ -139,6 +141,9 @@ internal class AndroidDexTools {
                 part.methods.all { it.length in 5..4096 && it.startsWith("L") && it.contains(";->") && it.endsWith(")V") }
             }))
         val selection = modifyPlan ?: modifyOwners?.let { AndroidDexSelection(it) }
+        // Only the reviewed standalone VK/VK Video plans may omit raw assets.
+        // Their shared engine reads Smali and AndroidManifest.xml exclusively.
+        val streamResources = selection != null || binaryPlan != null
         require(input.isFile)
         val root = output.canonicalFile
         check(root.mkdir())
@@ -163,6 +168,8 @@ internal class AndroidDexTools {
                 var finishedDex = 0
                 var skippedBytes = 0L
                 var skippedEntries = 0
+                var streamedEntries = 0
+                var streamedBytes = 0L
                 var allClasses = 0L
                 var decodedClasses = 0L
                 var preservedDex = 0
@@ -292,6 +299,11 @@ internal class AndroidDexTools {
                         verifyEntry(zip, entry)
                         skippedBytes += entry.size
                         skippedEntries++
+                    } else if (streamResources && name != "AndroidManifest.xml") {
+                        verifyEntry(zip,entry)
+                        raw += Raw(name,entry.method,entry.size,entry.crc,sourceOnly = true)
+                        streamedEntries++
+                        streamedBytes += entry.size
                     } else {
                         extract(zip, entry, destination)
                         raw += Raw(name, entry.method, entry.size, entry.crc)
@@ -305,11 +317,13 @@ internal class AndroidDexTools {
                         (selectionNanos / 1_000_000) + " мс.")
                 }
                 if (analysisOnly) log("Анализ: CRC подтверждён без записи " + skippedEntries + " ресурсов (" + (skippedBytes / 1048576) + " МиБ).")
+                if (streamResources) log("Ресурсы: " + streamedEntries + " записей · " +
+                    (streamedBytes / 1048576) + " МиБ без промежуточной распаковки.")
                 log("CRC и декомпиляция: " + entries.size + " записей · " + (expanded / 1048576) +
                     " МиБ · " + ((System.nanoTime() - startedAt) / 1000000) + " мс.")
             }
             require(raw.any { it.name == "AndroidManifest.xml" })
-            project = Project(root, scratch, raw, dex, analysisOnly)
+            project = Project(root, scratch, raw, dex, analysisOnly,input.canonicalFile)
             done = true
         } finally {
             if (!done) { scratch.deleteRecursively(); root.deleteRecursively() }
@@ -318,6 +332,28 @@ internal class AndroidDexTools {
 
     private fun measured(file: File): Pair<Long, Long> =
         file.inputStream().use { copy(it, discard, 0xffffffffL - 1) }
+
+    /** Copy unchanged decompressed bytes from the verified original archive.
+     * Retain the compression method and verify the source on the second read.
+     * The final shared pipeline still checks all resource entries and CRCs.
+     */
+    private fun addOriginal(zip: ZipOutputStream, source: ZipFile, raw: Raw) {
+        val original = requireNotNull(source.getEntry(raw.name))
+        require(!original.isDirectory && original.method == raw.method &&
+            original.size == raw.size && original.crc == raw.crc) {
+            "Изменился исходный ресурс: " + raw.name
+        }
+        val entry = ZipEntry(raw.name).apply {
+            method = raw.method
+            size = raw.size
+            crc = raw.crc
+            if (method == ZipEntry.STORED) compressedSize = size
+        }
+        zip.putNextEntry(entry)
+        val actual = source.getInputStream(original).use { copy(it,zip,raw.size) }
+        require(actual == (raw.size to raw.crc)) { "Ошибка CRC исходного ресурса: " + raw.name }
+        zip.closeEntry()
+    }
 
     private fun add(zip: ZipOutputStream, file: File, name: String, method: Int) {
         val size = file.length()
@@ -492,11 +528,15 @@ internal class AndroidDexTools {
             var predicted = 22L
             for (raw in p.raw) {
                 val file = entryFile(p.root, raw.name)
-                if (file.exists()) {
+                val size = if (raw.sourceOnly) {
+                    require(!file.exists()) { "Неожиданная запись ресурса: " + raw.name }
+                    raw.size
+                } else if (file.exists()) {
                     require(file.isFile)
-                    predicted += file.length() + file.length() / 100 + 256 + 2L * raw.name.toByteArray().size
-                    require(predicted < 0xffffffffL) { "APK превышает формат ZIP32" }
-                }
+                    file.length()
+                } else continue
+                predicted += size + size / 100 + 256 + 2L * raw.name.toByteArray().size
+                require(predicted < 0xffffffffL) { "APK превышает формат ZIP32" }
             }
             for ((dex, file) in generated) {
                 predicted += file.length() + file.length() / 100 + 256 + 2L * dex.name.toByteArray().size
@@ -507,11 +547,19 @@ internal class AndroidDexTools {
             created = true
             ZipOutputStream(stream.buffered()).use { zip ->
                 for ((dex, file) in generated) add(zip, file, dex.name, dex.method)
-                for (raw in p.raw) {
-                    val file = entryFile(p.root, raw.name)
-                    // The Swift pipeline verifies all permitted removals and byte changes
-                    // against the original inventory before signing or publication.
-                    if (file.exists()) add(zip, file, raw.name, raw.method)
+                // Open the source once, not once per retained resource.
+                val original = if (p.raw.any { it.sourceOnly }) ZipFile(p.original) else null
+                original.use { source ->
+                    for (raw in p.raw) {
+                        val file = entryFile(p.root, raw.name)
+                        if (raw.sourceOnly) {
+                            require(!file.exists()) { "Неожиданная запись ресурса: " + raw.name }
+                            addOriginal(zip,requireNotNull(source),raw)
+                        } else {
+                            // The shared pipeline checks permitted removals and byte changes.
+                            if (file.exists()) add(zip,file,raw.name,raw.method)
+                        }
+                    }
                 }
             }
             val zipElapsed = System.nanoTime() - zipStart

@@ -312,6 +312,36 @@ class AndroidDexToolsTest {
         }
     }
 
+    @Test fun selectedRebuildStreamsUnchangedResources() = temp { root ->
+        val primary = makeDex(root,"Primary")
+        val secondary = makeDex(root,"Secondary")
+        val asset = ByteArray(16384) { (it % 239).toByte() }
+        val input = File(root,"input.apk")
+        ZipOutputStream(input.outputStream()).use { zip ->
+            entry(zip,"classes.dex",primary)
+            entry(zip,"classes2.dex",secondary)
+            entry(zip,"AndroidManifest.xml",byteArrayOf(3,0,8,0,8,0,0,0),true)
+            entry(zip,"assets/stored.bin",asset,true)
+            entry(zip,"assets/compressed.bin",asset,false)
+        }
+        val framework = File(root,"framework").apply { mkdir() }
+        val decoded = File(root,"decoded")
+        val tools = AndroidDexTools()
+        tools.decode(input,decoded,framework,1,modifyOwners = setOf("LSecondary;"))
+        assertFalse(File(decoded,"assets").exists())
+        val changed = File(decoded,"smali_classes2/Secondary.smali")
+        changed.writeText(changed.readText().replace("const/4 v0, 0x1","const/4 v0, 0x2"))
+        val result = File(root,"output.apk")
+        tools.rebuild(decoded,result,framework,1)
+        ZipFile(result).use { zip ->
+            assertArrayEquals(asset,zip.getInputStream(zip.getEntry("assets/stored.bin")).use { it.readBytes() })
+            assertArrayEquals(asset,zip.getInputStream(zip.getEntry("assets/compressed.bin")).use { it.readBytes() })
+            assertEquals(ZipEntry.STORED,zip.getEntry("assets/stored.bin").method)
+            assertEquals(ZipEntry.DEFLATED,zip.getEntry("assets/compressed.bin").method)
+            assertArrayEquals(primary,zip.getInputStream(zip.getEntry("classes.dex")).use { it.readBytes() })
+        }
+    }
+
     @Test fun directBinaryPlanNeedsNoSmaliAndRejectsChangedSource() = temp { root ->
         val stub = File(root,"Stub.smali")
         stub.writeText("""
