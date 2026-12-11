@@ -34,6 +34,18 @@ internal object AndroidWorkerPolicy {
         return minOf(cap.toLong(), (budget / (128 * MIB)).coerceAtLeast(1)).toInt()
     }
 
+    // Choose only after DexPool has interned the classes: its actual live
+    // allocations are already reflected in heapUsed. Reserve room for
+    // buffer growth/copy, remaining writer state and result verification.
+    fun dexMemoryWriteLimit(heapMax: Long, heapUsed: Long, dexBytes: Long, maxDex: Long): Long {
+        if (dexBytes !in 1..maxDex || maxDex <= 0) return 0
+        val headroom = (heapMax - heapUsed.coerceIn(0,heapMax.coerceAtLeast(0))).coerceAtLeast(0)
+        val reserve = maxOf(64*MIB,heapMax/8)
+        val budget = (headroom-reserve).coerceAtLeast(0)/3
+        val limit = minOf(budget,maxDex,64*MIB)
+        return if (limit >= dexBytes + maxOf(MIB,dexBytes/4)) limit else 0
+    }
+
     // Inflate and CRC are native, mostly independent entry by entry. Bound
     // extra central-directory copies, buffers and CPU/thermal contention.
     fun archiveWorkers(requested: Int, processors: Int, heapMax: Long, heapUsed: Long,

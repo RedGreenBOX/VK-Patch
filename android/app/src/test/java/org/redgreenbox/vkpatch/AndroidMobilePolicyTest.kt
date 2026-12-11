@@ -33,6 +33,12 @@ class AndroidMobilePolicyTest {
         assertEquals(1, AndroidWorkerPolicy.operationLimit(8,2048*mib,true))
         assertEquals(1, AndroidWorkerPolicy.operationLimit(8,0,false))
     }
+    @Test fun memoryDexWriterRespectsLiveHeapAndGrowthReserve() {
+        assertEquals(64*mib,AndroidWorkerPolicy.dexMemoryWriteLimit(768*mib,200*mib,12*mib,128*mib))
+        assertEquals(0L,AndroidWorkerPolicy.dexMemoryWriteLimit(768*mib,660*mib,12*mib,128*mib))
+        assertEquals(0L,AndroidWorkerPolicy.dexMemoryWriteLimit(256*mib,190*mib,12*mib,64*mib))
+        assertEquals(0L,AndroidWorkerPolicy.dexMemoryWriteLimit(768*mib,200*mib,96*mib,128*mib))
+    }
     @Test fun archiveVerificationWorkersRespectHeapAndCpu() {
         assertEquals(4,AndroidWorkerPolicy.archiveWorkers(8,8,768*mib,128*mib,336*mib,15103))
         assertEquals(2,AndroidWorkerPolicy.archiveWorkers(8,2,768*mib,128*mib,336*mib,15103))

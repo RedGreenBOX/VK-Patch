@@ -5,6 +5,7 @@ import com.android.tools.smali.baksmali.BaksmaliOptions
 import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile
 import com.android.tools.smali.dexlib2.writer.pool.DexPool
 import com.android.tools.smali.dexlib2.writer.io.FileDataStore
+import com.android.tools.smali.dexlib2.writer.io.MemoryDataStore
 import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.android.tools.smali.smali.Smali
 import com.android.tools.smali.smali.SmaliOptions
@@ -406,7 +407,16 @@ internal class AndroidDexTools {
         return result.sorted()
     }
 
-    private fun mergeSelected(dex: Dex, original: File, replacement: File, output: File) {
+    /** Bound every growth, including the transient old/new array during copy. */
+    private class LimitedDexStore(initial: Int, private val limit: Int) : MemoryDataStore(initial) {
+        override fun getNewBufferSize(currentSize: Int, newMinSize: Int): Int {
+            require(newMinSize in 0..limit) { "Исчерпан лимит буфера DEX" }
+            return minOf(limit,super.getNewBufferSize(currentSize,newMinSize))
+        }
+    }
+
+    private fun mergeSelected(dex: Dex, original: File, replacement: File, output: File,
+                              log: (String) -> Unit) {
         val targets = requireNotNull(dex.selectedClasses)
         val before = DexBackedDexFile(null, original.readBytes())
         val edited = DexBackedDexFile(null, replacement.readBytes())
@@ -422,7 +432,22 @@ internal class AndroidDexTools {
         }
         val pool = DexPool(before.opcodes)
         for ((type,cls) in originals) pool.internClass(replacements[type] ?: cls)
-        pool.writeTo(FileDataStore(output))
+        val runtime = Runtime.getRuntime()
+        val limit = AndroidWorkerPolicy.dexMemoryWriteLimit(runtime.maxMemory(),
+            runtime.totalMemory()-runtime.freeMemory(),dex.size,maxDex)
+        if (limit > 0) {
+            val store = LimitedDexStore(minOf(limit,dex.size+1024*1024).toInt(),limit.toInt())
+            pool.writeTo(store)
+            require(store.size.toLong() in 1..maxDex)
+            // getBuffer avoids the extra full-array clone in getData().
+            Files.newOutputStream(output.toPath(),StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE).use {
+                it.write(store.buffer,0,store.size)
+            }
+            log("DEX: " + dex.name + " · запись из ОЗУ (" + (store.size/1048576) + " МиБ)")
+        } else {
+            pool.writeTo(FileDataStore(output))
+            log("DEX: " + dex.name + " · запись на накопитель (лимит ART)")
+        }
         require(output.length() in 1..maxDex && magic(output).contentEquals(dex.magic))
         val merged = DexBackedDexFile(null, output.readBytes())
         require(merged.classes.size == originals.size && merged.classes.map { it.type }.toSet() == originals.keys)
@@ -458,7 +483,7 @@ internal class AndroidDexTools {
                 try {
                     options.outputDexFile = subset.path
                     check(Smali.assemble(options, source.path) && subset.isFile && subset.length() in 1..maxDex)
-                    mergeSelected(dex, original, subset, target)
+                    mergeSelected(dex, original, subset, target,log)
                     log("DEX: " + dex.name + " · бинарное объединение " + targets.size + " выбранных классов")
                     return
                 } catch (e: Exception) {
