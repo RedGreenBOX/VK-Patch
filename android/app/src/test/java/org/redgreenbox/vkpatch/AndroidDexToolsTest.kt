@@ -167,6 +167,31 @@ class AndroidDexToolsTest {
         assertTrue(messages.any { it.contains("сохранено 1/2 DEX") })
     }
 
+    @Test fun fullPartitionAcceptsAddedClassAndKeepsOtherDexUnchanged() = temp { root ->
+        val input = File(root, "injected.apk")
+        val primary = makeDex(root, "Primary")
+        val secondary = makeDex(root, "Secondary")
+        makeDex(root, "Added")
+        ZipOutputStream(input.outputStream()).use { zip ->
+            entry(zip, "classes.dex", primary)
+            entry(zip, "classes2.dex", secondary)
+            entry(zip, "AndroidManifest.xml", byteArrayOf(3, 0, 8, 0, 8, 0, 0, 0), true)
+        }
+        val framework = File(root, "framework").apply { mkdir() }
+        val decoded = File(root, "decoded")
+        val tools = AndroidDexTools()
+        tools.decode(input, decoded, framework, 1,
+            modifyPlan = AndroidDexSelection(emptySet(), fullDEX = setOf("classes2.dex")))
+        File(root, "Added.smali").copyTo(File(decoded, "smali_classes2/Added.smali"))
+        val output = File(root, "rebuilt.apk")
+        tools.rebuild(decoded, output, framework, 1)
+        ZipFile(output).use { zip ->
+            assertArrayEquals(primary, zip.getInputStream(zip.getEntry("classes.dex")).use { it.readBytes() })
+            val edited = zip.getInputStream(zip.getEntry("classes2.dex")).use { it.readBytes() }
+            assertEquals(setOf("LSecondary;", "LAdded;"), DexBackedDexFile(null, edited).classes.map { it.type }.toSet())
+        }
+    }
+
     @Test fun selectedClassesMergeWithUntouchedClassesInSameDex() = temp { root ->
         makeDex(root,"Primary")
         makeDex(root,"Secondary")

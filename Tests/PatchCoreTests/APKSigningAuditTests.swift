@@ -31,6 +31,22 @@ final class APKSigningAuditTests: XCTestCase {
         XCTAssertThrowsError(try APKSigningAudit.parseVerified(output([a]).replacingOccurrences(of:"Signer #1",with:"Signer #2")))
     }
 
+    func testBuildTools37SingleV3Certificate() throws {
+        let output = """
+        Verifies
+        Verified using v3 scheme (APK Signature Scheme v3): true
+        Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+        Number of signers: 1
+        V3.0 Signer: certificate SHA-256 digest: \(a)
+        V3.0 Signer: public key SHA-256 digest: \(b)
+        """
+        XCTAssertEqual(try APKSigningAudit.parseVerified(output).currentSigners, [a])
+        XCTAssertThrowsError(try APKSigningAudit.parseVerified(
+            output.replacingOccurrences(of: "v3.1): false", with: "v3.1): true")))
+        XCTAssertThrowsError(try APKSigningAudit.parseVerified(
+            output + "\nV3.0 Signer: certificate SHA-256 digest: " + b))
+    }
+
     func testAdvertisingIDIsNotRenderingSDK() {
         XCTAssertEqual(MAXPrivacyScanner.familyIndex("Lcom/google/android/gms/ads/identifier/AdvertisingIdClient;"),0)
         XCTAssertEqual(MAXPrivacyScanner.familyIndex("Lcom/google/android/gms/ads/AdView;"),1)

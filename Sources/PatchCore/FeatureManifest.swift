@@ -39,7 +39,7 @@ enum FeatureManifest {
         return name
     }
 
-    static let patches = Set(rules.map(\.patch))
+    static let patches = Set(rules.map(\.patch)).union([.videoIndependentInstall])
     static func canChangeManifest(_ patches: [Patch]?) -> Bool {
         guard let patches else { return false }
         return patches.contains(.manifestPrivacy) || !Self.patches.isDisjoint(with: patches)

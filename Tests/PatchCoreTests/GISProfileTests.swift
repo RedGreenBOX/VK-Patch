@@ -8,7 +8,7 @@ final class GISProfileTests: XCTestCase {
         XCTAssertEqual(ApplicationProfile.gis.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 40)
         XCTAssertEqual(ApplicationProfile.vk.patches.count, 33)
         XCTAssertTrue(Set([Patch.vkRecommendations, .vkSmartFeed, .vkOldDesign, .vkNewDesign]).isSubset(of: Set(ApplicationProfile.vk.patches)))
-        XCTAssertEqual(ApplicationProfile.video.patches.count, 18)
+        XCTAssertEqual(ApplicationProfile.video.patches.count, 20)
         XCTAssertEqual(Set(ApplicationProfile.vk.patches).intersection(ApplicationProfile.gis.patches), [.manifestPrivacy, .deviceData, .installedApps])
         XCTAssertEqual(Set(ApplicationProfile.video.patches).intersection(ApplicationProfile.gis.patches), [.manifestPrivacy, .deviceData, .installedApps])
         XCTAssertTrue(APKIdentity(package: ApplicationProfile.gis.rawValue, versionName: "7.32.0.641.22", versionCode: "282010641", isSplit: false).knownBuild)

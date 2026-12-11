@@ -10,13 +10,16 @@ enum BinaryManifestPrivacy {
     private static func chunk(_ kind: Int, _ header: Int, _ payload: [UInt8]) -> [UInt8] {
         h(kind) + h(header) + w(payload.count + 8) + payload
     }
-    static func plan(_ input: Data, verify: Bool = true, selected: Set<Patch> = [.manifestPrivacy], metadataOverrides: [String:String]? = nil) throws -> (updated: Data?, hits: [Hit]) {
+    static func plan(_ original: Data, verify: Bool = true, selected: Set<Patch> = [.manifestPrivacy], metadataOverrides: [String:String]? = nil) throws -> (updated: Data?, hits: [Hit]) {
+        let independent = selected.contains(.videoIndependentInstall)
+            ? try VKVideoIndependentInstall.plan(original) : (updated: nil, hits: [])
+        let input = independent.updated ?? original
         let identity = try APKInspector.parse(input)
         let applyPrivacy = selected.contains(.manifestPrivacy)
         let values = metadataOverrides ?? (applyPrivacy ? ManifestPrivacy.values : [:])
         guard metadataOverrides == nil || selected.isEmpty else { throw PatchError("Несовместимые политики манифеста.") }
         let featureRules = FeatureManifest.rules.filter { selected.contains($0.patch) }
-        guard applyPrivacy || !values.isEmpty || !featureRules.isEmpty else { return (nil, []) }
+        guard applyPrivacy || !values.isEmpty || !featureRules.isEmpty else { return independent }
         let invalid = PatchError("Бинарный манифест имеет неподдерживаемую структуру для точечного изменения. Снимите категорию приватности манифеста; ресурсы не будут перекомпилированы.")
         let bytes = [UInt8](input)
         func u16(_ i: Int) -> Int { Int(bytes[i]) | Int(bytes[i+1]) << 8 }
@@ -186,8 +189,8 @@ enum BinaryManifestPrivacy {
         let privacyHits = applyPrivacy ? ManifestPrivacy.ruleIDs.sorted().map {
             Hit(patch: .manifestPrivacy, file: "AndroidManifest.xml", target: $0, ruleID: $0)
         } : []
-        let hits = privacyHits + featureRules.map(\.hit)
-        guard !removals.isEmpty || !replacements.isEmpty else { return (nil,hits) }
+        let hits = privacyHits + featureRules.map(\.hit) + independent.hits
+        guard !removals.isEmpty || !replacements.isEmpty else { return (independent.updated, hits) }
         if strings.count != originalStringCount {
             while stringData.count % 4 != 0 { stringData.append(0) }
             var pool = w(strings.count)+w(0)+w(flags & ~1)+w(28+offsets.count)+w(0)

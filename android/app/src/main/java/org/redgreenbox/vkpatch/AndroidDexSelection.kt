@@ -11,7 +11,8 @@ import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 internal data class AndroidDexSelection(
     val owners: Set<String>,
     val flags: Set<String> = emptySet(),
-    val references: Set<String> = emptySet()
+    val references: Set<String> = emptySet(),
+    val fullDEX: Set<String> = emptySet()
 ) {
     init {
         require(owners.size <= 4096 && flags.size <= 4096 && references.size <= 128)
@@ -31,7 +32,7 @@ internal data class AndroidDexSelection(
         val presentFlags = if (flags.isEmpty()) emptySet() else
             file.stringSection.filterTo(HashSet()) { it in flags }
         if (presentReferences == references && presentFlags == flags) return this
-        return AndroidDexSelection(owners,presentFlags,presentReferences)
+        return AndroidDexSelection(owners, presentFlags, presentReferences, fullDEX)
     }
 
     fun includes(cls: ClassDef): Boolean {

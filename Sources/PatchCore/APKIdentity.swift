@@ -87,6 +87,7 @@ public enum APKInspector {
     struct ManifestNode {
         let name: String
         let depth: Int
+        let parentName: String?
         let offset: Int
         let size: Int
         let namespaceIndex: Int
@@ -95,6 +96,8 @@ public enum APKInspector {
         let androidStrings: [String: String]
         var androidIntegers: [String: UInt32] = [:]
         var androidReferences: [String: UInt32] = [:]
+        var exported: (value: Bool, attributeOffset: Int)?
+        var required: Bool?
     }
 
     static func parse(_ data: Data, visit: ((ManifestNode) throws -> Void)? = nil) throws -> APKIdentity {
@@ -182,6 +185,8 @@ public enum APKInspector {
                         var androidStrings: [String: String] = [:]
                         var androidIntegers: [String: UInt32] = [:]
                         var androidReferences: [String: UInt32] = [:]
+                        var exported: (value: Bool, attributeOffset: Int)?
+                        var required: Bool?
                         for i in 0..<count {
                             let a = ext + attrStart + i*attrSize
                             let nsIndex = u32(a), key = try string(u32(a+4)), raw = u32(a+8)
@@ -205,6 +210,10 @@ public enum APKInspector {
                             if visit != nil && ns == android && (type == 1 || type == 7) && value != 0 {
                                 androidReferences[key] = UInt32(value)
                             }
+                            if visit != nil && ns == android && type == 0x12 {
+                                if key == "exported" { exported = (value != 0, a) }
+                                if key == "required" { required = value != 0 }
+                            }
                             if isRoot && ns.isEmpty && key == "package" { package = text }
                             if isRoot && ns.isEmpty && key == "split" {
                                 guard let text, !text.isEmpty else { throw invalid }
@@ -221,9 +230,10 @@ public enum APKInspector {
                             if stack.count == 1 && name == "application" && ns == android && key == "isSplitRequired" && (text == "true" || text == "1" || (type == 0x12 && value != 0)) { split = true }
                         }
                         if let visit {
-                            try visit(ManifestNode(name: name, depth: stack.count, offset: pos, size: size,
+                            try visit(ManifestNode(name: name, depth: stack.count, parentName: stack.last, offset: pos, size: size,
                                 namespaceIndex: u32(ext), nameIndex: u32(ext+4), attributeCount: count,
-                                androidStrings: androidStrings, androidIntegers: androidIntegers, androidReferences: androidReferences))
+                                androidStrings: androidStrings, androidIntegers: androidIntegers,
+                                androidReferences: androidReferences, exported: exported, required: required))
                         }
                     }
                     guard stack.count < 256 else { throw invalid }

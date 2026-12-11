@@ -19,6 +19,8 @@ enum PrivacyProfile {
         case guardedClearBanner
         case videoEmptyAdResponse
         case videoEmptyAdTracking
+        case videoNullableAdField(String)
+        case videoSearchBannerLayout
         case gisReturn(Bool, [String], [String], String)
         case gisCrashCollection
         case maxTrackerDefaults
@@ -116,6 +118,7 @@ enum PrivacyProfile {
         r.append(contentsOf: SAKDatabaseProfile.rules)
         r.append(contentsOf: VKVideo57043Profile.rules)
         r.append(contentsOf: VKVideoNetworkProfile.rules)
+        r.append(contentsOf: VKVideo58126Profile.additionalAdRules)
         r.append(contentsOf: GIS282010641Profile.rules)
         r.append(contentsOf: MAX6936Profile.rules)
         r.append(contentsOf: YandexBrowser1928364978Profile.rules)
@@ -216,6 +219,13 @@ enum PrivacyProfile {
             guard !isStatic, signature == "b(Ljava/lang/String;Ljava/lang/String;)V",
                   let replacementBody = VKVideo57043Profile.clearBanner(owner: cls, instructions: instructions) else { return nil }
             replacement = ["    .locals 0"] + parsed.metadata + replacementBody
+        case let .videoNullableAdField(field):
+            guard !isStatic, let type = signature.split(separator: ")").last,
+                  instructions == ["iget-object v0, p0, \(cls)->\(field):\(type)", "return-object v0"] else { return nil }
+            replacement = ["    .locals 1"] + parsed.metadata + ["    const/4 v0, 0x0", "    return-object v0"]
+        case .videoSearchBannerLayout:
+            guard !isStatic, let body = VKVideo58126Profile.hideSearchBanner(registers: parsed.registers, code: parsed.code) else { return nil }
+            replacement = [parsed.registers] + parsed.metadata + body
         case .sequenceQueue, .sequenceSender:
             guard !isStatic, let instructions = SequenceTelemetryProfile.replacement(rule: rule, code: instructions) else { return nil }
             replacement = Array(instructions.prefix(1)) + parsed.metadata + Array(instructions.dropFirst())

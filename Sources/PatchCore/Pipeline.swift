@@ -53,8 +53,9 @@ public enum Pipeline {
     /// qualifies. No GPU result, inferred owner or missing string is used.
     static func canAnalyzeManifestOnly(profile: ApplicationProfile?, selected: Set<Patch>,
                                        analysis: Bool, universal: Bool, split: Bool) -> Bool {
-        guard analysis, !universal, !split, selected == [.manifestPrivacy],
-              let profile, [.vk, .video, .yandexBrowser].contains(profile) else { return false }
+        guard analysis, !universal, !split, let profile else { return false }
+        if selected == [.videoIndependentInstall] { return profile == .video }
+        guard selected == [.manifestPrivacy], [.vk, .video, .yandexBrowser].contains(profile) else { return false }
         let rules = Set(RuleCatalog.entries.filter { $0.patch == .manifestPrivacy }.map(\.ruleID))
         return rules == ManifestPrivacy.ruleIDs
     }
@@ -87,6 +88,7 @@ public enum Pipeline {
         let owners: [String]
         let flags: [String]
         let references: [String]
+        var fullDEX: [String]? = nil
     }
 
     /// Conservative class-level superset of every current VK Video catalog
@@ -96,12 +98,13 @@ public enum Pipeline {
         let reviewed: Set<Patch> = [.video,.feed,.clips,.manifestPrivacy,.nativeDiagnostics,
             .measurementTelemetry,.videoSportAds,.videoBannerRequests,.videoMyTracker,
             .videoMyTrackerConfig,.videoVKTracker,.videoNetworkAds,.videoAdStats,.videoUsageStats,
-            .vkMarusia,.vkClips,.installedApps,.deviceData]
+            .vkMarusia,.vkClips,.installedApps,.deviceData,.videoIndependentInstall,.videoDownload]
         guard profile == .video, !universal, !split, !selected.isEmpty,
               selected.isSubset(of:reviewed), selected.isSubset(of:Set(ApplicationProfile.video.patches)) else { return nil }
         let plan = Engine.ScanPlan(selected:selected,structuralOnly:false)
         guard !plan.scanPopups,!plan.scanSmartFeed else { return nil }
         var owners = plan.exactOwners.union(plan.listOwners)
+        if selected.contains(.videoDownload) { owners.formUnion(VKVideoDownload.owners) }
         owners.formUnion(ListFilterProfile.rules.filter { selected.contains($0.patch) }.flatMap(\.excluded))
         // Public class presence affects list replacement, even if a type is
         // not itself a patch target.
@@ -122,7 +125,8 @@ public enum Pipeline {
                 "Lcom/google/android/gms/appset/AppSetIdInfo;","Landroid/adservices/adid/AdId;"])
         }
         guard owners.count <= 4096, plan.candidateFlags.count <= 4096 else { return nil }
-        return .init(owners:owners.sorted(),flags:plan.candidateFlags.sorted(),references:refs.sorted())
+        return .init(owners: owners.sorted(), flags: plan.candidateFlags.sorted(), references: refs.sorted(),
+                     fullDEX: selected.contains(.videoDownload) ? [VKVideoDownload.payloadDEX] : nil)
     }
 
     public static func cleanupStaleWorkspaces(runtime: PatchRuntime = .desktop) -> CleanupResult { runtime.workspaces.sweep(base: runtime.workspaceBase) }
@@ -448,7 +452,7 @@ public enum Pipeline {
                 decodeArgs += ["--analysis-owners", plan.path]
                 activity("Android: точный анализ выбранных классов (до \(owners.count) имён); остальные тела не декомпилируются. Это не полный аудит всех классов.")
             }
-        } else if prepareBinaryWrite && selected == [.manifestPrivacy] &&
+        } else if prepareBinaryWrite &&
                     canAnalyzeManifestOnly(profile:profile,selected:selected,analysis:true,universal:false,split:false) {
             let plan = temp.appendingPathComponent("manifest-only-selection.json")
             try JSONEncoder().encode(MobileVideoSelection(owners:[],flags:[],references:[])).write(to:plan,options:.atomic)

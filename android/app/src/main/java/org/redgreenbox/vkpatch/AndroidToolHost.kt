@@ -73,7 +73,8 @@ class AndroidToolHost(cache: File, files: File, private val progress: (JSONObjec
                                         require(it.size == list.length())
                                     }
                                 }
-                                AndroidDexSelection(strings("owners",4096),strings("flags",4096),strings("references",128))
+                                AndroidDexSelection(strings("owners",4096), strings("flags",4096), strings("references",128),
+                                    if (json.has("fullDEX")) strings("fullDEX", 64) else emptySet())
                             } else null
                             val binaryPlan = if (args.size == 11 && args[8] == "--binary-plan") {
                                 val plan = privateFile(args[9])

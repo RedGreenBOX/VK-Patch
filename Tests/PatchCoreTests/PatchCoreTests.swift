@@ -817,11 +817,13 @@ extension PatchCoreTests {
     func testApplicationProfilesKeepVKAndVideoIndependent() {
         XCTAssertEqual(ApplicationProfile.vk.patches.count, 33)
         XCTAssertTrue(Set([Patch.vkRecommendations, .vkSmartFeed, .vkOldDesign, .vkNewDesign]).isSubset(of: Set(ApplicationProfile.vk.patches)))
-        XCTAssertEqual(ApplicationProfile.video.patches.count, 18)
+        XCTAssertEqual(ApplicationProfile.video.patches.count, 20)
         XCTAssertTrue(ApplicationProfile.video.patches.contains(.videoBannerRequests))
+        XCTAssertTrue(Set([Patch.videoDownload, .videoIndependentInstall]).isSubset(of: Set(ApplicationProfile.video.patches)))
+        XCTAssertTrue(ApplicationProfile.video.allCompatibleSelection.isDisjoint(with: [.videoDownload, .videoIndependentInstall]))
         XCTAssertFalse(ApplicationProfile.vk.patches.contains(.videoBannerRequests))
         XCTAssertFalse(ApplicationProfile.video.patches.contains(.reporterTelemetry))
-        XCTAssertEqual(ApplicationProfile.video.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 73)
+        XCTAssertEqual(ApplicationProfile.video.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 81)
     }
     func testVideoTrackerTargetsRequireExactInvocation() {
         for rule in VKVideo57043Profile.rules {
@@ -883,7 +885,7 @@ extension PatchCoreTests {
         XCTAssertThrowsError(try Engine.inspect(root: root, selected: [.music], analysisOnly: true))
         let report = try Engine.inspect(root: root, selected: Set(Patch.allCases), analysisOnly: true, autoSelect: true)
         XCTAssertEqual(report.package, ApplicationProfile.video.rawValue)
-        XCTAssertEqual(Set(report.selected), Set(ApplicationProfile.video.patches))
+        XCTAssertEqual(Set(report.selected), ApplicationProfile.video.allCompatibleSelection)
     }
 }
 

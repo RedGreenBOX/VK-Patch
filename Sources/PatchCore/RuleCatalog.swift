@@ -18,6 +18,9 @@ public enum RuleCatalog {
         entries.append(CatalogEntry(patch: .vkClips, ruleID: VKFeatureRules.clipsRecommendationID))
         entries.append(CatalogEntry(patch: .vkClips, ruleID: VKFeatureRules.channelClipsID))
         entries += FeatureManifest.rules.map { CatalogEntry(patch: $0.patch, ruleID: $0.id) }
+        entries.append(CatalogEntry(patch: .videoIndependentInstall, ruleID: VKVideoIndependentInstall.ruleID))
+        entries.append(CatalogEntry(patch: .videoDownload, ruleID: VKVideoDownload.ruleID))
+        entries.append(CatalogEntry(patch: .videoDownload, ruleID: VKVideoDownload.payloadRuleID))
         entries += VKFeatureRules.marusiaLists.map { CatalogEntry(patch: .vkMarusia, ruleID: $0.id) }
         entries += VKFeatureRules.rules.map { CatalogEntry(patch: .vkPopups, ruleID: $0.id) }
         entries.append(CatalogEntry(patch: .vkRecommendations, ruleID: VKNewsfeedProfile.recommendationID))

@@ -135,6 +135,7 @@ internal class AndroidDexTools {
                 it.length in 3..1024 && it.matches(Regex("L[A-Za-z0-9_/$-]+;"))
             })) { "Некорректный план выборочной модификации DEX" }
         require(modifyPlan == null || (!analysisOnly && analysisOwners == null && modifyOwners == null))
+        require(modifyPlan?.fullDEX.orEmpty().all { dexDirectory(it) != null })
         require(binaryPlan == null || (!analysisOnly && analysisOwners == null && modifyOwners == null && modifyPlan == null &&
             binaryPlan.size in 1..64 && binaryPlan.values.sumOf { it.methods.size } in 1..4096 &&
             binaryPlan.all { (name,part) -> dexDirectory(name) != null &&
@@ -242,7 +243,7 @@ internal class AndroidDexTools {
                                 require(written == targets.size) { "Неполная выборочная декомпиляция " + name }
                             }
                             log("DEX: " + name + " · выбранные классы " + targets.size + "/" + classes.size)
-                        } else if (selection != null) {
+                        } else if (selection != null && name !in modifyPlan?.fullDEX.orEmpty()) {
                             val selectionStart = System.nanoTime()
                             val targets = try {
                                 val scoped = selection.forPartition(file)

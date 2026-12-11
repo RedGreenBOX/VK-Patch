@@ -31,7 +31,7 @@ enum CompatibilityCatalog {
     /// Coordinated feed and design rules must never be applied partially,
     /// even when the caller explicitly requests legacy heuristic mode.
     static func requiresStrictModification(_ selected: Set<Patch>) -> Bool {
-        !selected.isDisjoint(with: [.vkSmartFeed, .vkOldDesign, .vkNewDesign])
+        !selected.isDisjoint(with: [.vkSmartFeed, .vkOldDesign, .vkNewDesign, .videoDownload])
     }
     static func assess(selected: [Patch], hits: [Hit], candidates: [Hit], profile: ApplicationProfile? = nil, versionCode: String? = nil) -> [Compatibility] {
         let rules = Dictionary(grouping: hits, by: \.patch)
@@ -45,6 +45,10 @@ enum CompatibilityCatalog {
                 expected = usesCoordinatedFeed || !Set(groups.keys).isDisjoint(with: exact) ? exact : [VKNewsfeedProfile.smartID]
             }
             if profile == .video { expected.remove(VKFeatureRules.clipsTabID) }
+            if profile == .video, versionCode != VKVideo58126Profile.versionCode {
+                let additional = Set(VKVideo58126Profile.additionalAdRules.filter { $0.patch == patch }.map(\.id))
+                if additional.isDisjoint(with: groups.keys) { expected.subtract(additional) }
+            }
             if profile == .maxMessenger && patch == .videoMyTracker { expected = MAX6936Profile.eventIDs }
             if let policy = PrivacyCallSites.policyIDs[patch] {
                 let sites = groups.keys.filter { $0.hasPrefix(policy + ":") }

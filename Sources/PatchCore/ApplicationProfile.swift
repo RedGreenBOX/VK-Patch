@@ -13,7 +13,8 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
     private static let gisOnly: Set<Patch> = [.gisAppsFlyer, .gisMyTracker, .gisClickstream, .gisAdvertisingID, .gisTracer, .gisAIAnalytics, .gisHuaweiAnalytics, .gisAnalyticsMaster, .gisAssistant, .gisCrashlytics, .gisNativeCrashlytics, .gisClickstreamInit, .gisDeviceStats]
 
     private static let videoOnly: Set<Patch> = [
-        .videoSportAds, .videoBannerRequests, .videoMyTracker, .videoMyTrackerConfig, .videoVKTracker, .videoNetworkAds, .videoAdStats, .videoUsageStats
+        .videoSportAds, .videoBannerRequests, .videoMyTracker, .videoMyTrackerConfig, .videoVKTracker, .videoNetworkAds, .videoAdStats, .videoUsageStats,
+        .videoIndependentInstall, .videoDownload
     ]
     private static let maxOnly: Set<Patch> = [.maxTrackerStartup, .maxTracer, .maxOneLog, .maxTrackerConfig, .maxDailyAnalytics, .maxTrackerLocation, .maxTracerStorage, .maxOneLogScheduling, .maxProfilerUpload]
     private static let yandexOnly: Set<Patch> = [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexAliceWakeup, .yandexAliceSilentPush, .yandexAppsFlyerEvents, .yandexMetricaContext, .yandexMetricaWebView, .yandexAppsFlyerPrivacy, .yandexAdsConsent, .yandexTabletBanner, .yandexAdsLocation, .yandexTabletAdStats, .yandexAliceAds, .yandexFeedBulkAds, .yandexTouchPrivacy, .yandexExplicitIdentifiers, .yandexAliceSystemAssistant, .yandexCrashlyticsAutoEnable, .yandexEnterpriseStats, .yandexCrashLogcat, .yandexNativeVoiceTelemetry, .yandexNetworkDiagnostics]
@@ -31,7 +32,7 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
         }
     }
     /// Design variants, removal of Android assistant integration and network log redaction are explicit choices.
-    public var allCompatibleSelection: Set<Patch> { Set(patches).subtracting([.vkOldDesign, .vkNewDesign, .yandexAliceSystemAssistant, .yandexNetworkDiagnostics]) }
+    public var allCompatibleSelection: Set<Patch> { Set(patches).subtracting([.vkOldDesign, .vkNewDesign, .yandexAliceSystemAssistant, .yandexNetworkDiagnostics, .videoIndependentInstall, .videoDownload]) }
     /// One policy for the decoded engine and APK pipeline. Analysis can
     /// inspect every Yandex category without enabling it for modification.
     /// Automatic Yandex modifications use the conservative preset; an
@@ -47,7 +48,7 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
     public var recommended: Set<Patch> {
         switch self {
         case .vk: return [.music, .video, .feed, .clips, .banners]
-        case .video: return Set(patches.filter { ![.nativeDiagnostics, .installedApps, .deviceData, .vkClips, .vkMarusia].contains($0) })
+        case .video: return allCompatibleSelection.subtracting([.nativeDiagnostics, .installedApps, .deviceData, .vkClips, .vkMarusia])
         case .yandexBrowser: return [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexMetricaContext, .manifestPrivacy, .yandexCrashlyticsAutoEnable]
         case .maxMessenger: return [.videoMyTracker]
         case .gis: return [.gisClickstream, .gisAIAnalytics, .gisAdvertisingID]
