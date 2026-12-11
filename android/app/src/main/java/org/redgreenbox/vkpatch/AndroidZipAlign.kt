@@ -174,11 +174,89 @@ internal object AndroidZipAlign {
     }
 
     private fun transfer(input: RandomAccessFile, output: RandomAccessFile, start: Long, size: Long, block: ByteArray) {
-        input.seek(start)
+        var offset = start
         var remaining = size
+        // FileChannel can use an OS-assisted file-to-file transfer. Keep the
+        // bounded buffered path for small entries and unsupported filesystems.
+        while (remaining >= 256 * 1024) {
+            val sent = try {
+                input.channel.transferTo(offset,minOf(remaining,8L*1024*1024),output.channel)
+            } catch (_: UnsupportedOperationException) { 0L }
+            if (sent <= 0L) break
+            require(sent <= remaining)
+            offset += sent; remaining -= sent
+        }
+        input.seek(offset)
         while (remaining > 0) {
             val n = minOf(remaining,block.size.toLong()).toInt()
             input.readFully(block,0,n); output.write(block,0,n); remaining -= n
+        }
+    }
+
+    /** Unchanged archive entries were already CRC-checked by the decoder.
+     * Copy their compressed streams, not their inflated contents. The new
+     * central directory contains only explicit retained/replacement entries.
+     * Validate the result independently before publishing it.
+     */
+    fun compose(original: File, replacements: File, output: File,
+                retained: Map<String,Pair<Long,Long>>): Int {
+        require(original.isFile && replacements.isFile && !output.exists() &&
+            original.canonicalFile != replacements.canonicalFile &&
+            output.canonicalFile != original.canonicalFile &&
+            output.canonicalFile != replacements.canonicalFile)
+        require(retained.isNotEmpty())
+        var created = false
+        try {
+            RandomAccessFile(original,"r").use { source ->
+                RandomAccessFile(replacements,"r").use { changed ->
+                    val old = directory(source)
+                    val new = directory(changed)
+                    val oldEntries = validated(source,old).associateBy { it.first.text }
+                    val newEntries = validated(changed,new)
+                    require(newEntries.none { it.first.text in retained })
+                    require(newEntries.size + retained.size in 1..65534)
+                    for ((name,meta) in retained) {
+                        val entry = requireNotNull(oldEntries[name]).first
+                        require(!entry.text.endsWith('/') && entry.size == meta.first && entry.crc == meta.second)
+                    }
+                    Files.newOutputStream(output.toPath(),StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE).use { created = true }
+                    RandomAccessFile(output,"rw").use { target ->
+                        val block = ByteArray(256*1024)
+                        val rows = ArrayList<ByteArray>(newEntries.size+retained.size)
+                        fun append(from: RandomAccessFile, entry: Entry, local: Local) {
+                            val offset = target.filePointer
+                            // This is a new archive; original extra fields,
+                            // comments and alignment are not inherited.
+                            val header = local.fixed.copyOf()
+                            put16(header,28,0)
+                            require(offset+30+entry.name.size+local.end-local.data < LIMIT)
+                            target.write(header)
+                            target.write(entry.name)
+                            transfer(from,target,local.data,local.end-local.data,block)
+                            val row = entry.central.copyOfRange(0,46+entry.name.size)
+                            put16(row,30,0); put16(row,32,0); put32(row,42,offset)
+                            rows += row
+                        }
+                        for ((entry,local) in newEntries) append(changed,entry,local)
+                        for (name in retained.keys) {
+                            val (entry,local) = oldEntries.getValue(name)
+                            append(source,entry,local)
+                        }
+                        val centralOffset = target.filePointer
+                        for (row in rows) target.write(row)
+                        val end = ByteArray(22)
+                        put32(end,0,END)
+                        put16(end,8,rows.size); put16(end,10,rows.size)
+                        put32(end,12,target.filePointer-centralOffset); put32(end,16,centralOffset)
+                        require(target.filePointer+end.size < LIMIT)
+                        target.write(end)
+                    }
+                }
+            }
+            return AndroidArchiveTools.verify(output)
+        } catch (e: Throwable) {
+            if (created) output.delete()
+            throw e
         }
     }
 

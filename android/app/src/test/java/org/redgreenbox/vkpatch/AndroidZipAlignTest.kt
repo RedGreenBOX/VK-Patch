@@ -85,6 +85,34 @@ class AndroidZipAlignTest {
         assertArrayEquals(output.readBytes(),again.readBytes())
     }
 
+    @Test fun composesRawEntriesWithReplacementsWithoutRecompression() = temp { root ->
+        val original = File(root,"original.apk")
+        val edited = File(root,"edited.zip")
+        val output = File(root,"result.apk")
+        sample(original)
+        ZipOutputStream(edited.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("new.txt"))
+            zip.write("changed".encodeToByteArray()); zip.closeEntry()
+        }
+        val names = listOf("classes.dex","lib/arm64-v8a/libtest.so")
+        val retained = ZipFile(original).use { zip ->
+            names.associateWith { name -> zip.getEntry(name).let { it.size to it.crc } }
+        }
+        assertEquals(3,AndroidZipAlign.compose(original,edited,output,retained))
+        val before = payloads(original); val after = payloads(output)
+        assertEquals(setOf("classes.dex","lib/arm64-v8a/libtest.so","new.txt"),after.keys)
+        for (name in names) assertArrayEquals(before.getValue(name).bytes,after.getValue(name).bytes)
+        assertArrayEquals(payloads(edited).getValue("new.txt").bytes,after.getValue("new.txt").bytes)
+        val aligned = File(root,"aligned.apk")
+        AndroidZipAlign.align(output,aligned)
+        assertEquals(3,AndroidArchiveTools.verify(aligned))
+        val bad = File(root,"bad.apk")
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidZipAlign.compose(original,edited,bad,retained+("missing" to (0L to 0L)))
+        }
+        assertFalse(bad.exists())
+    }
+
     @Test fun refusesExistingOutputAndCorruptLocalHeader() = temp { root ->
         val input = File(root,"in.apk")
         sample(input)

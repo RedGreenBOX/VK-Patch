@@ -17,6 +17,7 @@ import java.nio.file.StandardOpenOption
 import java.util.Locale
 import java.security.MessageDigest
 import java.util.zip.CRC32
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -556,28 +557,47 @@ internal class AndroidDexTools {
                 require(predicted < 0xffffffffL)
             }
             val zipStart = System.nanoTime()
-            val stream = Files.newOutputStream(output.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-            created = true
-            ZipOutputStream(stream.buffered()).use { zip ->
-                for ((dex, file) in generated) add(zip, file, dex.name, dex.method)
-                // Open the source once, not once per retained resource.
-                val original = if (p.raw.any { it.sourceOnly }) ZipFile(p.original) else null
-                original.use { source ->
-                    for (raw in p.raw) {
-                        val file = entryFile(p.root, raw.name)
-                        if (raw.sourceOnly) {
-                            require(!file.exists()) { "Неожиданная запись ресурса: " + raw.name }
-                            addOriginal(zip,requireNotNull(source),raw)
-                        } else {
-                            // The shared pipeline checks permitted removals and byte changes.
-                            if (file.exists()) add(zip,file,raw.name,raw.method)
+            val retained = p.raw.filter { it.sourceOnly }
+                .associate { it.name to (it.size to it.crc) }
+            val changedZip = File(p.scratch,"replacement-entries.zip")
+            fun writeZip(target: File, includeRetained: Boolean) {
+                val stream = Files.newOutputStream(target.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                if (target == output) created = true
+                ZipOutputStream(stream.buffered(256*1024)).use { zip ->
+                    // Platform zlib performs compression; prefer throughput
+                    // over a small size improvement for newly written entries.
+                    zip.setLevel(Deflater.BEST_SPEED)
+                    for ((dex, file) in generated) add(zip,file,dex.name,dex.method)
+                    val original = if (includeRetained && retained.isNotEmpty()) ZipFile(p.original) else null
+                    original.use { source ->
+                        for (raw in p.raw) {
+                            val file = entryFile(p.root,raw.name)
+                            if (raw.sourceOnly) {
+                                require(!file.exists()) { "Неожиданная запись ресурса: " + raw.name }
+                                if (includeRetained) addOriginal(zip,requireNotNull(source),raw)
+                            } else if (file.exists()) add(zip,file,raw.name,raw.method)
                         }
                     }
                 }
             }
+            var rawCopied = false
+            if (retained.isNotEmpty()) {
+                try {
+                    writeZip(changedZip,false)
+                    AndroidZipAlign.compose(p.original,changedZip,output,retained)
+                    created = true
+                    rawCopied = true
+                    log("ZIP: " + retained.size + " неизменённых записей перенесено без повторного сжатия.")
+                } catch (e: Exception) {
+                    require(!output.exists()) { "Не удалось очистить неполный ZIP" }
+                    log("ZIP: обычная сборка после отказа переноса сжатых записей (" + e.javaClass.simpleName + ")")
+                } finally { changedZip.delete() }
+            }
+            if (!rawCopied) writeZip(output,true)
             val zipElapsed = System.nanoTime() - zipStart
             val verifyStart = System.nanoTime()
-            AndroidArchiveTools.verify(output)
+            // compose() already independently verified the complete archive.
+            if (!rawCopied) AndroidArchiveTools.verify(output)
             log("APK: запись ZIP · " + (zipElapsed / 1_000_000) +
                 " мс; контроль CRC · " + ((System.nanoTime() - verifyStart) / 1_000_000) + " мс.")
         } catch (e: Throwable) {
