@@ -10,9 +10,9 @@ enum YandexBrowser1928364978Profile {
     /// retained in the decoded XML must also match it. apktool can omit
     /// this attribute from XML, so absence there alone is not a mismatch.
     static func validateModificationBuild(versionCode build: String?, decodedVersionCode: String? = nil, strict: Bool) throws {
-        guard strict, build == versionCode,
-              decodedVersionCode == nil || decodedVersionCode == versionCode else {
-            throw PatchError("Профиль Яндекс Браузера проверен только для сборки 1928364978 в строгом режиме. Для других сборок доступен анализ.")
+        guard strict, let build, !build.isEmpty,
+              decodedVersionCode == nil || decodedVersionCode == build else {
+            throw PatchError("Для Яндекс Браузера нужны строгая проверка правил и совпадающая версия исходного манифеста.")
         }
     }
     static let owner = "Lio/appmetrica/analytics/impl/W0;"

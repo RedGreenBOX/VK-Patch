@@ -42,9 +42,8 @@ import Foundation
     public var gisNavigationAds = false { willSet { stateWillChange() } }
     public var profile: ApplicationProfile? { identity?.profile }
     public var availablePatches: [Patch] { profile?.patches ?? [] }
-    private var presetVersionCode: String? { canUseUniversalAds ? identity?.versionCode : nil }
-    public var recommendedSelection: Set<Patch> { profile?.recommended(versionCode: presetVersionCode) ?? [] }
-    public var allCompatibleSelection: Set<Patch> { profile?.allCompatibleSelection(versionCode: presetVersionCode) ?? [] }
+    public var recommendedSelection: Set<Patch> { profile?.recommended(standaloneAPK: canUseUniversalAds) ?? [] }
+    public var allCompatibleSelection: Set<Patch> { profile?.allCompatibleSelection(standaloneAPK: canUseUniversalAds) ?? [] }
     public var preferences: StudioPreferences {
         willSet { stateWillChange() }
         didSet { if let preferenceDefaults { preferences.save(defaults: preferenceDefaults) } }

@@ -4,8 +4,8 @@ enum VKVideoDownload {
     private static let screen = "com/vk/video/ui/discovery/minimizable/"
     private static let model = "com/vk/dto/common/"
     static let owner = "L" + screen + "VideoMinimizableDiscoveryFragment;"
-    static let signature = "bm(Landroid/view/View;)Landroid/view/View;"
-    static let ruleID = owner + "->" + signature
+    static let prototype = "(Landroid/view/View;)Landroid/view/View;"
+    static let ruleID = owner + "->bm" + prototype
     static let payloadRuleID = "dex:vkvideo:mp4-download-class"
     // The screen DEX has 65,529 method refs before edits. Keep the helper in
     // classes5.dex, which has room for the DownloadManager and dialog APIs.
@@ -15,6 +15,43 @@ enum VKVideoDownload {
     private static let payloadOwner = "L" + payloadPath.dropLast(".smali".count) + ";"
     private static let partitionClass = "Lru/ok/android/webrtc/signaling/api/Signaling$Listener;"
     private static let videoInfo = "L" + screen + "player/controllers/MiniPlayerControllersWrapper$VideoInfo;"
+
+    struct Resources: Sendable {
+        let container: UInt32
+        let relatedFrame: UInt32
+        let blurContent: UInt32
+
+        static func resolve(_ table: Data) -> Self? {
+            let names: Set<String> = ["contentContainer", "frameRelatedVideoItemsRecyclerView", "catalogTabsBlurContent"]
+            guard let resources = try? GISResourceTable.inspect(table, files: [:], matches: names.contains) else { return nil }
+            let ids = Dictionary(grouping: resources.sdkResources.filter { $0.type == "id" }, by: \.name)
+            guard ids.count == names.count, ids.values.allSatisfy({ $0.count == 1 }),
+                  let container = ids["contentContainer"]?.first?.id,
+                  let relatedFrame = ids["frameRelatedVideoItemsRecyclerView"]?.first?.id,
+                  let blurContent = ids["catalogTabsBlurContent"]?.first?.id else { return nil }
+            return .init(container: container, relatedFrame: relatedFrame, blurContent: blurContent)
+        }
+
+        var payload: String {
+            VKVideoDownloadPayload.smali
+                .replacingOccurrences(of: "const v0, 0x7f0b0f4f", with: "const v0, 0x" + String(relatedFrame, radix: 16))
+                .replacingOccurrences(of: "const v1, 0x7f0b05c9", with: "const v1, 0x" + String(blurContent, radix: 16))
+        }
+    }
+
+    static func resources(in apk: URL) -> Resources? {
+        guard let dex = try? APKInspector.readEntry(apk, name: payloadDEX, maxBytes: 32 * 1024 * 1024),
+              DEXListReferenceBudget.inspect(dex) != nil else { return nil }
+        // Keep room for the injected class and its references in every pool.
+        let hasSpace = dex.withUnsafeBytes { bytes in
+            [56, 64, 72, 80, 88].allSatisfy { offset in
+                let count = bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+                return UInt32(littleEndian: count) <= 65_536 - 128
+            }
+        }
+        guard hasSpace, let table = try? APKInspector.readEntry(apk, name: "resources.arsc", maxBytes: 32 * 1024 * 1024) else { return nil }
+        return Resources.resolve(table)
+    }
 
     private static let dependencies = [
         "L" + screen + "VideoMinimizableDiscoverySavedState;": [".field public final a:" + videoInfo],
@@ -66,12 +103,13 @@ enum VKVideoDownload {
             body.contains("L" + screen + "VideoMinimizableDiscoverySavedState;-><init>(" + videoInfo)
     }
 
-    static func replacement(_ body: [String], modifiers: [String]) -> [String]? {
-        guard modifiers == [".method", "public", "final", signature],
+    static func replacement(_ body: [String], modifiers: [String], resources: Resources) -> [String]? {
+        guard modifiers.count == 4, Array(modifiers.prefix(3)) == [".method", "public", "final"],
+              modifiers[3].hasSuffix(prototype),
               let parsed = PrivacyProfile.parse(body),
               [".locals 6", ".registers 8"].contains(parsed.registers.trimmingCharacters(in: .whitespaces)),
               VK62209Profile.instructions(parsed.code).first == "invoke-virtual {p0}, Landroidx/fragment/app/Fragment;->getParentFragmentManager()Landroidx/fragment/app/FragmentManager;",
-              parsed.code.contains(where: { $0.trimmingCharacters(in: .whitespaces) == "const v1, 0x7f0b0984" }) else { return nil }
+              parsed.code.contains(where: { $0.trimmingCharacters(in: .whitespaces) == "const v1, 0x" + String(resources.container, radix: 16) }) else { return nil }
         let hook = "    invoke-static {p0, p1}, " + payloadOwner + "->attach(" + owner + "Landroid/view/View;)V"
         return [parsed.registers] + parsed.metadata + [hook] + parsed.code
     }

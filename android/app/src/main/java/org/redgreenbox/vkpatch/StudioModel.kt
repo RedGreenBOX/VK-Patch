@@ -61,7 +61,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         private set
     var promptSave by mutableStateOf(prefs.getBoolean("promptSave",true))
         private set
-    var compatibleByDefault by mutableStateOf(prefs.getBoolean("compatibleByDefault",false))
+    var compatibleByDefault by mutableStateOf(prefs.getBoolean("compatibleByDefault",true))
         private set
     var savePrompt by mutableStateOf(false)
         private set
@@ -238,7 +238,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         if (locked) return
         updateWorkers(0)
         setProcessingPreference("promptSave",true)
-        setProcessingPreference("compatibleByDefault",false)
+        setProcessingPreference("compatibleByDefault",true)
         updateAppearance("system")
         for (key in listOf("followJournal", "animateJournal", "journalTimestamps")) setJournalOption(key, true)
         prefs.edit().remove("journalFontSize").apply()
@@ -712,7 +712,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         selectionBusy = true
         val request = JSONObject().put("package", current.id).put("action", action)
             .put("selected", JSONArray(selected.toList()))
-        if (isSingleApk) request.put("versionCode", source?.identity?.optString("versionCode"))
+        request.put("standaloneAPK", isSingleApk)
         rule?.let { request.put("patch", it).put("enabled", it !in selected) }
         viewModelScope.launch {
             try {

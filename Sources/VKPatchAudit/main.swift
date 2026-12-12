@@ -99,9 +99,10 @@ do {
     let source = URL(fileURLWithPath: args[1])
     let report: Report
     if command == "decoded" || command == "decoded-apk" {
-        let identity = command == "decoded-apk" ? try APKInspector.identify(URL(fileURLWithPath: args[2])) : nil
+        let original = command == "decoded-apk" ? URL(fileURLWithPath: args[2]) : nil
+        let identity = try original.map { try APKInspector.identify($0) }
         report = try Engine.inspect(root: source, selected: patches, analysisOnly: true, autoSelect: autoSelect,
-                                    identity: identity, preserveResources: identity != nil)
+                                    identity: identity, preserveResources: identity != nil, originalAPK: original)
     } else {
         let output = command == "rebuild" ? URL(fileURLWithPath: args[2]) : nil
         report = try Pipeline.run(input: source, output: output, selected: patches, tools: Tools.discover(), autoSelect: autoSelect) { event in

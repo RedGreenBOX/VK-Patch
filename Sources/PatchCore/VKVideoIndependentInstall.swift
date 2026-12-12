@@ -15,7 +15,7 @@ enum VKVideoIndependentInstall {
 
     static func plan(_ input: Data) throws -> (updated: Data?, hits: [Hit]) {
         let identity = try APKInspector.parse(input)
-        guard identity.profile == .video, identity.versionCode == VKVideo58126Profile.versionCode else { return (nil, []) }
+        guard identity.profile == .video else { return (nil, []) }
 
         var declarations: [String: Range<Int>] = [:]
         var exports: [String: (value: Bool, attributeOffset: Int)] = [:]

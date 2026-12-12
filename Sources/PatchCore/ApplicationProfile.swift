@@ -32,10 +32,10 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
         }
     }
     /// Design variants, removal of Android assistant integration and network log redaction are explicit choices.
-    public var allCompatibleSelection: Set<Patch> { allCompatibleSelection(versionCode: nil) }
-    func allCompatibleSelection(versionCode: String?) -> Set<Patch> {
+    public var allCompatibleSelection: Set<Patch> { allCompatibleSelection(standaloneAPK: false) }
+    func allCompatibleSelection(standaloneAPK: Bool) -> Set<Patch> {
         var excluded: Set<Patch> = [.vkOldDesign, .vkNewDesign, .yandexAliceSystemAssistant, .yandexNetworkDiagnostics]
-        if self == .video && versionCode != VKVideo58126Profile.versionCode {
+        if self == .video && !standaloneAPK {
             excluded.formUnion([.videoIndependentInstall, .videoDownload])
         }
         return Set(patches).subtracting(excluded)
@@ -45,19 +45,19 @@ public enum ApplicationProfile: String, CaseIterable, Identifiable, Sendable {
     /// Automatic Yandex modifications use the conservative preset; an
     /// explicit selection is never silently expanded or narrowed.
     func selectionForOperation(requested: Set<Patch>, autoSelect: Bool, analysisOnly: Bool,
-                               versionCode: String? = nil) -> Set<Patch> {
+                               standaloneAPK: Bool = false) -> Set<Patch> {
         guard autoSelect else { return requested }
         if self == .yandexBrowser {
             return analysisOnly ? Set(patches) : recommended
         }
-        return allCompatibleSelection(versionCode: versionCode)
+        return allCompatibleSelection(standaloneAPK: standaloneAPK)
     }
 
-    public var recommended: Set<Patch> { recommended(versionCode: nil) }
-    func recommended(versionCode: String?) -> Set<Patch> {
+    public var recommended: Set<Patch> { recommended(standaloneAPK: false) }
+    func recommended(standaloneAPK: Bool) -> Set<Patch> {
         switch self {
         case .vk: return [.music, .video, .feed, .clips, .banners]
-        case .video: return allCompatibleSelection(versionCode: versionCode)
+        case .video: return allCompatibleSelection(standaloneAPK: standaloneAPK)
             .subtracting([.nativeDiagnostics, .installedApps, .deviceData, .vkClips, .vkMarusia, .videoDownload])
         case .yandexBrowser: return [.yandexMetrica, .yandexMetricaOptOut, .yandexPushAnalytics, .yandexMetricaContext, .manifestPrivacy, .yandexCrashlyticsAutoEnable]
         case .maxMessenger: return [.videoMyTracker]

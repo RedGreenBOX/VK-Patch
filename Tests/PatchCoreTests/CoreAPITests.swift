@@ -85,17 +85,19 @@ final class CoreAPITests: XCTestCase {
         XCTAssertEqual(Set(try CoreAPI.execute(.init(operation: "selection", selection: preset)).selected ?? []), ApplicationProfile.vk.recommended)
     }
 
-    func testVKVideoPresetsUseTheInputBuild() throws {
+    func testVKVideoPresetsUseTheAPKFormatInsteadOfVersion() throws {
         let profile = ApplicationProfile.video
         let additions: Set<Patch> = [.videoIndependentInstall, .videoDownload]
         for build in ["58126", "57043", "992200", nil] {
-            let recommended = CoreAPI.SelectionRequest(package: profile.rawValue, action: "recommended", versionCode: build)
-            let all = CoreAPI.SelectionRequest(package: profile.rawValue, action: "all", versionCode: build)
-            let recommendedPatches = Set(try CoreAPI.execute(.init(operation: "selection", selection: recommended)).selected ?? [])
-            let allPatches = Set(try CoreAPI.execute(.init(operation: "selection", selection: all)).selected ?? [])
-            XCTAssertEqual(recommendedPatches, build == "58126" ? profile.recommended.union([.videoIndependentInstall]) : profile.recommended)
-            XCTAssertEqual(allPatches, build == "58126" ? profile.allCompatibleSelection.union(additions) : profile.allCompatibleSelection)
-            XCTAssertEqual(profile.selectionForOperation(requested: [], autoSelect: true, analysisOnly: false, versionCode: build), allPatches)
+            for standalone in [true, false] {
+                let recommended = CoreAPI.SelectionRequest(package: profile.rawValue, action: "recommended", versionCode: build, standaloneAPK: standalone)
+                let all = CoreAPI.SelectionRequest(package: profile.rawValue, action: "all", versionCode: build, standaloneAPK: standalone)
+                let recommendedPatches = Set(try CoreAPI.execute(.init(operation: "selection", selection: recommended)).selected ?? [])
+                let allPatches = Set(try CoreAPI.execute(.init(operation: "selection", selection: all)).selected ?? [])
+                XCTAssertEqual(recommendedPatches, standalone ? profile.recommended.union([.videoIndependentInstall]) : profile.recommended)
+                XCTAssertEqual(allPatches, standalone ? profile.allCompatibleSelection.union(additions) : profile.allCompatibleSelection)
+                XCTAssertEqual(profile.selectionForOperation(requested: [], autoSelect: true, analysisOnly: false, standaloneAPK: standalone), allPatches)
+            }
         }
     }
     func testHostCommandRunner() throws {

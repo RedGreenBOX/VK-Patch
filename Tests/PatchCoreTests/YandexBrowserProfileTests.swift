@@ -57,7 +57,7 @@ final class YandexBrowserProfileTests: XCTestCase {
         XCTAssertThrowsError(try p.validateModificationBuild(versionCode: p.versionCode, decodedVersionCode: "1", strict: true))
         XCTAssertThrowsError(try p.validateModificationBuild(versionCode: p.versionCode, strict: false))
         XCTAssertThrowsError(try p.validateModificationBuild(versionCode: nil, strict: true))
-        XCTAssertThrowsError(try p.validateModificationBuild(versionCode: "1", strict: true))
+        XCTAssertNoThrow(try p.validateModificationBuild(versionCode: "1", strict: true))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -65,12 +65,16 @@ final class YandexBrowserProfileTests: XCTestCase {
         let url = root.appendingPathComponent("AndroidManifest.xml")
         try manifest.write(to: url, atomically: true, encoding: .utf8)
         let identity = APKIdentity(package: "com.yandex.browser", versionName: nil, versionCode: p.versionCode, isSplit: false)
-        XCTAssertThrowsError(try Engine.inspect(root: root, selected: [.yandexMetrica], analysisOnly: false))
+        let report = try Engine.inspect(root: root, selected: [.yandexMetrica], analysisOnly: false)
+        XCTAssertFalse(report.canPublish)
         XCTAssertThrowsError(try Engine.inspect(root: root, selected: [.yandexMetrica], analysisOnly: false, identity: identity))
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), manifest)
         let analysis = try Engine.inspect(root: root, selected: [], analysisOnly: true, autoSelect: true)
         XCTAssertEqual(Set(analysis.selected), Set(ApplicationProfile.yandexBrowser.patches))
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), manifest)
+        let compatible = try Engine.inspect(root: root, selected: [.manifestPrivacy, .yandexMetrica], analysisOnly: false, compatibleOnly: true)
+        XCTAssertTrue(compatible.canPublish)
+        XCTAssertEqual(compatible.appliedPatches, [.manifestPrivacy])
     }
 
     func testSpotterGuardAndUnselectedBehavior() throws {

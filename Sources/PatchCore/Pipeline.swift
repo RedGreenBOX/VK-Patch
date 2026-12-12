@@ -135,16 +135,17 @@ public enum Pipeline {
     }
     public static func run(input: URL, output: URL?, selected requested: Set<Patch>, tools: Tools, autoSelect: Bool = false, compatibleOnly: Bool = false, partialRules: Bool = false, scanWorkers: Int? = nil, arm64Only: Bool = false, nativeOptions: GISNativeOptions = [], dynamicNativeSHA: String? = nil, musicCleanup: Bool = false, musicIsolation: Bool = false, musicBlockStartup: Bool = false, musicPruning: Bool = false, musicGroupPruning: Bool = false, musicCompactOnly: Bool = false, musicMembersOnly: Bool = false, universalAds: Bool = false, approvedAdSHA: String? = nil, universalCategories: Set<UniversalModification> = [.banners], runtime: PatchRuntime = .desktop, progress: @escaping @Sendable (Event) -> Void) throws -> Report {
         try runtime.checkCancellation()
+        let useConfirmedCategories = compatibleOnly || autoSelect
         if input.pathExtension.lowercased() == "apks" {
             guard !arm64Only, nativeOptions.isEmpty, dynamicNativeSHA == nil, !musicCleanup, !musicIsolation, !musicBlockStartup, !musicPruning, !musicGroupPruning, !musicCompactOnly, !musicMembersOnly, !universalAds, approvedAdSHA == nil else {
                 throw PatchError("Оптимизация ARM64 и нативные патчи доступны для самостоятельного APK.")
             }
             return try runPackageSet(input: input, output: output, selected: requested, tools: tools,
-                autoSelect: autoSelect, compatibleOnly: compatibleOnly, scanWorkers: scanWorkers, runtime: runtime, progress: progress)
+                autoSelect: autoSelect, compatibleOnly: useConfirmedCategories, scanWorkers: scanWorkers, runtime: runtime, progress: progress)
         }
         func runSingleAPK(_ apk: URL) throws -> Report {
             try runAPK(input: apk, output: output, selected: requested, tools: tools,
-                autoSelect: autoSelect, compatibleOnly: compatibleOnly, partialRules: partialRules, scanWorkers: scanWorkers,
+                autoSelect: autoSelect, compatibleOnly: useConfirmedCategories, partialRules: partialRules, scanWorkers: scanWorkers,
                 arm64Only: arm64Only, nativeOptions: nativeOptions, dynamicNativeSHA: dynamicNativeSHA, musicCleanup: musicCleanup, musicIsolation: musicIsolation, musicBlockStartup: musicBlockStartup, musicPruning: musicPruning, musicGroupPruning: musicGroupPruning, musicCompactOnly: musicCompactOnly, musicMembersOnly: musicMembersOnly, universalAds: universalAds, approvedAdSHA: approvedAdSHA, universalCategories: universalCategories, runtime: runtime, progress: progress)
         }
         if APKZipInput.matches(input) {
@@ -183,9 +184,6 @@ public enum Pipeline {
         } else {
             guard profile != nil, approvedAdSHA == nil else { throw PatchError("Неподдерживаемое приложение: \(identity.package). Используйте универсальный режим.") }
             adSHA = nil
-            if profile == .yandexBrowser && !analysis {
-                try YandexBrowser1928364978Profile.validateModificationBuild(versionCode: identity.versionCode, strict: true)
-            }
         }
         if musicMembersOnly && (!musicGroupPruning || musicCompactOnly) {
             throw PatchError("2ГИС: удаление приватных членов требует групповой изоляции и несовместимо с сокращением тел методов.")
@@ -239,9 +237,8 @@ public enum Pipeline {
                 nativePlan = plan
             } else { nativePlan = nil }
         } else { nativePlan = nil }
-        let presetVersion = allowSplitBase || identity.isSplit ? nil : identity.versionCode
         let selected = profile?.selectionForOperation(requested: requested, autoSelect: autoSelect,
-                                                      analysisOnly: analysis, versionCode: presetVersion) ?? requested
+                                                      analysisOnly: analysis, standaloneAPK: !allowSplitBase && !identity.isSplit) ?? requested
         if !universalAds {
             guard let profile, !selected.isEmpty, selected.isSubset(of: Set(profile.patches)) else {
                 throw PatchError("Выберите подходящие модификации для приложения.")
@@ -578,7 +575,7 @@ public enum Pipeline {
                     activity("DEX: существующий конструктор пустого списка будет использован в " + neutralDirectories.sorted().joined(separator: ", ") + ".")
                 }
             }
-            report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, partialRules: partialRules, scanWorkers: scanWorkers, preserveResources: preserveResources, allowSplitBase: allowSplitBase, referenceNeutralListDirectories: neutralDirectories) { scanned, matches, message in
+            report = try Engine.inspect(root: decoded, selected: selected, analysisOnly: analysis, identity: identity, compatibleOnly: compatibleOnly, partialRules: partialRules, scanWorkers: scanWorkers, preserveResources: preserveResources, allowSplitBase: allowSplitBase, referenceNeutralListDirectories: neutralDirectories, originalAPK: input) { scanned, matches, message in
                 activity(message, scanned: scanned, matches: matches)
             }
         }

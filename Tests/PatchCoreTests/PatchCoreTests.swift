@@ -825,6 +825,23 @@ extension PatchCoreTests {
         XCTAssertFalse(ApplicationProfile.video.patches.contains(.reporterTelemetry))
         XCTAssertEqual(ApplicationProfile.video.patches.reduce(0) { $0 + CompatibilityCatalog.expected($1).count }, 81)
     }
+
+    func testVideoDownloadMatchesRenamedHookAndRenumberedResources() throws {
+        let resources = VKVideoDownload.Resources(container: 0x7f0b1234, relatedFrame: 0x7f0b1235, blurContent: 0x7f0b1236)
+        let body = [
+            "    .locals 6",
+            "    invoke-virtual {p0}, Landroidx/fragment/app/Fragment;->getParentFragmentManager()Landroidx/fragment/app/FragmentManager;",
+            "    move-result-object v0",
+            "    const v1, 0x7f0b1234",
+            "    return-object p1"
+        ]
+        let method = [".method", "public", "final", "zG" + VKVideoDownload.prototype]
+        let patched = try XCTUnwrap(VKVideoDownload.replacement(body, modifiers: method, resources: resources))
+        XCTAssertTrue(patched.contains { $0.contains("VideoDownload;->attach(") })
+        XCTAssertTrue(resources.payload.contains("const v0, 0x7f0b1235"))
+        XCTAssertTrue(resources.payload.contains("const v1, 0x7f0b1236"))
+        XCTAssertNil(VKVideoDownload.replacement(body.filter { !$0.contains("0x7f0b1234") }, modifiers: method, resources: resources))
+    }
     func testVideoTrackerTargetsRequireExactInvocation() {
         for rule in VKVideo57043Profile.rules {
             guard case let .guardedNoReport(isStatic, markers) = rule.action else { continue }

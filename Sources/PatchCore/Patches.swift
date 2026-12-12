@@ -182,8 +182,8 @@ public enum Patch: String, CaseIterable, Codable, Sendable, Identifiable {
     case .vkStories: return "Возвращает пустой список историй из основного ответа ленты историй."
     case .vkPopups: return "Блокирует два промо-окна, предлагающих открыть отдельное приложение VK Видео."
     case .vkClips: return "Очищает ленты и рекомендации клипов, отключает выделенные экраны редактирования и убирает серверную вкладку во ВКонтакте."
-    case .videoIndependentInstall: return "Для сборки 58126 устраняет конфликты объявлений разрешений и закрывает связанные компоненты для внешних приложений. Общий вход и обмен данными через эти компоненты будут недоступны."
-    case .videoDownload: return "Для сборки 58126 добавляет кнопку над карточкой видео и выбор доступного качества. Использует штатные разрешения ролика на скачивание файла и системный менеджер загрузок."
+    case .videoIndependentInstall: return "При совпадении структуры манифеста устраняет конфликты объявлений разрешений и закрывает связанные компоненты для внешних приложений. Общий вход и обмен данными через эти компоненты будут недоступны."
+    case .videoDownload: return "На совместимом экране добавляет кнопку над карточкой видео и выбор доступного качества. Использует штатные разрешения ролика на скачивание файла и системный менеджер загрузок."
     case .installedApps: return "Возвращает пустой список при массовом запросе пакетов. Адресные проверки видны в отчёте. Может повлиять на обмен данными между приложениями."
     case .deviceData: return "Убирает Android ID, идентификаторы SIM и телефона, MAC и свойства модели из известных SDK сбора данных. Другие обращения видны в отчёте."
     } }
@@ -436,14 +436,14 @@ public enum Engine {
         let candidateFlags: Set<String>
         let scanPopups: Bool
         let scanSmartFeed: Bool
-        let canAddVideoDownload: Bool
+        let videoDownloadResources: VKVideoDownload.Resources?
         let tabbarAccessor: String?
         let newsPostAccessor: String?
         let referenceNeutralListDirectories: Set<String>
         init(selected: Set<Patch>, structuralOnly: Bool, tabbarAccessor: String? = nil, newsPostAccessor: String? = nil,
-             referenceNeutralListDirectories: Set<String> = [], canAddVideoDownload: Bool = false) {
+             referenceNeutralListDirectories: Set<String> = [], videoDownloadResources: VKVideoDownload.Resources? = nil) {
             self.referenceNeutralListDirectories = referenceNeutralListDirectories
-            self.canAddVideoDownload = canAddVideoDownload && selected.contains(.videoDownload)
+            self.videoDownloadResources = selected.contains(.videoDownload) ? videoDownloadResources : nil
             self.newsPostAccessor = selected.contains(.vkRecommendations) ? newsPostAccessor : nil
             self.tabbarAccessor = selected.contains(.vkClips) ? tabbarAccessor : nil
             var identities = Set(PrivacyProfile.rules.filter { selected.contains($0.patch) }.map(\.id))
@@ -451,7 +451,7 @@ public enum Engine {
                 PrivacyProfile.byID[target].map { selected.contains($0.patch) } == true ? identity : nil
             })
             if VKDesignProfile.mode(selected) != nil { identities.formUnion(VKDesignProfile.scanSites) }
-            if self.canAddVideoDownload { identities.insert(VKVideoDownload.ruleID) }
+            if self.videoDownloadResources != nil { identities.insert(VKVideoDownload.ruleID) }
             if selected.contains(.localMusicLimit) {
                 identities.formUnion(MusicLimitProfile.owners.map { $0 + "->" + MusicLimitProfile.signature })
             }
@@ -484,6 +484,7 @@ public enum Engine {
         }
         func includesMethod(cls: String, signature: String) -> Bool {
             exact.contains(cls + "->" + signature) ||
+                (videoDownloadResources != nil && cls == VKVideoDownload.owner && signature.hasSuffix(VKVideoDownload.prototype)) ||
                 (scanSmartFeed && VKNewsfeedProfile.smartOwner(cls) && VKNewsfeedProfile.isSmartSelector(signature)) ||
                 (listOwners.contains(cls) && signature.hasSuffix("()Ljava/util/List;")) ||
                 (signature.hasSuffix("()Z") && Engine.vkClass(cls) &&
@@ -519,7 +520,8 @@ public enum Engine {
         let popupRules = plan.scanPopups ? VKFeatureRules.rules.filter { source.contains($0.preference) } : []
         guard !popupRules.isEmpty || plan.includesClass(cls) || scanChannelClips || discoverChronology else { return (source, []) }
         let lines = source.components(separatedBy: "\n")
-        let addVideoDownload = plan.canAddVideoDownload && cls == VKVideoDownload.owner && VKVideoDownload.hasCurrentVideo(source)
+        let downloadResources = cls == VKVideoDownload.owner && plan.videoDownloadResources != nil &&
+            VKVideoDownload.hasCurrentVideo(source) ? plan.videoDownloadResources : nil
         var out: [String] = [], hits: [Hit] = [], i = 0
         out.reserveCapacity(lines.count)
         while i < lines.count {
@@ -566,10 +568,9 @@ public enum Engine {
                 i = end + 1
                 continue
             }
-            if addVideoDownload, sig == VKVideoDownload.signature,
-               let replacement = VKVideoDownload.replacement(Array(body), modifiers: words) {
+            if let downloadResources, let replacement = VKVideoDownload.replacement(Array(body), modifiers: words, resources: downloadResources) {
                 out += [lines[i]] + replacement + [lines[end]]
-                hits.append(Hit(patch: .videoDownload, file: file, target: VKVideoDownload.ruleID, ruleID: VKVideoDownload.ruleID))
+                hits.append(Hit(patch: .videoDownload, file: file, target: cls + "->" + sig, ruleID: VKVideoDownload.ruleID))
                 i = end + 1
                 continue
             }
@@ -744,7 +745,7 @@ public enum Engine {
         return path
     }
 
-    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, compatibleOnly: Bool = false, partialRules: Bool = false, scanWorkers: Int? = nil, preserveResources: Bool = false, allowSplitBase: Bool = false, referenceNeutralListDirectories: Set<String> = [], progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
+    public static func inspect(root: URL, selected requested: Set<Patch>, analysisOnly: Bool, strict: Bool = true, autoSelect: Bool = false, identity: APKIdentity? = nil, compatibleOnly: Bool = false, partialRules: Bool = false, scanWorkers: Int? = nil, preserveResources: Bool = false, allowSplitBase: Bool = false, referenceNeutralListDirectories: Set<String> = [], originalAPK: URL? = nil, progress: ((Int, Int, String) -> Void)? = nil) throws -> Report {
         progress?(0, 0, "Проверка каталога правил и манифеста…")
         try RuleCatalog.validate()
         let root = root.resolvingSymlinksInPath().standardizedFileURL
@@ -781,9 +782,8 @@ public enum Engine {
         }
         // Automatic presets use the build-specific options only when the
         // compiled manifest can be edited in a standalone decoded APK.
-        let presetVersion = preserveResources && !allowSplitBase ? actualIdentity?.versionCode : nil
         let selected = profile.selectionForOperation(requested: requested, autoSelect: autoSelect,
-                                                     analysisOnly: analysisOnly, versionCode: presetVersion)
+                                                     analysisOnly: analysisOnly, standaloneAPK: preserveResources && !allowSplitBase)
         guard !VKDesignProfile.conflicts(selected) else { throw PatchError("Выберите только один вариант дизайна приложения.") }
         if !analysisOnly, !strict, CompatibilityCatalog.requiresStrictModification(selected) {
             throw PatchError("Выбранные модификации требуют проверки всех связанных точек патча.")
@@ -831,8 +831,9 @@ public enum Engine {
         let newsPostAccessor = profile == .vk && selected.contains(.vkRecommendations) ?
             classSource(VKNewsfeedProfile.postOwner).flatMap(VKNewsfeedProfile.postAccessor) : nil
         let versionCode = actualIdentity?.versionCode ?? element?.attribute(forLocalName: "versionCode", uri: android)?.stringValue
-        let canAddVideoDownload = selected.contains(.videoDownload) && versionCode == VKVideo58126Profile.versionCode &&
-            !allowSplitBase && VKVideoDownload.canApply(in: directories, classSource: classSource)
+        let downloadResources = selected.contains(.videoDownload) && !allowSplitBase &&
+            VKVideoDownload.canApply(in: directories, classSource: classSource)
+            ? originalAPK.flatMap(VKVideoDownload.resources) : nil
         var hits: [Hit] = binaryPlan?.hits ?? [], candidates: [Hit] = [], scanned = 0, skipped = 0
         var pending: [(url: URL, replacement: String, hits: [Hit])] = []
         if scanManifest, let manifest {
@@ -846,9 +847,9 @@ public enum Engine {
         let scanStart = ProcessInfo.processInfo.systemUptime
         var lastUpdate = scanStart
         let scanPlan = ScanPlan(selected: selected, structuralOnly: false, tabbarAccessor: tabbarAccessor, newsPostAccessor: newsPostAccessor,
-                                referenceNeutralListDirectories: referenceNeutralListDirectories, canAddVideoDownload: canAddVideoDownload)
+                                referenceNeutralListDirectories: referenceNeutralListDirectories, videoDownloadResources: downloadResources)
         let strictPlan = ScanPlan(selected: selected, structuralOnly: true, tabbarAccessor: tabbarAccessor, newsPostAccessor: newsPostAccessor,
-                                  referenceNeutralListDirectories: referenceNeutralListDirectories, canAddVideoDownload: canAddVideoDownload)
+                                  referenceNeutralListDirectories: referenceNeutralListDirectories, videoDownloadResources: downloadResources)
         let normalizedRoot = scanPath(root.path)
         let prefix = normalizedRoot.hasSuffix("/") ? normalizedRoot : normalizedRoot + "/"
         let publicClasses = availableClasses
@@ -942,14 +943,14 @@ public enum Engine {
         if partialRules && strict && [.vk,.video].contains(profile) && !allowSplitBase { report.partialRuleMode = true }
         if !analysisOnly {
             let approved = report.partialRuleMode == true ? Set(report.applicablePatches) :
-                (report.canApply ? selected : compatibleOnly && strict ? Set(report.compatiblePatches) : [])
+                (report.canApply ? selected : (compatibleOnly || autoSelect) && strict ? Set(report.compatiblePatches) : [])
             if !approved.isEmpty {
                 // A mixed file must be transformed again from the unmodified
                 // source with the approved selection. Never reuse edits for an
                 // excluded category, and verify the resulting exact hit list
                 // before writing any file. No second directory-wide scan.
                 let partialPlan = ScanPlan(selected: approved, structuralOnly: true, tabbarAccessor: tabbarAccessor, newsPostAccessor: newsPostAccessor,
-                                           referenceNeutralListDirectories: referenceNeutralListDirectories, canAddVideoDownload: canAddVideoDownload)
+                                           referenceNeutralListDirectories: referenceNeutralListDirectories, videoDownloadResources: downloadResources)
                 var writes: [(URL, String)] = []
                 for item in pending {
                     let allowedHits = item.hits.filter { approved.contains($0.patch) }
@@ -975,7 +976,8 @@ public enum Engine {
                     }
                 }
                 if approved.contains(.videoDownload) {
-                    guard let directory = directories.first(where: { $0.lastPathComponent == VKVideoDownload.payloadDirectory }) else {
+                    guard let downloadResources,
+                          let directory = directories.first(where: { $0.lastPathComponent == VKVideoDownload.payloadDirectory }) else {
                         throw PatchError("Не найден раздел DEX для кнопки скачивания.")
                     }
                     let target = directory.appendingPathComponent(VKVideoDownload.payloadPath)
@@ -985,7 +987,7 @@ public enum Engine {
                         throw PatchError("Конфликт пути класса кнопки скачивания.")
                     }
                     try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-                    writes.append((target, VKVideoDownloadPayload.smali))
+                    writes.append((target, downloadResources.payload))
                 }
                 if FeatureManifest.canChangeManifest(Array(approved)) {
                     if let manifestData, let updated = try BinaryManifestPrivacy.plan(manifestData, selected: approved).updated {
