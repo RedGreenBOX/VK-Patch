@@ -84,6 +84,20 @@ final class CoreAPITests: XCTestCase {
         let preset = CoreAPI.SelectionRequest(package: ApplicationProfile.vk.rawValue, action: "recommended")
         XCTAssertEqual(Set(try CoreAPI.execute(.init(operation: "selection", selection: preset)).selected ?? []), ApplicationProfile.vk.recommended)
     }
+
+    func testVKVideoPresetsUseTheInputBuild() throws {
+        let profile = ApplicationProfile.video
+        let additions: Set<Patch> = [.videoIndependentInstall, .videoDownload]
+        for build in ["58126", "57043", "992200", nil] {
+            let recommended = CoreAPI.SelectionRequest(package: profile.rawValue, action: "recommended", versionCode: build)
+            let all = CoreAPI.SelectionRequest(package: profile.rawValue, action: "all", versionCode: build)
+            let recommendedPatches = Set(try CoreAPI.execute(.init(operation: "selection", selection: recommended)).selected ?? [])
+            let allPatches = Set(try CoreAPI.execute(.init(operation: "selection", selection: all)).selected ?? [])
+            XCTAssertEqual(recommendedPatches, build == "58126" ? profile.recommended.union([.videoIndependentInstall]) : profile.recommended)
+            XCTAssertEqual(allPatches, build == "58126" ? profile.allCompatibleSelection.union(additions) : profile.allCompatibleSelection)
+            XCTAssertEqual(profile.selectionForOperation(requested: [], autoSelect: true, analysisOnly: false, versionCode: build), allPatches)
+        }
+    }
     func testHostCommandRunner() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)

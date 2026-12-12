@@ -779,7 +779,11 @@ public enum Engine {
             let build = actualIdentity == nil ? decodedBuild : actualIdentity?.versionCode
             try YandexBrowser1928364978Profile.validateModificationBuild(versionCode: build, decodedVersionCode: decodedBuild, strict: strict)
         }
-        let selected = profile.selectionForOperation(requested: requested, autoSelect: autoSelect, analysisOnly: analysisOnly)
+        // Automatic presets use the build-specific options only when the
+        // compiled manifest can be edited in a standalone decoded APK.
+        let presetVersion = preserveResources && !allowSplitBase ? actualIdentity?.versionCode : nil
+        let selected = profile.selectionForOperation(requested: requested, autoSelect: autoSelect,
+                                                     analysisOnly: analysisOnly, versionCode: presetVersion)
         guard !VKDesignProfile.conflicts(selected) else { throw PatchError("Выберите только один вариант дизайна приложения.") }
         if !analysisOnly, !strict, CompatibilityCatalog.requiresStrictModification(selected) {
             throw PatchError("Выбранные модификации требуют проверки всех связанных точек патча.")

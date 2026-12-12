@@ -374,7 +374,7 @@ struct ContentView: View {
             VStack(spacing: 6) {
                 preset("Рекомендуемые", icon: "checkmark.shield",
                        detail: "Подбор для этого приложения",
-                       active: model.selected == model.profile?.recommended) {
+                       active: model.selected == model.recommendedSelection) {
                     model.selectRecommended()
                 }
                 preset("Все патчи", icon: "square.stack.3d.up",
@@ -384,7 +384,7 @@ struct ContentView: View {
                 }
                 preset("Настроить", icon: "slider.horizontal.3",
                        detail: "Выбор отдельных правил",
-                       active: model.selected != model.profile?.recommended && model.selected != model.allCompatibleSelection) {
+                       active: model.selected != model.recommendedSelection && model.selected != model.allCompatibleSelection) {
                     showPatches = true
                 }
             }.disabled(model.busy || model.checkingTools)

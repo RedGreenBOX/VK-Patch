@@ -30,7 +30,7 @@ data class Profile(val id: String, val title: String, val rules: List<Rule>,
                    val recommended: Set<String>, val compatible: Set<String>)
 data class Source(val name: String, val identity: JSONObject, val icon: Bitmap? = null,
                   val knownBuild: Boolean = false, val canRemoveARM32: Boolean = false,
-                  val supportedNative: Boolean = false)
+                  val supportedNative: Boolean = false, val profile: Profile? = null)
 data class ToolStatus(val id: String, val title: String, val state: String, val detail: String)
 
 class StudioModel(app: Application) : AndroidViewModel(app) {
@@ -203,8 +203,9 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         output?.delete()
         output = null
     }
-    val profile: Profile? get() = source?.identity?.let { identity ->
-        if (identity.optBoolean("isSplit")) null else profiles.firstOrNull { it.id == identity.optString("package") }
+    val profile: Profile? get() = source?.let { apk ->
+        if (apk.identity.optBoolean("isSplit")) null
+        else apk.profile ?: profiles.firstOrNull { it.id == apk.identity.optString("package") }
     }
 
     init { loadCatalog() }
@@ -334,6 +335,19 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             log("Не удалось скопировать журнал. Используйте сохранение в файл.")
         }
     }
+    private fun readProfile(value: JSONObject): Profile {
+        fun ids(key: String) = value.getJSONArray(key).let { array ->
+            List(array.length()) { array.getString(it) }.toSet()
+        }
+        val rules = value.getJSONArray("patches")
+        val patches = List(rules.length()) { index ->
+            val rule = rules.getJSONObject(index)
+            Rule(rule.getString("id"), rule.getString("title"), rule.getString("detail"))
+        }
+        return Profile(value.getString("package"), value.getString("title"), patches,
+            ids("recommended"), ids("allCompatible"))
+    }
+
     fun loadCatalog() {
         if (locked) return
         busy = true
@@ -343,15 +357,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
             try {
                 profiles = withContext(Dispatchers.IO) {
                     val list = NativeCore.request(cache, "profiles").getJSONArray("profiles")
-                    List(list.length()) { index ->
-                        val p = list.getJSONObject(index)
-                        val rules = p.getJSONArray("patches")
-                        fun ids(key: String) = p.getJSONArray(key).let { a -> List(a.length()) { a.getString(it) }.toSet() }
-                        Profile(p.getString("package"), p.getString("title"), List(rules.length()) { i ->
-                            val r = rules.getJSONObject(i)
-                            Rule(r.getString("id"), r.getString("title"), r.getString("detail"))
-                        }, ids("recommended"), ids("allCompatible"))
-                    }
+                    List(list.length()) { index -> readProfile(list.getJSONObject(index)) }
                 }
                 ready = true
                 log("Ядро подключено. Каталог: " + profiles.size + " профилей.")
@@ -446,7 +452,8 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
                     val icon = coreIcon ?: archiveIcon(file)
                     val preview = result.optJSONObject("preview")
                     Source(name, result.getJSONObject("identity"), icon, result.optBoolean("knownBuild"),
-                        preview?.optBoolean("canRemoveARM32") == true, preview?.optBoolean("hasSupportedNativeLibrary") == true)
+                        preview?.optBoolean("canRemoveARM32") == true, preview?.optBoolean("hasSupportedNativeLibrary") == true,
+                        result.optJSONArray("profiles")?.optJSONObject(0)?.let(::readProfile))
                 }
                 discardOutput()
                 imported?.delete()
@@ -705,6 +712,7 @@ class StudioModel(app: Application) : AndroidViewModel(app) {
         selectionBusy = true
         val request = JSONObject().put("package", current.id).put("action", action)
             .put("selected", JSONArray(selected.toList()))
+        if (isSingleApk) request.put("versionCode", source?.identity?.optString("versionCode"))
         rule?.let { request.put("patch", it).put("enabled", it !in selected) }
         viewModelScope.launch {
             try {

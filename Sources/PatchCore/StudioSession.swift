@@ -42,7 +42,9 @@ import Foundation
     public var gisNavigationAds = false { willSet { stateWillChange() } }
     public var profile: ApplicationProfile? { identity?.profile }
     public var availablePatches: [Patch] { profile?.patches ?? [] }
-    public var allCompatibleSelection: Set<Patch> { profile?.allCompatibleSelection ?? [] }
+    private var presetVersionCode: String? { canUseUniversalAds ? identity?.versionCode : nil }
+    public var recommendedSelection: Set<Patch> { profile?.recommended(versionCode: presetVersionCode) ?? [] }
+    public var allCompatibleSelection: Set<Patch> { profile?.allCompatibleSelection(versionCode: presetVersionCode) ?? [] }
     public var preferences: StudioPreferences {
         willSet { stateWillChange() }
         didSet { if let preferenceDefaults { preferences.save(defaults: preferenceDefaults) } }
@@ -55,7 +57,7 @@ import Foundation
         (report?.universalAds?.modifications ?? []).filter { universalCategories.contains($0.category) }.reduce(0) { $0 + $1.available }
     }
     public var passedToolCount: Int { toolChecks.filter { $0.state == .passed }.count }
-    public func selectRecommended() { selected = profile?.recommended ?? [] }
+    public func selectRecommended() { selected = recommendedSelection }
     public func selectAllCompatible() { selected = allCompatibleSelection }
     public func clearSelection() { selected.removeAll() }
     public func setPatch(_ patch: Patch, enabled: Bool) {
@@ -217,7 +219,7 @@ import Foundation
                     }
                 }
                 if let profile = info.profile {
-                    selected = profile.recommended
+                    selectRecommended()
                     status = "\(profile.title) распознано. Выберите модификации или запустите анализ."
                 } else if !info.isSplit && !isPackageSet {
                     universalAdMode = true

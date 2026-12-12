@@ -181,8 +181,11 @@ public enum CoreAPI {
         public var selected: Set<Patch>
         public var patch: Patch?
         public var enabled: Bool?
-        public init(package: String, action: String, selected: Set<Patch> = [], patch: Patch? = nil, enabled: Bool? = nil) {
+        public var versionCode: String?
+        public init(package: String, action: String, selected: Set<Patch> = [], patch: Patch? = nil,
+                    enabled: Bool? = nil, versionCode: String? = nil) {
             self.package = package; self.action = action; self.selected = selected; self.patch = patch; self.enabled = enabled
+            self.versionCode = versionCode
         }
     }
 
@@ -208,6 +211,14 @@ public enum CoreAPI {
         public let patches: [Rule]
         public let recommended: [Patch]
         public let allCompatible: [Patch]
+
+        init(_ profile: ApplicationProfile, versionCode: String? = nil) {
+            package = profile.rawValue
+            title = profile.title
+            patches = profile.patches.map { Rule(id: $0, title: $0.title, detail: $0.detail) }
+            recommended = profile.recommended(versionCode: versionCode).sorted { $0.rawValue < $1.rawValue }
+            allCompatible = profile.allCompatibleSelection(versionCode: versionCode).sorted { $0.rawValue < $1.rawValue }
+        }
     }
 
     public struct Rule: Codable, Sendable {
@@ -305,8 +316,8 @@ public enum CoreAPI {
                   change.selected.isSubset(of: Set(profile.patches)) else { throw PatchError("Invalid patch selection") }
             let result: Set<Patch>
             switch change.action {
-            case "recommended": result = profile.recommended
-            case "all": result = profile.allCompatibleSelection
+            case "recommended": result = profile.recommended(versionCode: change.versionCode)
+            case "all": result = profile.allCompatibleSelection(versionCode: change.versionCode)
             case "clear": result = []
             case "set":
                 guard let patch = change.patch, profile.patches.contains(patch), let enabled = change.enabled else {
@@ -332,6 +343,10 @@ public enum CoreAPI {
                 let info = try APKInspector.identify(url)
                 identity = info
                 preview = try? Preview(APKPresentation(input: url, identity: info, tools: tools, runtime: runtime))
+            }
+            if let identity, let profile = identity.profile {
+                let versionCode = url.pathExtension.lowercased() == "apks" ? nil : identity.versionCode
+                profiles = [Profile(profile, versionCode: versionCode)]
             }
         case "cleanup":
             let result = Pipeline.cleanupStaleWorkspaces(runtime: runtime)
@@ -368,12 +383,7 @@ public enum CoreAPI {
             let url = URL(fileURLWithPath: input)
             identity = try APKInspector.identify(url, runtime: runtime)
         case "profiles":
-            profiles = ApplicationProfile.allCases.map { p in
-                Profile(package: p.rawValue, title: p.title,
-                        patches: p.patches.map { Rule(id: $0, title: $0.title, detail: $0.detail) },
-                        recommended: p.recommended.sorted { $0.rawValue < $1.rawValue },
-                        allCompatible: p.allCompatibleSelection.sorted { $0.rawValue < $1.rawValue })
-            }
+            profiles = ApplicationProfile.allCases.map { Profile($0) }
         case "run":
             guard let runRequest = request.run else { throw PatchError("Missing run request") }
             report = try run(runRequest, runtime: runtime) { progress(Progress($0)) }

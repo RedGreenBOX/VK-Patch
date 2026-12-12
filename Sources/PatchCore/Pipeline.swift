@@ -239,7 +239,9 @@ public enum Pipeline {
                 nativePlan = plan
             } else { nativePlan = nil }
         } else { nativePlan = nil }
-        let selected = profile?.selectionForOperation(requested: requested, autoSelect: autoSelect, analysisOnly: analysis) ?? requested
+        let presetVersion = allowSplitBase || identity.isSplit ? nil : identity.versionCode
+        let selected = profile?.selectionForOperation(requested: requested, autoSelect: autoSelect,
+                                                      analysisOnly: analysis, versionCode: presetVersion) ?? requested
         if !universalAds {
             guard let profile, !selected.isEmpty, selected.isSubset(of: Set(profile.patches)) else {
                 throw PatchError("Выберите подходящие модификации для приложения.")
@@ -902,8 +904,11 @@ public enum Pipeline {
             try fm.createDirectory(at: staging, withIntermediateDirectories: false)
             let baseOutput = staging.appendingPathComponent(package.base.url.lastPathComponent)
             progress(Event(step: 0, total: total, message: "Найден базовый APK и \(package.configurations.count) конфигурационных APK.", kind: .activity))
+            let profile = package.presentationIdentity.profile
+            let baseSelection = profile?.selectionForOperation(requested: selected, autoSelect: autoSelect,
+                                                               analysisOnly: output == nil) ?? selected
             let report = try runAPK(input: package.base.url, output: output == nil ? nil : baseOutput,
-                selected: selected, tools: tools, autoSelect: autoSelect, compatibleOnly: compatibleOnly,
+                selected: baseSelection, tools: tools, autoSelect: false, compatibleOnly: compatibleOnly,
                 scanWorkers: scanWorkers, allowSplitBase: !package.configurations.isEmpty, runtime: runtime) { event in
                     if output == nil || event.step < total - 1 { progress(event) }
                 }
